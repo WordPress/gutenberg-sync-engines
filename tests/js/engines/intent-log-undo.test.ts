@@ -348,6 +348,92 @@ describe( 'intent-log collaborative undo', () => {
 		link.poll();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 		expect( undo.hasUndo() ).toBe( false );
+		// Redo authors the canceled intent again.
+		expect( undo.hasRedo() ).toBe( true );
+	} );
+
+	// An editor who is alone has every edit held in the browser, so none
+	// settle: undo always cancels, and redo must still bring the edit back.
+	it( 'redo brings back typed text whose undo canceled it before it was sent', () => {
+		const { session, link, undo, edit, serverText } = harness();
+		const localText = () =>
+			( getBlock( session.getDocument()!, 'p1' ) as any ).fields.content
+				.text;
+
+		edit( [
+			{
+				type: 'insert_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					offset: 11,
+					text: ' two words',
+				},
+			},
+		] );
+		undo.undo();
+		expect( localText() ).toBe( 'Hello world' );
+		expect( undo.hasRedo() ).toBe( true );
+
+		undo.redo();
+		expect( localText() ).toBe( 'Hello world two words' );
+		expect( undo.hasUndo() ).toBe( true );
+		expect( undo.hasRedo() ).toBe( false );
+
+		// Undo and redo again, then send: the server ends with the edit once.
+		undo.undo();
+		expect( localText() ).toBe( 'Hello world' );
+		undo.redo();
+		link.poll();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world two words' );
+		expect( localText() ).toBe( 'Hello world two words' );
+	} );
+
+	it( 'redo removes again a block whose removal undo canceled before it was sent', () => {
+		const { wire, session, link, undo, edit } = harness();
+
+		edit( [ { type: 'remove_block', payload: { syncId: 'q1' } } ] );
+		expect( getBlock( session.getDocument()!, 'q1' ) ).toBeFalsy();
+
+		undo.undo();
+		expect( getBlock( session.getDocument()!, 'q1' ) ).toBeTruthy();
+
+		undo.redo();
+		expect( getBlock( session.getDocument()!, 'q1' ) ).toBeFalsy();
+
+		link.poll();
+		expect( getBlock( wire.doc(), 'q1' ) ).toBeFalsy();
+		expect( undo.hasUndo() ).toBe( true );
+		expect( undo.hasRedo() ).toBe( false );
+	} );
+
+	it( 'a new edit after a canceling undo clears its redo', () => {
+		const { undo, edit } = harness();
+
+		edit( [
+			{
+				type: 'insert_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					offset: 11,
+					text: '!',
+				},
+			},
+		] );
+		undo.undo();
+		expect( undo.hasRedo() ).toBe( true );
+		edit( [
+			{
+				type: 'insert_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					offset: 0,
+					text: '>',
+				},
+			},
+		] );
 		expect( undo.hasRedo() ).toBe( false );
 	} );
 
@@ -386,11 +472,48 @@ describe( 'intent-log collaborative undo', () => {
 		link.poll();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world EDIT' );
 		expect( undo.hasUndo() ).toBe( true );
+		// The edit came back by itself: redo must not author it again.
+		expect( undo.hasRedo() ).toBe( false );
 
 		// The second undo inverts it the ordinary way.
 		undo.undo();
 		link.poll();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+	} );
+
+	it( 'a redo made before a lost cancel race is withdrawn, so the edit lands once', () => {
+		const { wire, session, link, undo, edit, serverText } = harness();
+
+		const envelopes = edit( [
+			{
+				type: 'insert_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					offset: 11,
+					text: ' EDIT',
+				},
+			},
+		] );
+		// The intent's POST is in flight when the user presses undo, then
+		// redo, before it returns.
+		wire.ingest( [
+			{
+				data: JSON.stringify( envelopes[ 0 ] ),
+				type: INTENT_LOG_UPDATE_TYPES.INTENT,
+			},
+		] );
+		undo.undo();
+		undo.redo();
+
+		// The in-flight POST returns: the original was accepted.
+		session.receiveDispositions!( [
+			{ intentId: envelopes[ 0 ].intentId, status: 'applied' },
+		] );
+		expect( undo.hasRedo() ).toBe( false );
+
+		link.poll();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world EDIT' );
 	} );
 
 	it( 'cancellation is all-or-nothing: a settled unit does not cancel', () => {

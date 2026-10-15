@@ -42,6 +42,7 @@ import type { SyncUndoManager, SyncUndoStackState } from '@wordpress/sync';
  *   transform skip is exactly right for both.
  * - redo() is the same machinery over the inverse unit. New local edits
  *   clear the redo stack.
+ * - Undo before settle cancels instead; redo authors the intents again.
  * - Retention: the session's undo pin keeps the replica's log sliceable
  *   from the oldest tracked row so derivation stays possible; a horizon
  *   reset (server compaction beyond our cursor) clears both stacks.
@@ -58,6 +59,8 @@ interface UndoUnitMember {
 	status?: 'applied' | 'escalated' | 'voided';
 	seq?: number;
 	entry?: IntentEnvelope;
+	/** The intent as authored: what a canceled unit's redo authors again. */
+	authored?: IntentEnvelope;
 }
 
 interface UndoUnit {
@@ -67,6 +70,12 @@ interface UndoUnit {
 	lastAuthoredAt: number;
 	/** Set by stopCapturing(): the next batch starts a fresh unit. */
 	closed?: boolean;
+	/** Redo of a canceled unit: its original intents, authored again. */
+	reauthor?: IntentEnvelope[];
+	/** On a canceled unit: its redo unit. */
+	redoUnit?: UndoUnit;
+	/** On a redo unit, once redone: the unit it authored. */
+	redoneAs?: UndoUnit;
 }
 
 /** Maximum retained undo units (matches typical editor stacks). */
@@ -482,7 +491,7 @@ export function createIntentLogUndoManager(
 	};
 	const topRedoable = (): UndoUnit | null => {
 		const top = redoStack.at( -1 );
-		return top && isSettled( top ) ? top : null;
+		return top && ( top.reauthor || isSettled( top ) ) ? top : null;
 	};
 
 	const stackState = (): SyncUndoStackState => ( {
@@ -512,6 +521,12 @@ export function createIntentLogUndoManager(
 	const recomputeRetention = () => {
 		const pins = new Map< IntentLogSession, number >();
 		for ( const unit of [ ...undoStack, ...redoStack ] ) {
+			for ( const intent of unit.reauthor ?? [] ) {
+				const current = pins.get( unit.session );
+				if ( undefined === current || intent.baseSeq < current ) {
+					pins.set( unit.session, intent.baseSeq );
+				}
+			}
 			for ( const member of unit.members ) {
 				if ( undefined === member.seq ) {
 					continue;
@@ -539,6 +554,56 @@ export function createIntentLogUndoManager(
 	};
 
 	/**
+	 * Authors a canceled unit's intents again, each at its original frame.
+	 *
+	 * @param session   The unit's session.
+	 * @param originals The intents as first authored, in authoring order.
+	 * @return The new unit (not yet on a stack).
+	 */
+	const reauthor = (
+		session: IntentLogSession,
+		originals: IntentEnvelope[]
+	): UndoUnit => {
+		const transactions = new Map< string, string >();
+		const envelopes: IntentEnvelope[] = [];
+		let start = 0;
+		while ( start < originals.length ) {
+			const { baseSeq, txnId } = originals[ start ];
+			let end = start + 1;
+			while (
+				end < originals.length &&
+				originals[ end ].baseSeq === baseSeq &&
+				originals[ end ].txnId === txnId
+			) {
+				end++;
+			}
+			let freshTxnId: string | undefined;
+			if ( txnId ) {
+				freshTxnId = transactions.get( txnId ) ?? mintSyncId();
+				transactions.set( txnId, freshTxnId );
+			}
+			envelopes.push(
+				...session.authorBatch(
+					originals
+						.slice( start, end )
+						.map( ( { type, payload } ) => ( { type, payload } ) ),
+					{ txnId: freshTxnId, baseSeq, observe: false }
+				)
+			);
+			start = end;
+		}
+		return {
+			session,
+			members: envelopes.map( ( envelope ) => ( {
+				intentId: envelope.intentId,
+				authored: envelope,
+			} ) ),
+			lastAuthoredAt: Date.now(),
+			closed: true,
+		};
+	};
+
+	/**
 	 * Pops a settled unit and authors the inverse batch of its accepted
 	 * members; the resulting unit lands on the opposite stack.
 	 *
@@ -551,6 +616,13 @@ export function createIntentLogUndoManager(
 		if ( ! unit ) {
 			return false;
 		}
+		if ( unit.reauthor ) {
+			from.pop();
+			const redone = reauthor( unit.session, unit.reauthor );
+			unit.redoneAs = redone;
+			trackUnit( redone, to );
+			return true;
+		}
 		if ( ! isSettled( unit ) ) {
 			/*
 			 * Pre-settle undo: a unit whose members are ALL still
@@ -560,7 +632,8 @@ export function createIntentLogUndoManager(
 			 * inverse is authored; nothing accepted exists to invert.
 			 * Members stay registered so a too-late ack (the cancel lost
 			 * the race) resurrects the unit as a normal settled candidate.
-			 * Undo direction only: redo units are settled inverses.
+			 * Undo direction only. Redo authors the original intents
+			 * again: an editor alone never settles, so this is their redo.
 			 */
 			if (
 				from === undoStack &&
@@ -571,6 +644,19 @@ export function createIntentLogUndoManager(
 			) {
 				from.pop();
 				canceledUnits.add( unit );
+				const originals = unit.members.map(
+					( member ) => member.authored
+				);
+				if ( originals.every( Boolean ) ) {
+					unit.redoUnit = {
+						session: unit.session,
+						members: [],
+						lastAuthoredAt: Date.now(),
+						closed: true,
+						reauthor: originals as IntentEnvelope[],
+					};
+					trackUnit( unit.redoUnit, to );
+				}
 				notify();
 				return true;
 			}
@@ -706,6 +792,29 @@ export function createIntentLogUndoManager(
 						// a second undo inverts it once settled.
 						canceledUnits.delete( tracked.unit );
 						undoStack.push( tracked.unit );
+						// The original landed: withdraw its redo.
+						const redoUnit = tracked.unit.redoUnit;
+						tracked.unit.redoUnit = undefined;
+						const redoIndex = redoUnit
+							? redoStack.indexOf( redoUnit )
+							: -1;
+						if ( -1 !== redoIndex ) {
+							redoStack.splice( redoIndex, 1 );
+						}
+						const redone = redoUnit?.redoneAs;
+						if (
+							redone &&
+							undoStack.includes( redone ) &&
+							isFullyPending( redone ) &&
+							redone.session.cancelPendingIntents(
+								redone.members.map(
+									( member ) => member.intentId
+								)
+							)
+						) {
+							undoStack.splice( undoStack.indexOf( redone ), 1 );
+							canceledUnits.add( redone );
+						}
 					}
 				}
 				notify();
@@ -744,6 +853,7 @@ export function createIntentLogUndoManager(
 				for ( const envelope of envelopes ) {
 					const member: UndoUnitMember = {
 						intentId: envelope.intentId,
+						authored: envelope,
 					};
 					top.members.push( member );
 					byIntentId.set( envelope.intentId, { unit: top, member } );
@@ -756,6 +866,7 @@ export function createIntentLogUndoManager(
 					session,
 					members: envelopes.map( ( envelope ) => ( {
 						intentId: envelope.intentId,
+						authored: envelope,
 					} ) ),
 					lastAuthoredAt: now,
 				},
