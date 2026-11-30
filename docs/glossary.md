@@ -80,9 +80,10 @@ use these terms freely; none of them is standard outside this project
   joiner.
 - **Trim / compaction** — deleting update rows older than a checkpoint
   so rooms stay bounded.
-- **Frame** — (intent-log) the region an edit applies to: one block, or
-  one field of a block. Two edits conflict when their frames overlap in
-  ways the transform rules can't resolve.
+- **Set-aside mark** — (intent-log) what a tab puts on one of its own
+  edits that it has not sent, when the edit clashes with a row the tab
+  already received. The server stores a marked edit as a review item
+  and does not combine it.
 - **Outbox** — edits this client has made that the server has not
   confirmed yet.
 - **Capture** — (intent-log) comparing the editor's block tree against

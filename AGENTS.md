@@ -32,7 +32,8 @@ shared editing session.
   setting, the fallback storage), `engines/intent-log/` (the one
   engine), `shared/`, `transports/` (polling and `websocket/`),
   `admin/` (the settings screen), `storage/` (tables, room lock),
-  `presence/` (who is here, the advisory channel), `diagnostics/`.
+  `presence/` (who is here, the advisory channel), `diagnostics/`,
+  `lib/delta-php/` (the Delta library's PHP port, a pinned copy).
 - `src/` — client TypeScript; `src/index.ts` builds
   `build/wp-rtc.js`: `engines/` (the intent-log core, its session,
   and the comparison of two documents), `replica/` (one room's state in
@@ -206,8 +207,7 @@ Test traps:
   also makes the engine add a `_debug` section to its answers (gated
   by `SCRIPT_DEBUG` or the `wp_rtc_debug_enabled` filter).
 - Query Monitor's `qm/debug` action receives lock timeouts, edits held
-  back or thrown away, repairs, snapshots, trimming and engine
-  mismatches.
+  back or thrown away, repairs, snapshots, trimming, engine mismatches.
 - `wp collaboration rooms list|inspect` (dev-only) and
   `wp collaboration storage status` (`docs/storage.md`);
   `wp collaboration capture start|stop|list|export|drop` records real
@@ -228,8 +228,7 @@ before a big change. A durable lesson from an issue goes here.
 ### Rules that must not be undone
 
 - **intent-log saves a full snapshot every 500 changes, not 100.** The
-  smaller number crossed mid-typing and threw away edits still in
-  flight.
+  smaller number crossed mid-typing and threw away edits in flight.
 - **The engine applies a review decision; the review code never
   writes to the post.** The engine publishes its set-aside changes as
   records (`src/review/types.ts`) and applies the reviewer's accept or
@@ -263,6 +262,8 @@ before a big change. A durable lesson from an issue goes here.
   two copies, `tests/js/engines/intent-log/test-vectors/` and
   `tests/phpunit/test-vectors/`. Regenerate with the `tests/tools/`
   generators and always update both. A JSDoc-only edit is fine.
+- **`includes/lib/delta-php/` is a pinned copy** (`delta-php-pin.json`),
+  never edited in place. After an update, both vector suites must pass.
 
 ### Dead ends: do not retry these without new information
 
@@ -305,8 +306,9 @@ before a big change. A durable lesson from an issue goes here.
 - **A tab takes its own unanswered typing out of its document before
   the server says it was set aside.** The tab sees the clash itself
   when the other person's edit arrives (`getPredictedSetAside` in
-  `src/engines/intent-log-session.ts`). The review record opens only
-  with the server's answer. A write to the editor between those two
+  `src/engines/intent-log-session.ts`), and decides it for typing it
+  has not sent yet (`setAside`). The review record opens only with the
+  server's answer. A write to the editor between those two
   moments removes the text under the caret, and the letters typed next
   go into a different text than the ones before. So `shouldHoldPushes`
   in `src/editor/provider.ts` waits from the first moment.

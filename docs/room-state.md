@@ -13,12 +13,15 @@ when the core runs and what is sent.
 
 - **The confirmed document**: the document as the server last
   described it, with its position in the room's history.
-- **The recent history**: the edits the tab still needs to place its
-  own unanswered edits correctly.
+- **The recent history**: the rows the tab still needs: those since the
+  group it sent, and those the editor has not shown yet.
 - **The document the person sees**: the confirmed document plus the
   person's own edits that the server has not answered yet.
 - **The outgoing list**: every edit, review decision and cancellation
   the server has not answered, in the order they were made.
+- **The rows not yet shown**: rows that have arrived and the editor does
+  not show yet, each as it applies on top of what the editor shows. The
+  editor can be behind while the person types.
 
 The outgoing list is the only place that holds unsent work. A transport
 keeps no queue of its own. This rule exists because an edit used to be
@@ -33,6 +36,47 @@ Each entry on the list has one mark:
 | `in-flight` | The current connection carried it, and the answer is not here yet. |
 | `send-again` | A connection that was lost carried it. The server may or may not have it. Only its answer can tell. |
 | `refused` | The server refused it while a reset was waiting (see below). It stays on screen until the reset is taken. |
+
+## One group at a time
+
+Edits go out one group at a time. The tab sends a group, and sends no
+new edit until every edit of that group has its answer. Over a
+WebSocket the wait is tens of milliseconds. Over polling there is one
+request at a time anyway. Typing is shown at once. Only sending waits.
+
+The edits that wait are adjusted around every row that arrives:
+
+```
+Start:  The quick fox
+Alice:  types " jumps" at the end. " " is sent, "jumps" waits.
+Bob:    adds "brown " before "fox". His row arrives.
+
+Alice's waiting edits said: "j" at 14, "u" at 15, ...
+After Bob's row they say:   "j" at 20, "u" at 21, ...
+```
+
+So when their turn comes, the waiting edits count only on rows the tab
+has seen. The server then has nothing to guess.
+
+A waiting edit can clash with a row that arrives: Alice typed inside a
+word that Bob's row deletes. The server will never see that clash,
+because the edit is sent with a position after Bob's row. So the tab
+decides it. The edit is taken out of the document the person sees and
+sent with a mark (`setAside`), and the server stores it as a review
+item. Typing that continues on top of it, while the editor still shows
+it, gets the same mark.
+
+A waiting edit can also come to nothing: Alice deleted a word that
+Bob's row deletes too. It leaves the list, and undo and review are told
+it was thrown away.
+
+An edit that was sent stays exactly as sent, so the server knows it by
+its id when it is sent again. The tab works out what the server will
+decide for it, with the same function the server runs.
+
+The editor's own edits are made on what the editor shows. When the
+editor is behind, such an edit is adjusted around the rows not yet shown
+before it joins the list.
 
 An example of why `send-again` matters:
 
@@ -75,9 +119,10 @@ wait at all.
 | Event | In step or Waiting | Reset waiting |
 |---|---|---|
 | The person edits | The edit is applied to the document the person sees and joins the list as `not-sent`. The transport is told that work is waiting. | The same, but the transport is not told. The edit is built again after the reset. |
-| The transport asks what to send | Every entry that is not `in-flight`, oldest first, up to the size the transport allows. They become `in-flight`. | Only `send-again` entries, to get their answers. |
-| Rows arrive from the server | All rows of one answer are taken together. A row with a lower number than expected is skipped. A gap in the numbers means a row is missing, and the room starts over. | Kept in order behind the new copy, and applied when it is taken. |
-| An answer arrives for an edit | The edit leaves the list. Undo and review are told. | The edit leaves the list, or is marked `refused`. When nothing sent is left without an answer, the new copy is taken. |
+| The transport asks what to send | Every `send-again` entry, and every review decision and cancellation not sent yet. New edits too, when no edit that was sent is without an answer: oldest first, up to the size the transport allows. They become `in-flight`. | Only `send-again` entries, to get their answers. |
+| Rows arrive from the server | All rows of one answer are taken together. A row with a lower number than expected is skipped. A gap in the numbers means a row is missing, and the room starts over. Edits not sent yet are adjusted around each row. | Kept in order behind the new copy, and applied when it is taken. |
+| An answer arrives for an edit | The edit leaves the list. Undo and review are told. When the whole group is answered, the transport is told that the next group can go. | The edit leaves the list, or is marked `refused`. When nothing sent is left without an answer, the new copy is taken. |
+| The server refuses an edit as `stale-base` | Every unanswered edit leaves the list. What they had changed is built again as new edits on the newest document. | The edit is marked `refused` and built again after the reset. |
 | The connection is lost | Every `in-flight` entry becomes `send-again`. | The same. |
 | The server started the room over, or a row is missing | The document, the history and the list are dropped. The editor keeps what it shows, and the difference is sent as new edits after the next first document. | The same. |
 | Undo cancels edits with no answer | If none was sent, they leave the list and nothing is sent. If any was sent, one cancellation joins the list. | Undo waits for the reset. |
@@ -96,7 +141,7 @@ no engine.
 |---|---|---|
 | `onWorkWaiting( listener )` | Transport | "Tell me when you have something to send." The call carries a size, not the edits. |
 | `hasUpdatesToSend()` | Transport | Asked before a timer fires, so a request is not made for nothing. |
-| `takeUpdatesToSend( { maxBytes } )` | Transport | "Give me what fits in this request." The entries become `in-flight`. |
+| `takeUpdatesToSend( { maxBytes } )` | Transport | "Give me what fits in this request." The entries become `in-flight`. It gives no new edit while an edit that was sent has no answer. |
 | `receiveUpdates( updates )` | Transport | The rows of one answer, in one call. |
 | `connectionLost()` | Transport | A request failed, a socket closed, or the room moved to the other transport. |
 

@@ -10,10 +10,8 @@ one of these without filing an issue first.
   design keeps it in the post content, with revisions as the backup.
   *Why it waits:* it changes where the truth lives, so
   it is its own project.
-- **Four intent-log limits we accept.** Edits not yet sent are lost if
-  the tab reloads (undo makes this visible). Typing into a paragraph a
-  colleague is editing, before their change has arrived, sends the later
-  keystrokes to review instead of merging them. A script cannot send
+- **Three intent-log limits we accept.** Edits not yet sent are lost if
+  the tab reloads (undo makes this visible). A script cannot send
   typed edits directly; it can only save with a declared starting
   version. A script that overwrites a post without one goes unnoticed.
   *Why they wait:* each is understood, none loses work silently, and

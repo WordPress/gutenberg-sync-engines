@@ -104,17 +104,16 @@ on the same block or field are one record. A block record covers one
 run of neighbouring blocks, from the first block the edits touch to the
 last, and widens to a block another person split off or merged in the
 meantime. The base is the document at the oldest edit's position in
-the history; the proposed side is the author's edits replayed onto it,
-at the position the author typed them, with the blocks in between read
-from the current document. Accept writes the merged result as a new
+the history; the proposed side is what the author saw: the author's
+edits, each brought to the newest of their positions and replayed
+there, with the blocks in between read from the current document. Accept writes the merged result as a new
 edit under the reviewer's account and closes the set-aside edits behind
 it. There is no server route: the result is an ordinary edit the server
-merges or sets aside. The server remembers each person's set-aside
-edits between requests (the planner's seed, see
-`src/engines/intent-log/SPEC.md`), so the typing that follows a
-set-aside keystroke is set aside into the same record instead of
-landing at the wrong place, and a clash sets the whole typing burst of
-that request aside rather than letting its first keystroke through.
+merges or sets aside. The author's own tab sets aside the typing that
+follows a set-aside keystroke while its editor still shows that
+keystroke (the set-aside mark, see `src/engines/intent-log/SPEC.md`),
+so it joins the same record instead of landing at the wrong place. The
+server remembers nothing between requests for this.
 When another person removed the conflicted block in the meantime, an
 accepted result puts it back where it sat, next to the neighbours that
 survived.
@@ -152,7 +151,5 @@ survived.
   one.
 - A decision that fails for a reason other than changed content brings
   the card back with no message.
-- After a dismiss under intent-log, the author's next keystrokes open a
-  new record until their editor notices the clash.
 - A table comparison lines cells up by position when labels cannot do
   it, so it cannot follow a row or column inserted in the middle.

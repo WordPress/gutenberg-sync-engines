@@ -24,6 +24,20 @@ release, which the release script generates from the commit history.
 
 ### Changed
 
+- Two people typing at different places in one paragraph no longer send
+  each other's typing to review. Text goes to review only when the two
+  edits really overlap: typing inside text someone else deletes, or two
+  rewrites of the same words. Text positions are now moved by the Delta
+  library (`quill-delta` in the browser, a copy of `delta-php` in
+  `includes/lib/delta-php/` on the server).
+- The intent-log protocol is version 4. One text edit, `edit_text`,
+  replaces `insert_text`, `delete_text` and `replace_text`. A tab sends
+  one group of edits and waits for the answer before it sends the next.
+  A browser tab loaded before the update is refused and falls back to
+  the post lock until it is reloaded. **A post that is being edited
+  together during the update starts over from its last saved version:**
+  what was typed since that save, and its open review items, are lost.
+  Save open posts before updating.
 - A tab that edits alone now sends its edits to the room, at most once
   per polling interval. It used to keep them in the browser until
   someone else arrived, a save, or the tab going hidden.

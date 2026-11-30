@@ -31,7 +31,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 
 ```json
 { "rooms": [ { "room": "postType/post:123", "client_id": 12345, "after": 987654,
-               "engine": "intent-log", "engine_protocol": 3, "awareness": {},
+               "engine": "intent-log", "engine_protocol": 4, "awareness": {},
                "updates": [ { "type": "intent", "data": "…" } ],
                "presence_token": "…", "debug": false } ],
   "advisory": { "seq": 7 } }
@@ -58,7 +58,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 | | An update the engine cannot use is refused by itself (`voided`). The other updates in the request are still handled, and the request gets a 200. |
 | | A review decision (`resolved` row) is answered with `resolved`, or with `refused` and the reason `not-allowed` when the user may not decide that item. |
 | | An update sent again gets the answer it got the first time. The engine stores each verdict, also the refusal of a malformed update that has an id. |
-| | Reasons are engine-defined, for example `frame-conflict`, `stale-base`, `invalid-payload` (a malformed update), `invalid-type` (a row type only the server writes). |
+| | Reasons are engine-defined, for example `position-in-deleted-range`, `stale-base`, `invalid-payload` (a malformed update), `invalid-type` (a row type only the server writes). |
 | `seq` | The room's newest position, sent when the request stored edits. A tab whose own count is lower after applying the answer has missed a row, and reads the room again from its first row. It does the same when an `intent` row arrives whose `seq` skips a number. |
 | `generation` | The id of the room's first row; it changes on every reset, and a tab that sees a new value starts again from the beginning. |
 | `presence_token` | The tab's per-tab token, sent on the post's own room; the first request carrying it is the tab's join. |
@@ -81,17 +81,60 @@ marked "client".
 
 | Engine | Type | Sent by | Holds |
 | --- | --- | --- | --- |
-| intent-log (protocol 3) | `intent` | client | One typed edit, stored after the server transformed it against newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
+| intent-log (protocol 4) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
 | | `snapshot` | server | A full copy of the document: the first version and later checkpoints. |
 | | `parked` | server | An edit held for review. |
 | | `voided` | server | A marker that an edit was thrown away. |
 | | `resolved` | client | A reviewer's decision on a parked edit. |
 | | `cancel` | client, never stored | Cancels edits the server has not accepted yet; all or nothing. |
 
-Protocol 3 added `seq` and made `engine_protocol` required. A tab that
-speaks an older version is refused (409). A room that still holds edits
-stored without `seq` is reset to the saved post the first time it is
-opened; there is no conversion.
+Protocol 3 added `seq` and made `engine_protocol` required.
+
+Protocol 4 changed how text edits are sent and combined:
+
+- **One text edit.** `edit_text { syncId, field, ops }` replaces
+  `insert_text`, `delete_text` and `replace_text`. `ops` is a list of
+  steps over the field's text, in UTF-16 units: keep N, insert a string,
+  delete N.
+
+  ```json
+  { "type": "edit_text",
+    "payload": { "syncId": "p1", "field": "content",
+                 "ops": [ { "retain": 5 }, { "insert": "x" } ] } }
+  ```
+
+- **One group at a time.** A tab sends a group of edits and waits for the
+  answer before it sends the next. Each edit names the tab's position
+  (`baseSeq`) when it was sent, and counts only on the rows up to there
+  and on the edits before it in the same request. An edit that names a
+  position with a row by the same tab after it was sent too early. It is
+  refused as `stale-base`, and the tab builds its work again.
+- **The set-aside mark.** A tab adjusts its unsent edits around the rows
+  it receives. When one clashes with such a row, the server would never
+  see the clash, so the tab marks the edit:
+
+  ```json
+  { "type": "edit_text", "payload": { "…": "…" }, "baseSeq": 41,
+    "setAside": { "reason": "position-in-deleted-range", "atSeq": 41 } }
+  ```
+
+  The server stores a marked edit as a review item (`parked` row) and
+  does not combine it. It checks the reason, and that the row at `atSeq`
+  exists and was written by someone else. An edit that follows one of the
+  tab's own set-aside edits carries the reason `dependent-on-escalated`.
+  A mark the server cannot use makes the edit `invalid-payload`.
+
+- **An edit in parts.** When someone else split the block, an unsent
+  text edit or format that reaches across the split point gets one part
+  per block. The tab sends the parts as `textSlices`, a list of payloads
+  of the edit's own type, beside the payload as it was made. The server
+  stores rows it adjusts itself the same way.
+
+A tab that speaks an older version is refused (409) and falls back to
+the post lock until it is reloaded. There is no conversion of stored
+edits: a room written under an older protocol is reset to the saved
+post the first time it is opened, and what was typed since the last
+save, and its open review items, are lost.
 
 A script or plugin that saves a post needs none of this. If it names
 the version it read (`base_seq`), the server merges its save with other
