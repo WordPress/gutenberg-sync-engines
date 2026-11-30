@@ -121,4 +121,81 @@ test.describe( 'Collaboration - WebSocket Concurrent Typing', () => {
 				userBParagraphs: expectedParagraphs,
 			} );
 	} );
+
+	/*
+	 * Over a WebSocket a tab sends its typing a letter or two at a time,
+	 * and the other person's letters arrive in between. Two people type
+	 * fast in ONE paragraph, one at its start and one at its end. Every
+	 * letter must land in place, and nothing may go to review: each tab
+	 * adjusts the letters it has not sent yet around the letters that
+	 * arrive.
+	 */
+	test( 'does not lose characters when two users rapidly type at both ends of one paragraph', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+		page,
+	} ) => {
+		const post = await requestUtils.createPost( {
+			title: 'WebSocket Same Paragraph Typing',
+			content: [ 'shared', 'other' ].map( paragraph ).join( '\n\n' ),
+			status: 'draft',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+
+		const { editor2, page2 } = collaborationUtils;
+
+		await expect
+			.poll( () => editor2.getBlocks(), { timeout: 5000 } )
+			.toMatchObject( [
+				{ attributes: { content: 'shared' } },
+				{ attributes: { content: 'other' } },
+			] );
+
+		await editor.canvas.getByText( 'shared', { exact: true } ).click();
+		await page.keyboard.press( 'End' );
+		await editor2.canvas.getByText( 'shared', { exact: true } ).click();
+		await page2.keyboard.press( 'Home' );
+
+		await Promise.all( [
+			page.keyboard.type( USER_A_TEXT, { delay: 15 } ),
+			page2.keyboard.type( USER_B_TEXT, { delay: 15 } ),
+		] );
+
+		const expectedParagraphs = [
+			`${ USER_B_TEXT }shared${ USER_A_TEXT }`,
+			'other',
+		];
+
+		await expect
+			.poll(
+				async () => {
+					const [ userAParagraphs, userBParagraphs ] =
+						await Promise.all( [
+							getParagraphContents( page ),
+							getParagraphContents( page2 ),
+						] );
+
+					return {
+						userAParagraphs,
+						userBParagraphs,
+					};
+				},
+				{ timeout: 15000 }
+			)
+			.toEqual( {
+				userAParagraphs: expectedParagraphs,
+				userBParagraphs: expectedParagraphs,
+			} );
+
+		// Give a set-aside edit time to show its card.
+		await page.waitForTimeout( 3000 );
+		for ( const canvas of [ editor.canvas, editor2.canvas ] ) {
+			await expect(
+				canvas.getByText( /has conflicting edits/ )
+			).toHaveCount( 0 );
+		}
+	} );
 } );

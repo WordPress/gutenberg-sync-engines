@@ -1247,9 +1247,11 @@ const ACTIONS: Array< {
 				return { skipped: 'single participant' };
 			}
 			// Both users place their caret at the end of the SAME paragraph
-			// and type simultaneously — the tightest same-frame timing the
-			// browser can produce, and the documented intent-log
-			// frame-conflict escalation zone.
+			// and type at the same moment: the tightest timing the browser
+			// can produce on one text. Two runs of typing at one place do
+			// not overlap, so they merge in the order the server took
+			// them, and each tab adjusts its unsent letters around the
+			// other's as they arrive.
 			const paragraphs = ( await getFlatBlocks( pages[ 0 ] ) ).filter(
 				( block ) => block.name === 'core/paragraph'
 			);

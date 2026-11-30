@@ -2,7 +2,7 @@
 /**
  * Intent-log authoring profile: typed intents + the disposition oracle.
  *
- * Speaks to the engine in typed intents (insert_text into a paragraph's
+ * Speaks to the engine in typed intents (edit_text into a paragraph's
  * content field, its offset mapped from the edit's abstract head/tail
  * position; set_attr on its align register; set_property on the
  * document's entity-property registers — scalar properties, taxonomy
@@ -21,11 +21,18 @@
  * dropped or mangled delivered row surfaces as a loud convergence failure
  * instead of silent drift.
  *
- * Retry is part of the protocol at compaction boundaries: a checkpoint
+ * A client sends one group of edits and then waits for its next read
+ * before it sends again, as a tab waits for the answer to the group it
+ * sent. Edits made in between are held and go out together right after
+ * that read (the follow-up ingest), built on the state just read: a tab
+ * adjusts the edits it holds around the rows that arrive. So a laggy
+ * client sends fewer and larger requests, not edits with a stale position.
+ *
+ * Retry is part of the protocol at compaction boundaries too: a checkpoint
  * raises the retention floor mid-round, and intents authored below it void
  * `stale-base`; the production client then re-derives the outstanding work
- * from its editor tree and re-submits it. The profile models that as one
- * re-authoring follow-up ingest after the client's next read, skipping
+ * from its editor tree and re-submits it. The profile models that through
+ * the same follow-up ingest after the client's next read, skipping
  * edits whose target block no longer exists in the observed state (a real
  * client cannot retype into a block that left its canvas).
  *
@@ -151,7 +158,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		/**
 		 * Disposition model of each field's text length, in the engine's
 		 * UTF-16 code-unit coordinates, by syncId: genesis lengths plus
-		 * every applied insert_text/insert_block/remove_block in server
+		 * every applied edit_text/insert_block/remove_block in server
 		 * order. Used only to cross-check the wire-decoded lengths; clients
 		 * author their tail offsets from what they READ.
 		 *
@@ -213,6 +220,16 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		 * @var array<int, array<string, int>>
 		 */
 		private $own_pending_text_len = array();
+
+		/**
+		 * Whether a client has sent edits since its last read
+		 * ( client => bool ). Such a client holds its next edits: the
+		 * server refuses an edit that names a position with a row by the
+		 * same client after it (see author()).
+		 *
+		 * @var array<int, bool>
+		 */
+		private $sent_since_read = array();
 
 		/**
 		 * Genesis syncId => paragraph index (the inverse of $paragraph_ids),
@@ -399,6 +416,20 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		 * @return array Updates payload.
 		 */
 		public function author( int $client, array $edit, int $round_index ): array {
+			if ( ! empty( $this->sent_since_read[ $client ] ) ) {
+				/*
+				 * A tab sends one group of edits and waits for the answer,
+				 * which brings every row up to its own, before it sends the
+				 * next. This client has sent since its last read, so it
+				 * holds the edit, as a tab does. The edit goes out with the
+				 * others it holds, right after the next read (see
+				 * followup_request()).
+				 */
+				$edit['_retried']               = true;
+				$this->retry_queue[ $client ][] = $edit;
+				return array();
+			}
+			$this->sent_since_read[ $client ] = true;
 			return array( $this->intent_update( $client, $edit, 'b' . $round_index . '-' . ( $this->intent_seq++ ) ) );
 		}
 
@@ -409,9 +440,12 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		 * @param int    $client    Authoring client index.
 		 * @param array  $edit      Workload edit.
 		 * @param string $intent_id Intent id.
+		 * @param array  $group     Text the same request adds before this
+		 *                          edit, by syncId, in UTF-16 units. An edit
+		 *                          counts on the request's earlier edits.
 		 * @return array One update row.
 		 */
-		private function intent_update( int $client, array $edit, string $intent_id ): array {
+		private function intent_update( int $client, array $edit, string $intent_id, array $group = array() ): array {
 			$op = $edit['op'] ?? 'text';
 			if ( 'attr' === $op ) {
 				$paragraph = (int) $edit['paragraph'];
@@ -483,24 +517,27 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 				// The abstract position maps to a concrete offset in the
 				// client's EDITOR-TREE coordinates: head is offset 0, tail
 				// the length of the target field as the client's canvas
-				// shows it. That canvas is the state the intent's baseSeq
-				// names PLUS the client's own applied-but-unread edits,
-				// because the server's transform shifts offsets only over
-				// priors from OTHER actors (the author's tree already
-				// contains its own).
+				// shows it. A client sends only right after a read, so
+				// that canvas is the state the intent's baseSeq names.
 				$offset = 0;
 				if ( 'tail' === ( $edit['position'] ?? 'head' ) ) {
 					$offset = (int) ( $this->observed_text_len[ $client ][ $sync_id ] ?? 0 )
-						+ (int) ( $this->own_pending_text_len[ $client ][ $sync_id ] ?? 0 );
+						+ (int) ( $this->own_pending_text_len[ $client ][ $sync_id ] ?? 0 )
+						+ (int) ( $group[ $sync_id ] ?? 0 );
 				}
 
+				$ops = array();
+				if ( $offset > 0 ) {
+					$ops[] = array( 'retain' => $offset );
+				}
+				$ops[] = array( 'insert' => $edit['text'] );
+
 				$payload = array(
-					'type'    => 'insert_text',
+					'type'    => 'edit_text',
 					'payload' => array(
 						'syncId' => $sync_id,
 						'field'  => 'content',
-						'offset' => $offset,
-						'text'   => $edit['text'],
+						'ops'    => $ops,
 					),
 				);
 			}
@@ -703,12 +740,13 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 					$name                   = (string) ( $decoded['payload']['name'] ?? '' );
 					$prop_versions[ $name ] = ( $prop_versions[ $name ] ?? 0 ) + 1;
 					$props[ $name ]         = $decoded['payload']['value'] ?? null;
-				} elseif ( 'insert_text' === ( $decoded['type'] ?? '' ) ) {
-					// An applied insert grows the field by its full text;
-					// the transform only moves offsets, never the payload.
+				} elseif ( 'edit_text' === ( $decoded['type'] ?? '' ) ) {
+					// An applied text edit changes the field's length by
+					// what it inserts minus what it removes. Adjusting an
+					// edit moves its positions, never its inserted text.
 					$sync_id             = (string) ( $decoded['payload']['syncId'] ?? '' );
 					$lengths[ $sync_id ] = ( $lengths[ $sync_id ] ?? 0 )
-						+ WP_Intent_Log_Document::text_length( (string) ( $decoded['payload']['text'] ?? '' ) );
+						+ WP_Intent_Log_Text_Ops::change_length( (array) ( $decoded['payload']['ops'] ?? array() ) );
 				} elseif ( 'insert_block' === ( $decoded['type'] ?? '' ) ) {
 					$block = $decoded['payload']['block'] ?? null;
 					if ( is_array( $block ) && is_string( $block['syncId'] ?? null ) ) {
@@ -727,8 +765,10 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 
 			// Every read fully catches up, so the client's own applied
 			// edits are now part of the delivered lengths: the pending
-			// editor-tree surplus drains to zero.
+			// editor-tree surplus drains to zero. The client may send
+			// again.
 			$this->own_pending_text_len[ $client ] = array();
+			$this->sent_since_read[ $client ]      = false;
 
 			if ( ! $this->assert_model ) {
 				return;
@@ -888,21 +928,50 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 			}
 
 			$updates = array();
+			// The edits go out as one group. Each counts on the ones
+			// before it: text they add to a field, and blocks they insert
+			// or remove.
+			$group_len    = array();
+			$group_blocks = array();
 			foreach ( $this->retry_queue[ $client ] as $edit ) {
 				$op = $edit['op'] ?? 'text';
 				// Block-targeted text edits and removals need their target
 				// alive; genesis-targeted edits and inserts always retry.
 				$needs_target = ( 'text' === $op && isset( $edit['block_id'] ) ) || 'remove_block' === $op;
-				if ( $needs_target && 'alive' !== ( $this->expected_markers[ $edit['marker'] ] ?? null ) ) {
-					continue;
+				if ( $needs_target ) {
+					$alive = $group_blocks[ $edit['marker'] ] ?? ( 'alive' === ( $this->expected_markers[ $edit['marker'] ] ?? null ) );
+					if ( ! $alive ) {
+						continue;
+					}
 				}
 				$intent_id                           = 'retry-' . ( $this->intent_seq++ );
 				$this->pending_retries[ $intent_id ] = $edit;
-				$updates[]                           = $this->intent_update( $client, $edit, $intent_id );
+				$updates[]                           = $this->intent_update( $client, $edit, $intent_id, $group_len );
+
+				if ( 'text' === $op ) {
+					if ( isset( $edit['block_id'] ) ) {
+						$sync_id = 'ins-' . $edit['block_id'];
+					} else {
+						$sync_id = $this->paragraph_ids[ (int) $edit['paragraph'] ];
+					}
+					$group_len[ $sync_id ] = ( $group_len[ $sync_id ] ?? 0 )
+						+ WP_Intent_Log_Document::text_length( (string) $edit['text'] );
+				} elseif ( 'insert_block' === $op ) {
+					$group_blocks[ $edit['marker'] ]         = true;
+					$group_len[ 'ins-' . $edit['block_id'] ] = WP_Intent_Log_Document::text_length( (string) $edit['marker'] );
+				} elseif ( 'remove_block' === $op ) {
+					$group_blocks[ $edit['marker'] ] = false;
+					unset( $group_len[ 'ins-' . $edit['block_id'] ] );
+				}
 			}
 			$this->retry_queue[ $client ] = array();
 
-			return array() === $updates ? null : $updates;
+			if ( array() === $updates ) {
+				return null;
+			}
+			$this->sent_since_read[ $client ] = true;
+
+			return $updates;
 		}
 
 		/**

@@ -48,6 +48,33 @@ export async function findConflictCard< T extends EditorWindow >(
 }
 
 /**
+ * Makes a conflict the engine cannot merge by itself: two people select
+ * the whole text of the first paragraph and type over it at the same
+ * moment. One of the two rewrites is set aside for review.
+ *
+ * @param first  One window.
+ * @param second The other window.
+ */
+export async function rewriteSameWords(
+	first: EditorWindow,
+	second: EditorWindow
+): Promise< void > {
+	for ( const { page, editor } of [ first, second ] ) {
+		await editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first()
+			.click();
+		await page.keyboard.press( 'ControlOrMeta+a' );
+	}
+
+	// Both first keys leave before either tab hears of the other.
+	await Promise.all( [
+		first.page.keyboard.type( 'one one one', { delay: 100 } ),
+		second.page.keyboard.type( 'two two two', { delay: 100 } ),
+	] );
+}
+
+/**
  * Opens the review dialog of the first conflict card in a window and
  * returns the dialog once it is visible.
  *

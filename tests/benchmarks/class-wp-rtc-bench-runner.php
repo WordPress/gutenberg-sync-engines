@@ -189,9 +189,17 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 					// call below is measured.
 					$updates = $profile->author( $client, $edit, $round_index );
 
-					// The quality ledger (requests == edits, and the
-					// positional record_disposition() mapping below) rests on
-					// one update per authored edit; a profile that breaks
+					// A client may hold an edit until its next read (a tab
+					// sends one group of edits at a time). The profile sends
+					// it in the follow-up after that read, and its outcome
+					// is counted there.
+					if ( array() === $updates ) {
+						continue;
+					}
+
+					// The quality ledger (the positional
+					// record_disposition() mapping below) rests on one
+					// update per edit that is sent now; a profile that breaks
 					// that shape must abort before producing numbers.
 					if ( 1 !== count( $updates ) ) {
 						throw new RuntimeException(

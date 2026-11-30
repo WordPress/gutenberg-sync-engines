@@ -142,12 +142,11 @@ foreach ( $wp_rtc_bench_sizes as $wp_rtc_bench_size ) {
 			'intentId' => 'bench-' . $seq,
 			'baseSeq'  => $seq,
 			'txnId'    => null,
-			'type'     => 'insert_text',
+			'type'     => 'edit_text',
 			'payload'  => array(
 				'syncId' => WP_Intent_Log_Planner::genesis_sync_id( $wp_rtc_bench_post_id, 0, array( $seq % $wp_rtc_bench_paragraphs ) ),
 				'field'  => 'content',
-				'offset' => 0,
-				'text'   => 'x',
+				'ops'    => array( array( 'insert' => 'x' ) ),
 			),
 		);
 	};

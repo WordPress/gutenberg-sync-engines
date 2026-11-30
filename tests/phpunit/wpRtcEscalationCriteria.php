@@ -62,6 +62,17 @@ class Tests_Collaboration_WpSyncEscalationCriteria extends WP_UnitTestCase {
 					'WP_Intent_Log_Engine' => array( 0.0, 0.0 ),
 				),
 			),
+			'shared-paragraph'    => array(
+				'rounds'     => 30,
+				'clients'    => 3,
+				'paragraphs' => 4,
+				'bands'      => array(
+					// Everyone types into one paragraph, and one client
+					// holds its typing for a few rounds. Text that does
+					// not overlap merges: nothing goes to review.
+					'WP_Intent_Log_Engine' => array( 0.0, 0.0 ),
+				),
+			),
 			'save-sync-session'   => array(
 				'rounds'     => 60,
 				'clients'    => 3,

@@ -274,6 +274,15 @@ const MATRIX = {
 		reps: 3,
 		warmup: 1,
 	},
+	// Typing in one paragraph: text that does not overlap must merge
+	// without review, also when a client's edits meet rows it had not seen.
+	'shared-paragraph': {
+		rounds: 60,
+		clients: 4,
+		paragraphs: 4,
+		reps: 3,
+		warmup: 1,
+	},
 	'structural-churn': {
 		rounds: 60,
 		clients: 4,

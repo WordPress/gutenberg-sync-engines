@@ -135,6 +135,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Workload' ) ) {
 				'long-form'           => 'One editor in a much LARGER document (does engine cost scale with document size? Combine with fill= for a size sweep).',
 				'parallel-paragraphs' => 'Several editors, each in their own paragraph (clean concurrent merges).',
 				'contended-paragraph' => 'Several editors typing into the SAME paragraph (high escalation).',
+				'shared-paragraph'    => 'Several editors typing text into ONE paragraph, at its start and its end, while the last client reads only every 3rd round. Text that does not overlap merges, so nothing should go to review.',
 				'mixed-newsroom'      => 'Mostly parallel editing with occasional collisions.',
 				'laggy-newsroom'      => 'Mixed newsroom where the last client reads only every 10th round (stale bases, deep transforms, catch-up reads).',
 				'structural-churn'    => 'Concurrent block inserts/removals alongside typing (block-structure stress).',
@@ -265,6 +266,11 @@ if ( ! class_exists( 'WP_RTC_Bench_Workload' ) ) {
 			if ( 'laggy-newsroom' === $scenario && $clients > 1 ) {
 				$read_every[ $clients - 1 ] = 10;
 			}
+			if ( 'shared-paragraph' === $scenario && $clients > 1 ) {
+				// One client holds its typing for a few rounds, so its
+				// edits meet rows it had not seen.
+				$read_every[ $clients - 1 ] = 3;
+			}
 			if ( 'save-sync-session' === $scenario ) {
 				// The sync cadence: every client reads every 10th round.
 				$read_every = array_fill( 0, max( 1, $clients ), 10 );
@@ -325,6 +331,17 @@ if ( ! class_exists( 'WP_RTC_Bench_Workload' ) ) {
 							$edits[] = array(
 								'client'    => $c,
 								'paragraph' => $c % $paragraphs,
+								'op'        => 'text',
+							);
+						}
+						break;
+
+					case 'shared-paragraph':
+						// Every client types into the first paragraph.
+						for ( $c = 0; $c < $clients; $c++ ) {
+							$edits[] = array(
+								'client'    => $c,
+								'paragraph' => 0,
 								'op'        => 'text',
 							);
 						}
