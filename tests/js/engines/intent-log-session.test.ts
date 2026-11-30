@@ -24,6 +24,7 @@ import {
 	canonicalJson,
 	createDocument,
 } from '../../../src/engines/intent-log/document.js';
+import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
 
 const GENESIS_BLOCKS = [
 	{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello world' },
@@ -142,16 +143,48 @@ function makeSession( userId: number, clientId: number ) {
 	return createIntentLogSession( { userId, clientId } );
 }
 
+/**
+ * The payload of a text edit that puts text into a field.
+ *
+ * @param syncId The block.
+ * @param offset Where the text goes.
+ * @param text   The text.
+ * @param field  The field.
+ * @return The payload.
+ */
+function insertAt(
+	syncId: string,
+	offset: number,
+	text: string,
+	field = 'content'
+) {
+	return { syncId, field, ops: changeOps( offset, 0, text ) };
+}
+
+/**
+ * The payload of a text edit that replaces part of a paragraph's text.
+ *
+ * @param syncId  The block.
+ * @param start   Where the replaced text starts.
+ * @param removed How long it is.
+ * @param text    The text that takes its place.
+ * @return The payload.
+ */
+function rewriteAt(
+	syncId: string,
+	start: number,
+	removed: number,
+	text: string
+) {
+	return { syncId, field: 'content', ops: changeOps( start, removed, text ) };
+}
+
 describe( 'intent-log session codec', () => {
 	it( 'bootstraps from the snapshot row and ignores duplicate snapshots', () => {
 		const session = makeSession( 1, 11 );
 		expect( session.isInitialized() ).toBe( false );
 		expect( () =>
-			session.author( 'insert_text', {
-				syncId: 'p1',
-				offset: 0,
-				text: 'x',
-			} )
+			session.author( 'edit_text', insertAt( 'p1', 0, 'x' ) )
 		).toThrow( 'snapshot' );
 
 		const snapshot = {
@@ -170,7 +203,7 @@ describe( 'intent-log session codec', () => {
 		expect( canonicalJson( session.getDocument()! ) ).toBe( before );
 	} );
 
-	it( 'stale-base recovery excludes rejected conflicts and keeps still-pending work', () => {
+	it( 'stale-base recovery leaves out an edit the server set aside and builds every other unanswered edit again', () => {
 		const session = makeSession( 1, 11 );
 		session.receiveUpdate( {
 			data: JSON.stringify( { doc: createDocument( GENESIS_BLOCKS ) } ),
@@ -181,22 +214,16 @@ describe( 'intent-log session codec', () => {
 				Parameters< IntentLogSession[ 'onStaleBaseRecovery' ] >[ 0 ]
 			>();
 		session.onStaleBaseRecovery( recover );
-		const stale = session.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 11,
-			text: '!',
-		} );
-		const rejected = session.author( 'insert_text', {
-			syncId: 'q1',
-			field: 'content',
-			offset: 0,
-			text: 'rejected ',
-		} );
-		session.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 0,
-			text: 'pending ',
-		} );
+		const stale = session.author( 'edit_text', insertAt( 'p1', 11, '!' ) );
+		const rejected = session.author(
+			'edit_text',
+			insertAt( 'q1', 0, 'rejected ' )
+		);
+		session.author( 'edit_text', insertAt( 'p1', 0, 'pending ' ) );
+		// All three go out as one group.
+		expect(
+			session.takeUpdatesToSend( { maxBytes: Infinity } )
+		).toHaveLength( 3 );
 		const acks = [
 			{
 				intentId: stale.intentId,
@@ -213,17 +240,18 @@ describe( 'intent-log session codec', () => {
 		expect( recover ).toHaveBeenCalledTimes( 1 );
 		const [ { base, target, seq } ] = recover.mock.calls[ 0 ];
 		expect( seq ).toBe( 0 );
-		expect( base.root[ 0 ].fields.content.text ).toBe(
-			'pending Hello world'
-		);
+		// Everything unanswered is taken off the list and built again:
+		// the refused edit and the one typed after it.
+		expect( base.root[ 0 ].fields.content.text ).toBe( 'Hello world' );
 		expect( target.root[ 0 ].fields.content.text ).toBe(
 			'pending Hello world!'
 		);
+		// The edit the server set aside is not sent again silently.
 		expect( target.root[ 1 ] ).toEqual( base.root[ 1 ] );
 		expect( target.root[ 1 ].fields.content.text ).toBe(
 			'To be or not to be'
 		);
-		expect( session.getPendingCount() ).toBe( 1 );
+		expect( session.getPendingCount() ).toBe( 0 );
 		session.receiveDispositions!( acks );
 		expect( recover ).toHaveBeenCalledTimes( 1 );
 	} );
@@ -247,11 +275,10 @@ describe( 'intent-log session codec', () => {
 		session.onReset( () => resets++ );
 
 		// Pending local work exists when the reset arrives.
-		const pending = session.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 0,
-			text: 'pending',
-		} );
+		const pending = session.author(
+			'edit_text',
+			insertAt( 'p1', 0, 'pending' )
+		);
 		expect( session.getPendingCount() ).toBe( 1 );
 		// The transport takes the edit, so the server may have it.
 		expect(
@@ -335,11 +362,7 @@ describe( 'intent-log session codec', () => {
 		} );
 		session.receiveUpdate( wire.rowsAfter( 0 )[ 0 ] );
 
-		const intent = session.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 5,
-			text: '!',
-		} );
+		const intent = session.author( 'edit_text', insertAt( 'p1', 5, '!' ) );
 
 		expect( intent.actorId ).toBe( 'u1c11' );
 		expect( intent.payload.field ).toBe( 'content' );
@@ -366,17 +389,9 @@ describe( 'intent-log session codec', () => {
 
 		// Alice's insert is accepted first; Bob authors at the same base
 		// offset — his accepted form must come back TRANSFORMED (shifted).
-		alice.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 0,
-			text: 'AA',
-		} );
+		alice.author( 'edit_text', insertAt( 'p1', 0, 'AA' ) );
 		aliceLink.poll();
-		bob.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 5,
-			text: 'B',
-		} );
+		bob.author( 'edit_text', insertAt( 'p1', 5, 'B' ) );
 		const dispositions = bobLink.poll()!;
 		aliceLink.poll();
 
@@ -405,11 +420,7 @@ describe( 'intent-log session codec', () => {
 		aliceLink.poll();
 		bobLink.poll();
 
-		alice.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 0,
-			text: 'AA',
-		} );
+		alice.author( 'edit_text', insertAt( 'p1', 0, 'AA' ) );
 		aliceLink.poll();
 		bobLink.poll();
 
@@ -419,11 +430,7 @@ describe( 'intent-log session codec', () => {
 
 		// Bob's next intent must still be accepted and converge — before
 		// the guard, the inflated local head made the server void it.
-		bob.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 5,
-			text: 'B',
-		} );
+		bob.author( 'edit_text', insertAt( 'p1', 5, 'B' ) );
 		const dispositions = bobLink.poll()!;
 		aliceLink.poll();
 
@@ -480,7 +487,7 @@ describe( 'intent-log session codec', () => {
 		expect( wire.doc().root[ 0 ].attrs.align ).toBe( 'wide' );
 	} );
 
-	it( 'seeds replans from its own parked rows: a keystroke that still counts a set-aside letter is a dependent, on the client and the server alike', () => {
+	it( 'merges typing at the start with typing someone else did at the end at the same time', () => {
 		const wire = makeWireServer();
 		const alice = makeSession( 1, 11 );
 		const bob = makeSession( 2, 22 );
@@ -490,61 +497,178 @@ describe( 'intent-log session codec', () => {
 		bobLink.poll();
 
 		// Alice appends a space. Bob has not seen it when he types "ab".
-		alice.author( 'insert_text', { syncId: 'p1', offset: 11, text: ' ' } );
+		alice.author( 'edit_text', insertAt( 'p1', 11, ' ' ) );
 		aliceLink.poll();
-		bob.author( 'insert_text', { syncId: 'p1', offset: 0, text: 'a' } );
-		bob.author( 'insert_text', { syncId: 'p1', offset: 1, text: 'b' } );
+		bob.author( 'edit_text', insertAt( 'p1', 0, 'a' ) );
+		bob.author( 'edit_text', insertAt( 'p1', 1, 'b' ) );
+		// The first letter goes out at once. The second waits for its
+		// answer, and is adjusted around Alice's row in the meantime.
 		const first = bobLink.poll()!;
-		// "b" clashes and takes "a" with it: the burst parks whole.
-		expect( first.map( ( d ) => d.status ) ).toEqual( [
-			'escalated',
-			'escalated',
+		const second = bobLink.poll()!;
+		aliceLink.poll();
+
+		// Nothing overlaps, so nothing goes to review.
+		expect( first ).toMatchObject( [ { status: 'applied' } ] );
+		expect( second ).toMatchObject( [ { status: 'applied' } ] );
+		expect( bob.getProposals() ).toEqual( [] );
+		expect( wire.doc().root[ 0 ].fields.content.text ).toBe(
+			'abHello world '
+		);
+		const serverJson = canonicalJson( wire.doc() );
+		expect( canonicalJson( bob.getDocument()! ) ).toBe( serverJson );
+		expect( canonicalJson( alice.getDocument()! ) ).toBe( serverJson );
+	} );
+
+	it( 'sets aside a keystroke typed on top of a set-aside edit the editor still shows, and the server stores it for review', () => {
+		const wire = makeWireServer();
+		const alice = makeSession( 1, 11 );
+		const bob = makeSession( 2, 22 );
+		const aliceLink = connect( wire, alice );
+		const bobLink = connect( wire, bob );
+		aliceLink.poll();
+		bobLink.poll();
+		// Bob's editor shows the first document, and says so.
+		bob.setShownSeq( 0 );
+
+		// Alice rewrites "world". Bob has not seen it when he rewrites
+		// the same word.
+		alice.author( 'edit_text', rewriteAt( 'p1', 6, 5, 'all' ) );
+		aliceLink.poll();
+		bob.authorFromEditor( [
+			{ type: 'edit_text', payload: rewriteAt( 'p1', 6, 5, 'there' ) },
 		] );
-		// The parked rows carry the settling seq: Alice's entry at 0.
+		const first = bobLink.poll()!;
+		expect( first ).toMatchObject( [
+			{ status: 'escalated', reason: 'concurrent-replace-overlap' },
+		] );
+		// The review item names the row that settled it: Alice's, at 0.
 		expect( bob.getProposals()[ 0 ] ).toMatchObject( {
-			reason: 'frame-conflict',
+			reason: 'concurrent-replace-overlap',
 			atSeq: 0,
 		} );
-		expect( bob.getProposals()[ 1 ] ).toMatchObject( {
+		expect( bob.getDocument()!.root[ 0 ].fields.content.text ).toBe(
+			'Hello all'
+		);
+
+		// Bob's editor still shows "Hello there", so "!" is typed behind
+		// a word the document does not have.
+		const [ after ] = bob.authorFromEditor( [
+			{ type: 'edit_text', payload: insertAt( 'p1', 11, '!' ) },
+		] );
+		// The tab decides it: the edit is marked, and not on screen.
+		expect( after.setAside ).toEqual( {
 			reason: 'dependent-on-escalated',
 			atSeq: 0,
 		} );
-
-		// Bob's editor still shows the "b", so "c" is typed at offset 2
-		// (counting it) and at the frame Bob last displayed (seq 0).
-		const [ c ] = bob.authorBatch(
-			[
-				{
-					type: 'insert_text',
-					payload: { syncId: 'p1', offset: 2, text: 'c' },
-				},
-			],
-			{ baseSeq: 0 }
-		);
-		expect( c.baseSeq ).toBe( 0 );
-		// Predicted as the dependent it will be: absent from Bob's canvas.
+		expect( after.baseSeq ).toBe( 0 );
+		expect(
+			bob.getPredictedSetAside().map( ( edit ) => edit.intentId )
+		).toEqual( [ after.intentId ] );
 		expect( bob.getDocument()!.root[ 0 ].fields.content.text ).toBe(
-			'Hello world '
+			'Hello all'
 		);
 		const second = bobLink.poll()!;
 		expect( second[ 0 ] ).toMatchObject( {
 			status: 'escalated',
 			reason: 'dependent-on-escalated',
 		} );
+		expect(
+			bob.getProposals().map( ( proposal ) => proposal.reason )
+		).toEqual( [ 'concurrent-replace-overlap', 'dependent-on-escalated' ] );
 		aliceLink.poll();
 		const serverJson = canonicalJson( wire.doc() );
 		expect( canonicalJson( bob.getDocument()! ) ).toBe( serverJson );
 		expect( canonicalJson( alice.getDocument()! ) ).toBe( serverJson );
-		expect( wire.doc().root[ 0 ].fields.content.text ).toBe(
-			'Hello world '
-		);
+		expect( wire.doc().root[ 0 ].fields.content.text ).toBe( 'Hello all' );
 
-		// Authored after Bob observed the clash (at his cursor): clean.
-		bob.author( 'insert_text', { syncId: 'p1', offset: 1, text: 'x' } );
+		// The editor is brought to the newest document. An edit made on
+		// it is an ordinary one again.
+		bob.setShownSeq( bob.getSeq() );
+		const [ clean ] = bob.authorFromEditor( [
+			{ type: 'edit_text', payload: insertAt( 'p1', 1, 'x' ) },
+		] );
+		expect( clean.setAside ).toBeUndefined();
 		const third = bobLink.poll()!;
 		expect( third[ 0 ] ).toMatchObject( { status: 'applied' } );
+		expect( wire.doc().root[ 0 ].fields.content.text ).toBe( 'Hxello all' );
+	} );
+
+	it( 'lists what the editor has not shown yet: other people’s rows and edits made by other code', () => {
+		const wire = makeWireServer();
+		const alice = makeSession( 1, 11 );
+		const bob = makeSession( 2, 22 );
+		const aliceLink = connect( wire, alice );
+		const bobLink = connect( wire, bob );
+		aliceLink.poll();
+		bobLink.poll();
+		bob.setShownSeq( 0 );
+		expect( bob.getUnshown() ).toEqual( [] );
+
+		// An edit from the editor is on screen already.
+		bob.authorFromEditor( [
+			{ type: 'edit_text', payload: insertAt( 'p1', 11, '!' ) },
+		] );
+		expect( bob.getUnshown() ).toEqual( [] );
+
+		// Alice's row arrives while Bob's edit waits. It is listed as it
+		// applies on top of what Bob's editor shows.
+		alice.author( 'edit_text', insertAt( 'p1', 0, 'AA' ) );
+		aliceLink.poll();
+		bobLink.poll();
+		expect( bob.getUnshown().map( ( row ) => row.payload ) ).toEqual( [
+			insertAt( 'p1', 0, 'AA' ),
+		] );
+
+		// An edit made by other code (a review decision, an undo) is not
+		// on screen either.
+		const byOtherCode = bob.author(
+			'edit_text',
+			insertAt( 'p1', 2, '> ' )
+		);
+		expect( bob.getUnshown().map( ( row ) => row.intentId ) ).toEqual( [
+			expect.any( String ),
+			byOtherCode.intentId,
+		] );
+
+		// The editor shows everything: nothing is left.
+		bob.setShownSeq( bob.getSeq() );
+		expect( bob.getUnshown() ).toEqual( [] );
+	} );
+
+	it( 'moves an edit worked out on an older stored document past what was stored since', () => {
+		const wire = makeWireServer();
+		const alice = makeSession( 1, 11 );
+		const bob = makeSession( 2, 22 );
+		const aliceLink = connect( wire, alice );
+		const bobLink = connect( wire, bob );
+		aliceLink.poll();
+		bobLink.poll();
+		// The undo history keeps the rows since its oldest step.
+		bob.setUndoRetainSeq( 0 );
+
+		bob.author( 'edit_text', insertAt( 'p1', 11, '!' ) );
+		bobLink.poll();
+		alice.author( 'edit_text', insertAt( 'p1', 0, 'AA' ) );
+		aliceLink.poll();
+		bobLink.poll();
+		expect( bob.getDocument()!.root[ 0 ].fields.content.text ).toBe(
+			'AAHello world!'
+		);
+
+		// The reverse of Bob's edit, on the document right after it.
+		const [ undo ] = bob.authorAt(
+			[ { type: 'edit_text', payload: rewriteAt( 'p1', 11, 1, '' ) } ],
+			{ seq: 1, txnId: 'undo-1' }
+		);
+		expect( undo.payload.ops ).toEqual( [ { retain: 13 }, { delete: 1 } ] );
+		expect( undo.txnId ).toBe( 'undo-1' );
+		expect( bobLink.poll()! ).toMatchObject( [ { status: 'applied' } ] );
+		aliceLink.poll();
 		expect( wire.doc().root[ 0 ].fields.content.text ).toBe(
-			'Hxello world '
+			'AAHello world'
+		);
+		expect( canonicalJson( alice.getDocument()! ) ).toBe(
+			canonicalJson( wire.doc() )
 		);
 	} );
 
@@ -556,13 +680,8 @@ describe( 'intent-log session codec', () => {
 				actorId: 'u9c99',
 				baseSeq: seq - 1,
 				txnId: null,
-				type: 'insert_text',
-				payload: {
-					syncId: 'p1',
-					field: 'content',
-					offset,
-					text: 'x',
-				},
+				type: 'edit_text',
+				payload: insertAt( 'p1', offset, 'x' ),
 				seq,
 			} ),
 		} );
@@ -702,7 +821,7 @@ describe( 'intent-log session codec', () => {
 		const settled = jest.fn();
 		alice.onDisposition( settled );
 
-		alice.author( 'insert_text', { syncId: 'p1', offset: 0, text: 'x' } );
+		alice.author( 'edit_text', insertAt( 'p1', 0, 'x' ) );
 		const before = canonicalJson( alice.getDocument()! );
 
 		// The server answers an update it could read no id from like this.
@@ -749,19 +868,9 @@ describe( 'intent-log session codec', () => {
 		aliceLink.poll();
 		bobLink.poll();
 
-		alice.author( 'insert_text', {
-			syncId: 'q1',
-			field: 'content',
-			offset: 0,
-			text: 'Q: ',
-		} );
+		alice.author( 'edit_text', insertAt( 'q1', 0, 'Q: ' ) );
 		aliceLink.poll();
-		bob.author( 'insert_text', {
-			syncId: 'q1',
-			field: 'citation',
-			offset: 0,
-			text: 'Wm. ',
-		} );
+		bob.author( 'edit_text', insertAt( 'q1', 0, 'Wm. ', 'citation' ) );
 		const dispositions = bobLink.poll()!;
 		aliceLink.poll();
 
@@ -794,11 +903,7 @@ describe( 'intent-log session codec', () => {
 
 		session.receiveUpdate( wire.rowsAfter( 0 )[ 0 ] );
 
-		const intent = session.author( 'insert_text', {
-			syncId: 'p1',
-			offset: 5,
-			text: '!',
-		} );
+		const intent = session.author( 'edit_text', insertAt( 'p1', 5, '!' ) );
 		const listener = jest.fn();
 
 		session.onDiscard( listener );
@@ -821,7 +926,7 @@ describe( 'intent-log session codec', () => {
 			data: JSON.stringify( { doc: createDocument( GENESIS_BLOCKS ) } ),
 			type: INTENT_LOG_UPDATE_TYPES.SNAPSHOT,
 		} );
-		session.author( 'insert_text', { syncId: 'p1', offset: 0, text: 'x' } );
+		session.author( 'edit_text', insertAt( 'p1', 0, 'x' ) );
 		expect( session.isInitialized() ).toBe( true );
 
 		expect( session.onRoomRestart() ).toBe( 'rebootstrap' );
@@ -852,13 +957,8 @@ describe( 'intent-log session codec', () => {
 				actorId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
-				type: 'insert_text',
-				payload: {
-					syncId: 'p1',
-					field: 'content',
-					offset,
-					text: 'x',
-				},
+				type: 'edit_text',
+				payload: insertAt( 'p1', offset, 'x' ),
 			} ),
 			type: INTENT_LOG_UPDATE_TYPES.INTENT,
 		} );
@@ -880,16 +980,11 @@ describe( 'intent-log session codec', () => {
 					actorId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 5,
-						text: '!',
-					},
+					type: 'edit_text',
+					payload: rewriteAt( 'p1', 5, 1, '!' ),
 				},
 				actorId: 'u8c8',
-				reason: 'frame-conflict',
+				reason: 'concurrent-replace-overlap',
 			} ),
 			type: INTENT_LOG_UPDATE_TYPES.PARKED,
 		} );

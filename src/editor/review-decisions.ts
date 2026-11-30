@@ -9,6 +9,11 @@ import { parse, serialize, serializeRawBlock } from '@wordpress/blocks';
  */
 import { getBlock } from '../engines/intent-log/document.js';
 import { mintSyncId } from '../engines/intent-log/sync-id.js';
+import {
+	changeOps,
+	insertedText,
+	isValid as isValidOps,
+} from '../engines/intent-log/text-ops.js';
 import type { BlockSpec } from '../engines/intent-log/document.js';
 import type {
 	EngineBlock,
@@ -422,9 +427,8 @@ export function createReviewDecisions(
 		}
 
 		options.onAuthored(
-			session.authorBatch( derived.intents, {
+			session.authorHead( derived.intents, {
 				txnId: globalThis.crypto.randomUUID(),
-				baseSeq: session.getSeq(),
 			} )
 		);
 	};
@@ -452,19 +456,23 @@ export function createReviewDecisions(
 		const block = doc ? getBlock( doc, syncId ) : null;
 		let restoredText: string | undefined;
 
-		if ( 'insert_text' === type || 'replace_text' === type ) {
-			restoredText = textOf( payload.text );
+		if ( 'edit_text' === type && isValidOps( payload.ops ) ) {
+			// What the edit inserted. What it removed stays removed.
+			restoredText = insertedText( payload.ops );
 		} else if ( 'replace_attr_content' === type ) {
 			restoredText = textOf( payload.newText );
 		}
 
 		if ( restoredText ) {
 			if ( block ) {
-				session.author( 'insert_text', {
+				session.author( 'edit_text', {
 					syncId,
 					field,
-					offset: ( block.fields[ field ]?.text ?? '' ).length,
-					text: restoredText,
+					ops: changeOps(
+						( block.fields[ field ]?.text ?? '' ).length,
+						0,
+						restoredText
+					),
 				} );
 			} else {
 				session.author( 'insert_block', {

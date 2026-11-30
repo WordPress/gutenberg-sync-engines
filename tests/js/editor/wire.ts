@@ -169,8 +169,30 @@ export interface WireLink {
 	 * the tab the rows it has not seen, then the answers to what it sent.
 	 */
 	poll: () => EngineDisposition[] | null;
+	/**
+	 * Exchanges with the server until the tab has nothing more on its
+	 * way. A tab sends one group of edits and waits for the answer, so
+	 * edits made while a group is out take one more exchange.
+	 *
+	 * @return Every answer, in the order the server gave them.
+	 */
+	settle: () => EngineDisposition[];
 	/** How many updates wait to be sent. */
 	queued: () => number;
+}
+
+/** How a tab's connection sends. */
+export interface WireLinkOptions {
+	/**
+	 * When the tab's updates are taken from its session.
+	 *
+	 * - `at-once` (the default): the moment the session says that work
+	 *   waits, as an open WebSocket does. They reach the server with the
+	 *   next exchange.
+	 * - `when-polled`: at the start of each exchange, as the polling
+	 *   transport does. Everything that waits then goes in one request.
+	 */
+	takes?: 'at-once' | 'when-polled';
 }
 
 /**
@@ -178,35 +200,64 @@ export interface WireLink {
  *
  * @param wire    The server.
  * @param session The tab's session.
+ * @param options How the connection sends.
  * @return The connection.
  */
 export function connectToWire(
 	wire: WireServer,
-	session: IntentLogSession
+	session: IntentLogSession,
+	options: WireLinkOptions = {}
 ): WireLink {
 	const queue: EngineUpdate[] = [];
+	const takesWhenPolled = 'when-polled' === options.takes;
 	let cursor = 0;
 
+	const take = (): void => {
+		queue.push( ...session.takeUpdatesToSend( { maxBytes: Infinity } ) );
+	};
+
 	// What a transport does when the session has something to send.
-	session.onWorkWaiting( () =>
-		queue.push( ...session.takeUpdatesToSend( { maxBytes: Infinity } ) )
-	);
+	session.onWorkWaiting( () => {
+		if ( ! takesWhenPolled ) {
+			take();
+		}
+	} );
+
+	const poll = (): EngineDisposition[] | null => {
+		if ( takesWhenPolled ) {
+			take();
+		}
+
+		const sent = queue.splice( 0 );
+		const dispositions = sent.length > 0 ? wire.ingest( sent ) : null;
+		const updates = wire.rowsAfter( cursor );
+
+		cursor = wire.rowCount();
+
+		session.receiveUpdates( updates );
+
+		if ( dispositions ) {
+			session.receiveDispositions?.( dispositions );
+		}
+
+		return dispositions;
+	};
 
 	return {
-		poll() {
-			const sent = queue.splice( 0 );
-			const dispositions = sent.length > 0 ? wire.ingest( sent ) : null;
-			const updates = wire.rowsAfter( cursor );
+		poll,
+		settle() {
+			const answers: EngineDisposition[] = [];
 
-			cursor = wire.rowCount();
+			// Far more exchanges than any test needs.
+			for ( let exchange = 0; exchange < 100; exchange++ ) {
+				answers.push( ...( poll() ?? [] ) );
 
-			session.receiveUpdates( updates );
-
-			if ( dispositions ) {
-				session.receiveDispositions?.( dispositions );
+				if ( 0 === queue.length && ! session.hasUpdatesToSend() ) {
+					return answers;
+				}
 			}
 
-			return dispositions;
+			throw new Error( 'The tab never stopped sending.' );
 		},
 		queued: () => queue.length,
 	};

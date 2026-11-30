@@ -88,8 +88,37 @@ export function isSyncDebugEnabled(): boolean {
 }
 
 /**
+ * One-line form of a text edit's steps: `@5 +" world"` for an insert at 5,
+ * `@5 -3` for three units removed there, both for a rewrite.
+ *
+ * @param ops The steps (see text-ops.js).
+ * @return Compact summary.
+ */
+function summarizeOps( ops: unknown ): string {
+	if ( ! Array.isArray( ops ) ) {
+		return '';
+	}
+
+	let at = 0;
+	const parts: string[] = [];
+
+	for ( const op of ops ) {
+		if ( 'number' === typeof op?.retain ) {
+			at += op.retain;
+		} else if ( 'string' === typeof op?.insert ) {
+			parts.push( `@${ at } +${ JSON.stringify( op.insert ) }` );
+		} else if ( 'number' === typeof op?.delete ) {
+			parts.push( `@${ at } -${ op.delete }` );
+			at += op.delete;
+		}
+	}
+
+	return parts.join( ' ' );
+}
+
+/**
  * One-line human form of an intent payload — the decoding that makes the
- * tail readable ('insert_text p1.content @5 +" world"' instead of nested
+ * tail readable ('edit_text p1.content @5 +" world"' instead of nested
  * JSON strings).
  *
  * @param type    Intent type.
@@ -104,20 +133,8 @@ function summarizeIntentPayload(
 		payload.field ? `.${ payload.field }` : ''
 	}`;
 	switch ( type ) {
-		case 'insert_text':
-			return `${ target } @${ payload.offset } +${ JSON.stringify(
-				payload.text
-			) }`;
-		case 'delete_text':
-			return `${ target } -[${ payload.start },${
-				payload.end
-			}) ${ JSON.stringify( payload.removedText ) }`;
-		case 'replace_text':
-			return `${ target } [${ payload.start },${
-				payload.end
-			}) ${ JSON.stringify( payload.removedText ) }→${ JSON.stringify(
-				payload.text
-			) }`;
+		case 'edit_text':
+			return `${ target } ${ summarizeOps( payload.ops ) }`;
 		case 'format_text':
 			return `${ target } [${ payload.start },${ payload.end }) ${
 				payload.format

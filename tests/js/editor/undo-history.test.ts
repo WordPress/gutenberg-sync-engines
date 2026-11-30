@@ -8,6 +8,7 @@ import { describe, expect, it, jest } from '@jest/globals';
  */
 import { createIntentLogSession } from '../../../src/engines/intent-log-session';
 import { getBlock } from '../../../src/engines/intent-log/document.js';
+import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
 import { createUndoHistory } from '../../../src/editor/undo-history';
 import { connectToWire, createWireServer, type WireServer } from './wire';
 
@@ -45,20 +46,16 @@ function tab( wire: WireServer = createWireServer( BLOCKS ), clientId = 11 ) {
 
 		history.record(
 			session,
-			session.authorBatch(
-				[
-					{
-						type: 'insert_text',
-						payload: {
-							syncId: 'p1',
-							field: 'content',
-							offset: current.length,
-							text,
-						},
+			session.authorFromEditor( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: changeOps( current.length, 0, text ),
 					},
-				],
-				{ baseSeq: session.getSeq() }
-			),
+				},
+			] ),
 			startsNewLevel
 		);
 	};
@@ -126,11 +123,12 @@ describe( 'undo history', () => {
 		type( 'a', true );
 		type( 'b', false );
 		type( 'c', false );
-		link.poll();
+		// The first key goes out at once. The others wait for its answer.
+		link.settle();
 		expect( serverText() ).toBe( 'Hello worldabc' );
 
 		expect( history.undo( session ) ).toBe( true );
-		link.poll();
+		link.settle();
 		expect( serverText() ).toBe( 'Hello world' );
 		expect( history.undo( session ) ).toBe( false );
 	} );
@@ -175,15 +173,16 @@ describe( 'undo history', () => {
 		// Nothing can be reversed yet.
 		expect( link.queued() ).toBe( 1 );
 
-		// The answer arrives, and the reverse edits go out with it.
+		// The answer arrives, and both reverse edits go out together:
+		// they belong to one step.
 		link.poll();
-		expect( link.queued() ).toBeGreaterThan( 0 );
-		link.poll();
+		expect( link.queued() ).toBe( 2 );
+		link.settle();
 		expect( serverText() ).toBe( 'Hello world' );
 
 		// The redo step was filled when the undo was carried out.
 		expect( history.redo( session ) ).toBe( true );
-		link.poll();
+		link.settle();
 		expect( serverText() ).toBe( 'Hello worldab' );
 	} );
 
@@ -196,18 +195,25 @@ describe( 'undo history', () => {
 
 		expect( history.undo( session ) ).toBe( true );
 		expect( history.redo( session ) ).toBe( true );
-		link.poll();
-		link.poll();
+		link.settle();
 		expect( serverText() ).toBe( 'Hello worldab' );
 
 		// The step is a step again.
 		expect( history.undo( session ) ).toBe( true );
-		link.poll();
+		link.settle();
 		expect( serverText() ).toBe( 'Hello world' );
 	} );
 
+	/*
+	 * The history pins the rows its steps need. A step whose undo waits
+	 * for an answer is on neither stack, and its rows are pinned too. If
+	 * they were not, a new edit or a row by someone else would move the
+	 * pin, the session would drop the rows, and the waiting undo would
+	 * reverse only the edits whose rows are still held: the text would end
+	 * as "Hello worldaZ", with the "b" taken back and the "a" left.
+	 */
 	it( 'still carries out a waiting undo when the person types something new', () => {
-		const { history, session, link, type, serverText } = tab();
+		const { history, session, link, type, serverText, localText } = tab();
 
 		type( 'a', true );
 		link.poll();
@@ -215,11 +221,25 @@ describe( 'undo history', () => {
 
 		expect( history.undo( session ) ).toBe( true );
 		type( 'Z', true );
-		link.poll();
-		link.poll();
+		link.settle();
 
 		expect( serverText() ).toBe( 'Hello worldZ' );
+		expect( localText() ).toBe( 'Hello worldZ' );
 		// The new edit ended the redo history.
+		expect( history.redo( session ) ).toBe( false );
+	} );
+
+	it( 'ends the redo history with a new edit while an undo waits', () => {
+		const { history, session, link, type } = tab();
+
+		type( 'a', true );
+		link.poll();
+		type( 'b', false );
+
+		expect( history.undo( session ) ).toBe( true );
+		type( 'Z', true );
+		link.settle();
+
 		expect( history.redo( session ) ).toBe( false );
 	} );
 
@@ -233,20 +253,16 @@ describe( 'undo history', () => {
 
 		// Bob adds text in front, after seeing Alice's edit.
 		bob.link.poll();
-		bob.session.authorBatch(
-			[
-				{
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 0,
-						text: 'Oh, ',
-					},
+		bob.session.authorHead( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { insert: 'Oh, ' } ],
 				},
-			],
-			{ baseSeq: bob.session.getSeq() }
-		);
+			},
+		] );
 		bob.link.poll();
 		alice.link.poll();
 
@@ -255,16 +271,86 @@ describe( 'undo history', () => {
 		expect( alice.serverText() ).toBe( 'Oh, Hello world' );
 	} );
 
+	it( 'undoes a typing run as one step after someone else typed earlier in the paragraph', () => {
+		const wire = createWireServer( BLOCKS );
+		const alice = tab( wire, 11 );
+		const bob = tab( wire, 22 );
+
+		alice.type( 'a', true );
+		alice.type( 'b', false );
+		alice.type( 'c', false );
+		alice.link.settle();
+
+		// Bob adds text in front, after seeing Alice's letters.
+		bob.link.poll();
+		bob.session.authorHead( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { insert: 'Oh, ' } ],
+				},
+			},
+		] );
+		bob.link.poll();
+		alice.link.settle();
+		expect( alice.serverText() ).toBe( 'Oh, Hello worldabc' );
+
+		// Each letter was stored four places further left than it sits
+		// now. The undo takes out those three letters and nothing else.
+		expect( alice.history.undo( alice.session ) ).toBe( true );
+		expect( alice.localText() ).toBe( 'Oh, Hello world' );
+		alice.link.settle();
+		expect( alice.serverText() ).toBe( 'Oh, Hello world' );
+
+		expect( alice.history.redo( alice.session ) ).toBe( true );
+		alice.link.settle();
+		expect( alice.serverText() ).toBe( 'Oh, Hello worldabc' );
+		expect( alice.localText() ).toBe( 'Oh, Hello worldabc' );
+	} );
+
+	it( 'undoes on the right letters when someone else’s text arrives between the keys of a step', () => {
+		const wire = createWireServer( BLOCKS );
+		const alice = tab( wire, 11 );
+		const bob = tab( wire, 22 );
+
+		alice.type( 'a', true );
+		alice.link.settle();
+
+		// Bob's text is stored between Alice's first and second key.
+		bob.link.poll();
+		bob.session.authorHead( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { insert: 'Oh, ' } ],
+				},
+			},
+		] );
+		bob.link.poll();
+		alice.link.settle();
+		alice.type( 'b', false );
+		alice.link.settle();
+		expect( alice.serverText() ).toBe( 'Oh, Hello worldab' );
+
+		expect( alice.history.undo( alice.session ) ).toBe( true );
+		alice.link.settle();
+		expect( alice.serverText() ).toBe( 'Oh, Hello world' );
+		expect( alice.localText() ).toBe( 'Oh, Hello world' );
+	} );
+
 	it( 'says a step had no effect when the server refused all of its edits', () => {
 		const wire = createWireServer( BLOCKS );
 		const alice = tab( wire, 11 );
 		const bob = tab( wire, 22 );
 
 		// Bob removes the block while Alice types in it.
-		bob.session.authorBatch(
-			[ { type: 'remove_block', payload: { syncId: 'p1' } } ],
-			{ baseSeq: bob.session.getSeq() }
-		);
+		bob.session.authorHead( [
+			{ type: 'remove_block', payload: { syncId: 'p1' } },
+		] );
 		alice.type( '!' );
 		bob.link.poll();
 		alice.link.poll();
@@ -297,20 +383,16 @@ describe( 'undo history', () => {
 
 		history.record(
 			first.session,
-			first.session.authorBatch(
-				[
-					{
-						type: 'insert_text',
-						payload: {
-							syncId: 'p1',
-							field: 'content',
-							offset: 0,
-							text: 'X',
-						},
+			first.session.authorFromEditor( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: [ { insert: 'X' } ],
 					},
-				],
-				{ baseSeq: first.session.getSeq() }
-			),
+				},
+			] ),
 			true
 		);
 		first.link.poll();

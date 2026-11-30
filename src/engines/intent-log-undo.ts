@@ -3,6 +3,10 @@
  */
 import { getBlock, locateBlock } from './intent-log/document.js';
 import { mintSyncId } from './intent-log/sync-id.js';
+import {
+	isValid as isValidOps,
+	reverse as reverseOps,
+} from './intent-log/text-ops.js';
 import { textSliceIntents } from './intent-log/text-slices.js';
 import { applyIntent } from './intent-log/reducer.js';
 import type {
@@ -17,8 +21,7 @@ import type {
  * Undo never rewinds the shared document. It sends new edits that reverse
  * the person's own accepted edits. This file works out the reverse of one
  * accepted edit, from the edit as the server accepted it and the document
- * right before it. Destructive edits carry what they removed, which is
- * what makes them reversible (see SPEC.md, "removedText").
+ * right before it. What an edit removed is read from that document.
  *
  * The undo steps, their order, and when the reverse edits are sent are in
  * src/editor/undo-history.ts.
@@ -112,48 +115,25 @@ export function deriveInverse(
 	} );
 
 	switch ( entry.type ) {
-		case 'insert_text':
-			return {
-				type: 'delete_text',
-				payload: {
-					syncId: payload.syncId,
-					field: payload.field,
-					start: payload.offset,
-					end: payload.offset + payload.text.length,
-					removedText: payload.text,
-				},
-			};
-
-		case 'delete_text':
-			return {
-				type: 'insert_text',
-				payload: {
-					syncId: payload.syncId,
-					field: payload.field,
-					offset: payload.start,
-					// The doc-derived text, NOT the carried removedText —
-					// transforms do not update the carried copy.
-					text: textBefore( payload.syncId, payload.field ).slice(
-						payload.start,
-						payload.end
-					),
-				},
-			};
-
-		case 'replace_text': {
-			const prior = textBefore( payload.syncId, payload.field ).slice(
-				payload.start,
-				payload.end
+		case 'edit_text': {
+			if ( ! isValidOps( payload.ops ) ) {
+				return null;
+			}
+			// The text the edit removed is read from the document
+			// before it. The edit itself does not carry it.
+			const ops = reverseOps(
+				payload.ops,
+				textBefore( payload.syncId, payload.field )
 			);
+			if ( 0 === ops.length ) {
+				return null;
+			}
 			return {
-				type: 'replace_text',
+				type: 'edit_text',
 				payload: {
 					syncId: payload.syncId,
 					field: payload.field,
-					start: payload.start,
-					end: payload.start + payload.text.length,
-					removedText: payload.text,
-					text: prior,
+					ops,
 				},
 			};
 		}

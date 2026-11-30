@@ -17,6 +17,7 @@ import type {
 	EntitySyncContext,
 	EntitySyncManager,
 } from '../../../src/editor/gutenberg-contract';
+import { INTENT_LOG_ENGINE_PROTOCOL } from '../../../src/engines/intent-log-session';
 
 /*
  * The plugin's startup: what loading the browser script registers, and in
@@ -136,7 +137,8 @@ beforeEach( () => {
 	page.__experimentalEnableRealTimeCollaboration = true;
 	page._wpCollaborationSync = {
 		engine: 'intent-log',
-		engineProtocol: 3,
+		// The server announces the protocol the engine speaks.
+		engineProtocol: INTENT_LOG_ENGINE_PROTOCOL,
 		transports: [ 'http-polling', 'websocket' ],
 		transportProtocol: 1,
 	};

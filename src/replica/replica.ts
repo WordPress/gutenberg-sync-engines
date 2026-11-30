@@ -2,18 +2,17 @@
  * Internal dependencies
  */
 import {
+	authorAt,
 	authorIntent,
+	authorShown,
 	clientReceive,
+	clientSettle,
 	createClient,
 	predictedDisposition,
-	replanClient,
+	setShown,
+	takeToSend,
+	withdrawIntent,
 } from '../engines/intent-log/client.js';
-import {
-	ESCALATION_REASONS,
-	groupUnits,
-	planBatch,
-	serverDocAt,
-} from '../engines/intent-log/rebase.js';
 import { createIntent } from '../engines/intent-log/intents.js';
 import type {
 	EngineDocument,
@@ -30,6 +29,11 @@ import type { EngineDisposition, EngineUpdate } from '../registry/types';
  * edits), and ONE list of everything the server has not answered yet: the
  * outgoing list. Nothing else holds unsent work. A transport asks this
  * object what to send and tells it when a connection was lost.
+ *
+ * Edits go out one group at a time. A group is sent, and no new edit is
+ * sent until every edit of the group has its answer. The edits that wait
+ * are adjusted around each row that arrives, so when their turn comes they
+ * count only on rows this tab has seen (see the core's client.js).
  *
  * The states:
  *
@@ -112,6 +116,22 @@ interface IdentifiedDisposition extends EngineDisposition {
 }
 
 /**
+ * The outcome the core knows for a server answer to an edit.
+ *
+ * @param status The answer's status.
+ * @return `applied`, `escalated`, or `voided` for anything else.
+ */
+function toCoreStatus(
+	status: EngineDisposition[ 'status' ]
+): IntentDisposition[ 'status' ] {
+	if ( 'applied' === status || 'escalated' === status ) {
+		return status;
+	}
+
+	return 'voided';
+}
+
+/**
  * Whether an answer names its update by id. The server answers an update
  * with no readable id by its place in the request, and this replica never
  * sends such an update.
@@ -166,17 +186,46 @@ export type OutgoingMark = 'not-sent' | 'in-flight' | 'send-again' | 'refused';
 
 type OutgoingKind = 'intent' | 'resolved' | 'cancel';
 
+const textEncoder = new TextEncoder();
+
 interface OutgoingEntry {
 	kind: OutgoingKind;
 	id: string;
-	update: EngineUpdate;
+	/**
+	 * What goes to the server. An edit has none until it is sent: until
+	 * then it is still adjusted around the rows that arrive, and the core
+	 * holds its current form.
+	 */
+	update: EngineUpdate | null;
 	/** Byte length of the update's data. */
 	dataSize: number;
 	/** What the update adds to a request: its JSON form plus a comma. */
 	cost: number;
 	mark: OutgoingMark;
-	/** The edit, for an entry of kind `intent`. */
-	intent?: IntentEnvelope;
+}
+
+/**
+ * The update that carries an edit, with its sizes.
+ *
+ * @param intent The edit, as it goes to the server.
+ * @return The update, the byte length of its data, and what it adds to a
+ *         request.
+ */
+function editUpdate( intent: IntentEnvelope ): {
+	update: EngineUpdate;
+	dataSize: number;
+	cost: number;
+} {
+	const update: EngineUpdate = {
+		data: JSON.stringify( intent ),
+		type: INTENT_LOG_UPDATE_TYPES.INTENT,
+	};
+
+	return {
+		update,
+		dataSize: textEncoder.encode( update.data ).length,
+		cost: textEncoder.encode( JSON.stringify( update ) ).length + 1,
+	};
 }
 
 /** What a replica tells its owner. Every member is called synchronously. */
@@ -203,7 +252,11 @@ export interface ReplicaEvents {
 
 type CoreClient = ReturnType< typeof createClient >;
 
-const textEncoder = new TextEncoder();
+/** An edit to queue: its type and payload. */
+export interface AuthoredEdit {
+	type: string;
+	payload: Record< string, unknown >;
+}
 
 /** One room's state. See the top of this file. */
 export interface Replica {
@@ -227,16 +280,53 @@ export interface Replica {
 	/** Drops everything: the room starts over from its first row. */
 	restart: () => void;
 
+	/**
+	 * Queues one edit made on the document the person sees, by code
+	 * other than the editor.
+	 */
 	author: (
 		type: string,
 		payload: Record< string, unknown >,
 		options?: { txnId?: string }
 	) => IntentEnvelope;
 
-	authorBatch: (
-		intents: Array< { type: string; payload: Record< string, unknown > } >,
-		options: { baseSeq: number; txnId?: string }
+	/**
+	 * Queues edits made on the document the person sees, by code other
+	 * than the editor. Each is made on top of the one before. `shown`
+	 * says the editor shows their content already.
+	 */
+	authorHead: (
+		intents: AuthoredEdit[],
+		options?: { txnId?: string; shown?: boolean }
 	) => IntentEnvelope[];
+
+	/**
+	 * Queues edits that come from the editor: they were made on the
+	 * document the editor shows, which can be behind (see setShownSeq).
+	 * An edit that came to nothing is left out of the result, and
+	 * `settled` is told.
+	 */
+	authorShown: (
+		intents: AuthoredEdit[],
+		options?: { txnId?: string }
+	) => IntentEnvelope[];
+
+	/**
+	 * Queues edits worked out on the stored document at an older
+	 * position (the reverse of an edit, for undo).
+	 */
+	authorAt: (
+		intents: AuthoredEdit[],
+		options: { seq: number; txnId?: string }
+	) => IntentEnvelope[];
+
+	/**
+	 * Runs a function that queues several edits, and tells the transport
+	 * about them once, afterwards. Edits made together (one `txnId`) must
+	 * be in the list together when the transport takes what waits, or
+	 * they go out in separate requests.
+	 */
+	together: ( work: () => void ) => void;
 
 	/** Takes back edits that have no answer. All of them, or none. */
 	cancel: ( intentIds: string[] ) => boolean;
@@ -254,6 +344,12 @@ export interface Replica {
 
 	/** Whether `takeToSend` would return anything. */
 	hasWorkToSend: () => boolean;
+
+	/**
+	 * Everything the server has not answered, as it would be sent now.
+	 * For telling the person what is lost when the room is given up.
+	 */
+	getUnansweredUpdates: () => EngineUpdate[];
 
 	/**
 	 * The connection that carried the in-flight updates is gone. They are
@@ -306,12 +402,18 @@ export function createReplica(
 	let outgoing: OutgoingEntry[] = [];
 
 	/*
-	 * The log position of the document the editor shows (see
-	 * setShownSeq). It equals the cursor whenever the editor is caught
-	 * up; it lags while updates have reached this replica but not the
-	 * editor.
+	 * Whether an editor has said what it shows (see setShownSeq). A room
+	 * without an editor shows nothing late, so everything counts as
+	 * shown.
 	 */
-	let shownSeq = 0;
+	let editorAttached = false;
+	// Whether a group of edits was sent and not fully answered, when the
+	// core was last looked at (see afterCore).
+	let wasGroupOpen = false;
+	// Calls of `together` that are running, and the size of the largest
+	// update they have kept from the transport so far.
+	let togetherDepth = 0;
+	let heldAnnouncement: number | null = null;
 	/*
 	 * The undo history's retention pin, kept apart from shownSeq: neither
 	 * can make the replica drop rows the other still needs.
@@ -369,8 +471,7 @@ export function createReplica(
 		outgoing.find( ( entry ) => entry.kind === kind && entry.id === id );
 
 	/**
-	 * Takes an entry off the outgoing list. An edit also leaves the core's
-	 * list of unanswered edits, so it is no longer planned as pending.
+	 * Takes an entry off the outgoing list.
 	 *
 	 * @param kind The entry's kind.
 	 * @param id   The entry's id.
@@ -383,53 +484,178 @@ export function createReplica(
 			( entry ) => ! ( entry.kind === kind && entry.id === id )
 		);
 
-		if ( outgoing.length === before ) {
-			return false;
-		}
-
-		if ( 'intent' === kind && client ) {
-			client.outbox = client.outbox.filter(
-				( intent ) => intent.intentId !== id
-			);
-		}
-
-		return true;
+		return outgoing.length !== before;
 	};
 
 	/**
 	 * Adds an entry to the outgoing list as not sent, and says so, unless
 	 * a reset waits: nothing new is sent then.
 	 *
-	 * @param kind   The entry's kind.
-	 * @param id     The entry's id.
-	 * @param type   The update's wire kind.
-	 * @param value  The update's content.
-	 * @param intent The edit, for an entry of kind `intent`.
+	 * @param entry The entry.
 	 */
 	const addEntry = (
+		entry: Pick<
+			OutgoingEntry,
+			'kind' | 'id' | 'update' | 'dataSize' | 'cost'
+		>
+	): void => {
+		outgoing.push( { ...entry, mark: 'not-sent' } );
+
+		if ( ! waitingReset ) {
+			announceWork( entry.dataSize );
+		}
+	};
+
+	/**
+	 * Says that work can be sent. While a call of `together` runs, it
+	 * says so once, when the call is over. A transport takes what waits
+	 * the moment it hears of it, and edits made together must be there
+	 * together by then.
+	 *
+	 * @param dataSize The byte length of the waiting update's data.
+	 */
+	function announceWork( dataSize: number ): void {
+		if ( togetherDepth > 0 ) {
+			heldAnnouncement = Math.max( heldAnnouncement ?? 0, dataSize );
+
+			return;
+		}
+
+		events.workWaiting( dataSize );
+	}
+
+	/**
+	 * Runs a function that queues work, and tells the transport about
+	 * that work once, afterwards.
+	 *
+	 * @param work The function.
+	 */
+	function together( work: () => void ): void {
+		togetherDepth++;
+
+		try {
+			work();
+		} finally {
+			togetherDepth--;
+
+			if ( 0 === togetherDepth && null !== heldAnnouncement ) {
+				const dataSize = heldAnnouncement;
+
+				heldAnnouncement = null;
+				events.workWaiting( dataSize );
+			}
+		}
+	}
+
+	/**
+	 * Adds an edit to the outgoing list.
+	 *
+	 * @param intent The edit.
+	 */
+	const addEdit = ( intent: IntentEnvelope ): void => {
+		const { dataSize, cost } = editUpdate( intent );
+
+		addEntry( {
+			kind: 'intent',
+			id: intent.intentId,
+			update: null,
+			dataSize,
+			cost,
+		} );
+	};
+
+	/**
+	 * Adds a review decision or a cancellation to the outgoing list.
+	 *
+	 * @param kind  The entry's kind.
+	 * @param id    The entry's id.
+	 * @param type  The update's wire kind.
+	 * @param value The update's content.
+	 */
+	const addMessage = (
 		kind: OutgoingKind,
 		id: string,
 		type: string,
-		value: object,
-		intent?: IntentEnvelope
+		value: object
 	): void => {
 		const update: EngineUpdate = { data: JSON.stringify( value ), type };
-		const entry: OutgoingEntry = {
+
+		addEntry( {
 			kind,
 			id,
 			update,
 			dataSize: textEncoder.encode( update.data ).length,
 			cost: textEncoder.encode( JSON.stringify( update ) ).length + 1,
-			mark: 'not-sent',
-			intent,
-		};
-
-		outgoing.push( entry );
-
-		if ( ! waitingReset ) {
-			events.workWaiting( entry.dataSize );
-		}
+		} );
 	};
+
+	/**
+	 * Brings the outgoing list in step with the core after it changed:
+	 * an edit the core no longer holds is answered, and leaves the list.
+	 * An edit that came to nothing before it was sent gets its answer
+	 * here, because the server will never see it.
+	 *
+	 * Also says when the next group can go out: the answer to the group
+	 * before it is in.
+	 */
+	const afterCore = (): void => {
+		if ( ! client ) {
+			return;
+		}
+
+		const unanswered = new Set(
+			client.outbox.map( ( intent ) => intent.intentId )
+		);
+		const dropped = client.dropped;
+
+		client.dropped = [];
+		outgoing = outgoing.filter(
+			( entry ) => 'intent' !== entry.kind || unanswered.has( entry.id )
+		);
+
+		for ( const { intent, reason } of dropped ) {
+			events.settled( {
+				intentId: intent.intentId,
+				status: 'voided',
+				reason,
+				predicted: null,
+			} );
+		}
+
+		if ( ! editorAttached ) {
+			setShown( client, client.cursor );
+		}
+
+		const groupOpen = ! mayOpenGroup();
+
+		if ( wasGroupOpen && ! groupOpen ) {
+			const next = outgoing.find(
+				( entry ) =>
+					'intent' === entry.kind && 'not-sent' === entry.mark
+			);
+
+			if ( next ) {
+				announceWork( next.dataSize );
+			}
+		}
+
+		wasGroupOpen = groupOpen;
+	};
+
+	/**
+	 * Whether a new group of edits may go out: the group before it is
+	 * answered, no reset waits, and no cancellation is on its way. The
+	 * answer to a cancellation says whether the server had stored the
+	 * edit after all, and the next group must be made on top of that.
+	 */
+	function mayOpenGroup(): boolean {
+		return (
+			null !== client &&
+			null === client.sent &&
+			! waitingReset &&
+			! outgoing.some( ( entry ) => 'cancel' === entry.kind )
+		);
+	}
 
 	/**
 	 * Whether an edit that was sent has no answer yet.
@@ -470,64 +696,17 @@ export function createReplica(
 	};
 
 	/**
-	 * The settling seq of one of this actor's own planner escalations, or
-	 * null when the proposal is not one (a security hold is not a frame
-	 * phantom) or carries no seq.
-	 *
-	 * @param proposal A parked proposal.
-	 * @return The settling seq, or null.
-	 */
-	const ownParkedAtSeq = ( proposal: IntentLogProposal ): number | null => {
-		if (
-			proposal.actorId !== actorId ||
-			! ESCALATION_REASONS.has( proposal.reason )
-		) {
-			return null;
-		}
-
-		if ( 'number' === typeof proposal.atSeq ) {
-			return proposal.atSeq;
-		}
-
-		if ( 'number' === typeof proposal.at ) {
-			return proposal.at - 1;
-		}
-
-		return null;
-	};
-
-	/**
-	 * This actor's set-aside edits with their settling seqs, which every
-	 * replan of a fresh core state starts from (see client.js `parked`).
-	 *
-	 * @return The parks.
-	 */
-	const ownParked = (): Array< { intent: IntentEnvelope; atSeq: number } > =>
-		proposals.flatMap( ( proposal ) => {
-			const atSeq = ownParkedAtSeq( proposal );
-
-			if ( null === atSeq ) {
-				return [];
-			}
-
-			return [ { intent: proposal.intent, atSeq } ];
-		} );
-
-	/**
-	 * Works out how much history the core must keep: back to the document
-	 * the editor shows, to the undo history's pin, and to the base of every
-	 * open review item (review rebuilds what the author started from).
+	 * Works out how much history the core must keep beyond what it needs
+	 * itself (the core keeps the rows since the document the editor shows):
+	 * back to the undo history's pin, and to the base of every open review
+	 * item (review rebuilds what the author started from).
 	 */
 	const applyRetention = (): void => {
 		if ( ! client ) {
 			return;
 		}
 
-		let floor = shownSeq;
-
-		if ( null !== undoRetainSeq ) {
-			floor = Math.min( shownSeq, undoRetainSeq );
-		}
+		let floor = undoRetainSeq ?? Infinity;
 
 		for ( const proposal of proposals ) {
 			if ( resolvedIds.has( proposal.intent.intentId ) ) {
@@ -541,7 +720,11 @@ export function createReplica(
 			}
 		}
 
-		client.retainFrom = floor;
+		if ( Number.isFinite( floor ) ) {
+			client.retainFrom = floor;
+		} else {
+			client.retainFrom = null;
+		}
 	};
 
 	/**
@@ -585,8 +768,53 @@ export function createReplica(
 	const bootstrap = ( doc: EngineDocument, seq: number ): void => {
 		bootstrapSeq = seq;
 		client = createClient( actorId, doc, seq );
-		client.parked = ownParked();
-		shownSeq = seq;
+		wasGroupOpen = false;
+		applyRetention();
+	};
+
+	/**
+	 * The review items the tab expects for its unanswered edits: the
+	 * ones the server will set aside, and the ones the tab set aside
+	 * itself. They are not in the document the person sees.
+	 *
+	 * @param only When given, only these edits are looked at.
+	 * @return The items.
+	 */
+	const expectedProposals = ( only?: Set< string > ): IntentLogProposal[] => {
+		if ( ! client ) {
+			return [];
+		}
+
+		const found: IntentLogProposal[] = [];
+		const wanted = ( intentId: string ): boolean =>
+			! only || only.has( intentId );
+
+		for ( const row of client.sent?.rows ?? [] ) {
+			if (
+				row.proposal &&
+				client.sent?.pending.has( row.intent.intentId ) &&
+				wanted( row.intent.intentId )
+			) {
+				found.push( row.proposal );
+			}
+		}
+
+		for ( const intent of client.outbox ) {
+			if (
+				intent.setAside &&
+				! client.sent?.pending.has( intent.intentId ) &&
+				wanted( intent.intentId )
+			) {
+				found.push( {
+					intent,
+					actorId,
+					reason: intent.setAside.reason,
+					atSeq: intent.setAside.atSeq,
+				} );
+			}
+		}
+
+		return found;
 	};
 
 	/**
@@ -600,28 +828,18 @@ export function createReplica(
 	 */
 	const takeReset = ( doc: EngineDocument, seq: number ): void => {
 		const old = client;
-		const rebuild = outgoing.flatMap( ( entry ) =>
-			entry.intent ? [ entry.intent ] : []
-		);
 
-		if ( old && rebuild.length > 0 ) {
-			const plan = planBatch(
-				groupUnits( rebuild ),
-				old.log,
-				( at ) => serverDocAt( old, at ),
-				old.firstSeq
-			);
-
+		if ( old && old.outbox.length > 0 ) {
 			recoveries.push( {
 				base: old.baseDoc,
-				target: plan.headDoc,
+				// The document the person saw holds what the edits had
+				// changed.
+				target: old.doc,
 				// An edit that clashes with a row this tab already had
 				// is not in the target. It becomes a review item here.
-				proposals: plan.rows.flatMap( ( row ) =>
-					row.proposal ? [ row.proposal ] : []
-				),
+				proposals: expectedProposals(),
 			} );
-			outgoing = outgoing.filter( ( entry ) => ! entry.intent );
+			outgoing = outgoing.filter( ( entry ) => 'intent' !== entry.kind );
 		}
 
 		bootstrap( doc, seq );
@@ -693,6 +911,7 @@ export function createReplica(
 
 			run = [];
 			clientReceive( client, entries, startSeq );
+			afterCore();
 			events.acceptedRows(
 				entries.map( ( entry, index ) => ( {
 					seq: startSeq + index,
@@ -813,8 +1032,8 @@ export function createReplica(
 						noteDoubled( intent.intentId );
 					}
 
-					// The row is the answer too, when the answer was lost.
-					removeEntry( 'intent', intent.intentId );
+					// The row is the answer too, when the answer was lost:
+					// the core takes its own edit off the list.
 					run.push( intent );
 					break;
 				}
@@ -835,30 +1054,14 @@ export function createReplica(
 						break;
 					}
 
-					/*
-					 * The edit leaves the list without passing through the
-					 * core, so the optimistic document is planned again
-					 * here. One of this tab's own set-aside edits also
-					 * seeds every later plan: an unanswered edit that still
-					 * counts the set-aside text is predicted as the server
-					 * will treat it.
-					 */
-					const atSeq = ownParkedAtSeq( proposal );
-
-					if ( client && null !== atSeq ) {
-						client.parked.push( {
-							intent: proposal.intent,
-							atSeq,
+					// For one of this tab's own edits, the row is the
+					// answer.
+					if ( client ) {
+						clientSettle( client, proposal.intent.intentId, {
+							status: 'escalated',
+							reason: proposal.reason,
 						} );
-					}
-
-					const wasUnanswered = removeEntry(
-						'intent',
-						proposal.intent.intentId
-					);
-
-					if ( client && ( wasUnanswered || null !== atSeq ) ) {
-						replanClient( client );
+						afterCore();
 					}
 
 					proposals.push( proposal );
@@ -886,8 +1089,14 @@ export function createReplica(
 				case INTENT_LOG_UPDATE_TYPES.VOIDED: {
 					// Another tab's marker, or this tab's when the answer
 					// was lost.
-					if ( removeEntry( 'intent', decoded.intentId ) && client ) {
-						replanClient( client );
+					if (
+						client &&
+						clientSettle( client, decoded.intentId, {
+							status: 'voided',
+							reason: String( decoded.reason ?? 'voided' ),
+						} )
+					) {
+						afterCore();
 						events.change();
 					}
 
@@ -997,60 +1206,31 @@ export function createReplica(
 
 		receiveAnswers: ( answers ) => {
 			const dispositions = answers.filter( hasIntentId );
-			let recoveryTarget: EngineDocument | null = null;
-			const recoveryProposals: IntentLogProposal[] = [];
 			const isStale = ( entry: IdentifiedDisposition ) =>
 				'voided' === entry.status && 'stale-base' === entry.reason;
+			/*
+			 * Edits the server refused because it no longer has the
+			 * history they were made on, or because they were sent before
+			 * the answer to the edits before them was in. This replica
+			 * still knows what they had changed, so they are built again
+			 * (see below).
+			 */
+			const staleIds = new Set< string >();
 
 			if ( client && ! waitingReset ) {
-				const current = client;
-				const staleIds = new Set(
-					dispositions
-						.filter( isStale )
-						.map( ( entry ) => entry.intentId )
+				const unanswered = new Set(
+					client.outbox.map( ( intent ) => intent.intentId )
 				);
 
-				if (
-					current.outbox.some( ( entry ) =>
-						staleIds.has( entry.intentId )
-					)
-				) {
-					/*
-					 * The server no longer has the history these edits
-					 * were made against, but this replica does. Work out
-					 * what they had changed. Other outcomes of the same
-					 * answer are left out: an edit the server set aside
-					 * must not be sent again silently.
-					 */
-					const settledIds = new Set(
-						dispositions.map( ( entry ) => entry.intentId )
-					);
-					const pending = current.outbox.filter(
-						( entry ) =>
-							! settledIds.has( entry.intentId ) ||
-							staleIds.has( entry.intentId )
-					);
-					const plan = planBatch(
-						groupUnits( pending ),
-						current.log,
-						( seq ) => serverDocAt( current, seq ),
-						current.firstSeq
-					);
-
-					recoveryTarget = plan.headDoc;
-
-					for ( const row of plan.rows ) {
-						if (
-							row.proposal &&
-							staleIds.has( row.intent.intentId )
-						) {
-							recoveryProposals.push( row.proposal );
-						}
+				for ( const disposition of dispositions ) {
+					if (
+						isStale( disposition ) &&
+						unanswered.has( disposition.intentId )
+					) {
+						staleIds.add( disposition.intentId );
 					}
 				}
 			}
-
-			let settled = false;
 
 			for ( const disposition of dispositions ) {
 				const { intentId, status } = disposition;
@@ -1099,27 +1279,41 @@ export function createReplica(
 				if ( waitingReset && entry && isStale( disposition ) ) {
 					// It stays on screen until the reset is taken.
 					entry.mark = 'refused';
-				} else {
-					settled = removeEntry( 'intent', intentId ) || settled;
+				} else if ( client && ! staleIds.has( intentId ) ) {
+					clientSettle( client, intentId, {
+						status: toCoreStatus( status ),
+						reason: disposition.reason,
+					} );
 				}
 
 				events.settled( { ...disposition, predicted } );
 			}
 
-			// An edit settled here left the list without a row, so the
-			// optimistic document is planned again.
-			if ( settled && client ) {
-				replanClient( client );
-			}
+			if ( client && staleIds.size > 0 ) {
+				/*
+				 * The document the person sees still holds what the
+				 * refused edits had changed, and what was typed on top
+				 * of them. All of it is taken off the list and built
+				 * again as new edits on the newest document. Outcomes
+				 * the same answer gave to other edits are left out: an
+				 * edit the server set aside must not be sent again
+				 * silently.
+				 */
+				const target = client.doc;
+				const expected = expectedProposals();
 
-			if ( recoveryTarget && client ) {
+				for ( const intent of [ ...client.outbox ] ) {
+					withdrawIntent( client, intent.intentId );
+				}
+
 				recoveries.push( {
 					base: client.doc,
-					target: recoveryTarget,
-					proposals: recoveryProposals,
+					target,
+					proposals: expected,
 				} );
 			}
 
+			afterCore();
 			events.change();
 			finishRecoveries();
 
@@ -1152,7 +1346,7 @@ export function createReplica(
 			restartWanted = false;
 			client = null;
 			bootstrapSeq = null;
-			shownSeq = 0;
+			wasGroupOpen = false;
 			waitingReset = null;
 			recoveries = [];
 			outgoing = [];
@@ -1173,32 +1367,15 @@ export function createReplica(
 		},
 
 		author: ( type, payload, options = {} ) => {
-			if ( ! client ) {
-				throw new Error(
-					'Cannot author intents before the room snapshot arrives.'
-				);
-			}
-
-			const intent = createIntent( type, payload, {
-				actorId,
-				baseSeq: client.cursor,
-				txnId: options.txnId,
-			} );
-
-			authorIntent( client, intent );
-			addEntry(
-				'intent',
-				intent.intentId,
-				INTENT_LOG_UPDATE_TYPES.INTENT,
-				intent,
-				intent
+			const [ intent ] = replica.authorHead(
+				[ { type, payload } ],
+				options
 			);
-			events.change();
 
 			return intent;
 		},
 
-		authorBatch: ( intents, options ) => {
+		authorHead: ( intents, options = {} ) => {
 			if ( ! client ) {
 				throw new Error(
 					'Cannot author intents before the room snapshot arrives.'
@@ -1206,46 +1383,104 @@ export function createReplica(
 			}
 
 			const current = client;
-			// The position the edits were worked out at, within the
-			// history the replica still holds.
-			const baseSeq = Math.min(
-				Math.max( options.baseSeq, current.firstSeq ),
-				current.cursor
-			);
-			const authored = intents.map( ( entry ) => {
-				const intent = createIntent( entry.type, entry.payload, {
-					actorId,
-					baseSeq,
-					txnId: options.txnId,
+			let authored: IntentEnvelope[] = [];
+
+			together( () => {
+				authored = intents.map( ( entry ) => {
+					const intent = createIntent( entry.type, entry.payload, {
+						actorId,
+						baseSeq: current.cursor,
+						txnId: options.txnId,
+					} );
+
+					// Usually the editor has yet to show this edit.
+					authorIntent( current, intent, true === options.shown );
+					addEdit( intent );
+
+					return intent;
 				} );
 
-				authorIntent( current, intent );
-				addEntry(
-					'intent',
-					intent.intentId,
-					INTENT_LOG_UPDATE_TYPES.INTENT,
-					intent,
-					intent
-				);
-
-				return intent;
+				if ( authored.length > 0 ) {
+					afterCore();
+					events.change();
+				}
 			} );
-
-			if ( 0 === authored.length ) {
-				return authored;
-			}
-
-			if ( baseSeq < current.cursor ) {
-				// The edits name places in an older document. Only a plan
-				// (the one the server also runs) puts them right on the
-				// newest one.
-				replanClient( current );
-			}
-
-			events.change();
 
 			return authored;
 		},
+
+		authorShown: ( intents, options = {} ) => {
+			if ( ! client ) {
+				throw new Error(
+					'Cannot author intents before the room snapshot arrives.'
+				);
+			}
+
+			if ( 0 === intents.length ) {
+				return [];
+			}
+
+			const current = client;
+			const authored = authorShown(
+				current,
+				intents.map( ( entry ) =>
+					createIntent( entry.type, entry.payload, {
+						actorId,
+						baseSeq: current.shownSeq,
+						txnId: options.txnId,
+					} )
+				)
+			);
+
+			together( () => {
+				authored.forEach( addEdit );
+				afterCore();
+				events.change();
+			} );
+
+			return authored;
+		},
+
+		authorAt: ( intents, options ) => {
+			if ( ! client ) {
+				throw new Error(
+					'Cannot author intents before the room snapshot arrives.'
+				);
+			}
+
+			if ( 0 === intents.length ) {
+				return [];
+			}
+
+			const current = client;
+			// The position the edits were worked out at, within the
+			// history the replica still holds.
+			const seq = Math.min(
+				Math.max( options.seq, current.firstSeq ),
+				current.cursor
+			);
+			const authored = authorAt(
+				current,
+				intents.map( ( entry ) =>
+					createIntent( entry.type, entry.payload, {
+						actorId,
+						baseSeq: seq,
+						txnId: options.txnId,
+					} )
+				),
+				seq
+			);
+
+			together( () => {
+				authored.forEach( addEdit );
+				afterCore();
+				events.change();
+			} );
+
+			return authored;
+		},
+
+		together,
 
 		cancel: ( intentIds ) => {
 			// While a reset waits, the outcome of every edit is open.
@@ -1267,20 +1502,20 @@ export function createReplica(
 			);
 
 			for ( const id of intentIds ) {
-				removeEntry( 'intent', id );
+				withdrawIntent( client, id );
 			}
-
-			replanClient( client );
 
 			if ( neverSent.length < intentIds.length ) {
 				// Some are on their way. A cancellation follows them.
-				addEntry(
+				addMessage(
 					'cancel',
 					`cancel-${ intentIds[ 0 ] }`,
 					INTENT_LOG_UPDATE_TYPES.CANCEL,
 					{ cancelId: `cancel-${ intentIds[ 0 ] }`, intentIds }
 				);
 			}
+
+			afterCore();
 
 			// An edit that was never sent gets no answer from the server.
 			// This is its answer.
@@ -1309,7 +1544,7 @@ export function createReplica(
 				return;
 			}
 
-			addEntry(
+			addMessage(
 				'resolved',
 				proposalId,
 				INTENT_LOG_UPDATE_TYPES.RESOLVED,
@@ -1332,6 +1567,13 @@ export function createReplica(
 				return updates;
 			}
 
+			const current = client;
+			// A new group of edits goes out only when the group before
+			// it is answered.
+			const groupMayOpen = mayOpenGroup();
+			const group: OutgoingEntry[] = [];
+			let groupClosed = false;
+
 			for ( const entry of outgoing ) {
 				if ( 'in-flight' === entry.mark || 'refused' === entry.mark ) {
 					continue;
@@ -1343,13 +1585,82 @@ export function createReplica(
 					continue;
 				}
 
+				const isNewEdit =
+					'intent' === entry.kind && 'not-sent' === entry.mark;
+
+				if ( isNewEdit && ( ! groupMayOpen || groupClosed ) ) {
+					continue;
+				}
+
 				if ( used + entry.cost > maxBytes ) {
+					if ( isNewEdit ) {
+						// The rest of the edits wait for the next group.
+						// Review decisions and cancellations behind them
+						// may still fit.
+						groupClosed = true;
+						continue;
+					}
+
 					break;
 				}
 
 				used += entry.cost;
+
+				if ( isNewEdit ) {
+					group.push( entry );
+					continue;
+				}
+
 				entry.mark = 'in-flight';
-				updates.push( entry.update );
+
+				if ( entry.update ) {
+					updates.push( entry.update );
+				}
+			}
+
+			if ( groupClosed && group.length > 0 ) {
+				/*
+				 * The size limit cut the group short. Edits made
+				 * together (one `txnId`) apply together or not at all,
+				 * and the server sees that only when they arrive in one
+				 * request. So the cut moves back to the start of the unit
+				 * it fell in, unless nothing would be left to send.
+				 */
+				const edits = current.outbox;
+				let size = group.length;
+
+				while (
+					size > 0 &&
+					size < edits.length &&
+					null !== edits[ size ].txnId &&
+					edits[ size ].txnId === edits[ size - 1 ].txnId
+				) {
+					size--;
+				}
+
+				if ( size > 0 ) {
+					for ( const entry of group.splice( size ) ) {
+						used -= entry.cost;
+					}
+				}
+			}
+
+			if ( group.length > 0 ) {
+				// The core stamps each edit with this tab's position.
+				const members = takeToSend( current, group.length );
+
+				members.forEach( ( member, index ) => {
+					const entry = group[ index ];
+					const sized = editUpdate( member );
+
+					entry.update = sized.update;
+					entry.dataSize = sized.dataSize;
+					entry.cost = sized.cost;
+					entry.mark = 'in-flight';
+					updates.push( sized.update );
+				} );
+
+				wasGroupOpen = true;
 			}
 
 			return updates;
@@ -1358,12 +1669,41 @@ export function createReplica(
 		hasWorkToSend: () =>
 			null !== client &&
 			outgoing.some( ( entry ) => {
-				if ( waitingReset ) {
-					return 'send-again' === entry.mark;
+				if ( 'send-again' === entry.mark ) {
+					return true;
 				}
 
-				return 'not-sent' === entry.mark || 'send-again' === entry.mark;
+				if ( waitingReset || 'not-sent' !== entry.mark ) {
+					return false;
+				}
+
+				// A new edit waits for the answer to the group before it.
+				return 'intent' !== entry.kind || mayOpenGroup();
 			} ),
+
+		getUnansweredUpdates: () => {
+			if ( ! client ) {
+				return [];
+			}
+
+			const edits = new Map(
+				client.outbox.map( ( intent ) => [ intent.intentId, intent ] )
+			);
+
+			return outgoing.flatMap( ( entry ) => {
+				if ( entry.update ) {
+					return [ entry.update ];
+				}
+
+				const intent = edits.get( entry.id );
+
+				if ( ! intent ) {
+					return [];
+				}
+
+				return [ editUpdate( intent ).update ];
+			} );
+		},
 
 		connectionLost: () => {
 			for ( const entry of outgoing ) {
@@ -1395,7 +1735,12 @@ export function createReplica(
 		getDoubledAfterResetCount: () => doubledAfterReset,
 
 		setShownSeq: ( seq ) => {
-			shownSeq = resolveShownSeq( seq );
+			editorAttached = true;
+
+			if ( client ) {
+				setShown( client, resolveShownSeq( seq ) );
+			}
+
 			applyRetention();
 		},
 

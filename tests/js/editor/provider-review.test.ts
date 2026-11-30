@@ -20,6 +20,7 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
  */
 import { createDocument } from '../../../src/engines/intent-log/document.js';
 import type { BlockSpec } from '../../../src/engines/intent-log/document.js';
+import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
 // The engine's reference server. One test runs a tab against it to
 // reproduce an order of events across two people.
 import {
@@ -157,10 +158,44 @@ const snapshotRow = (
 const parkedRow = (
 	intent: Record< string, unknown >,
 	actorId: string,
-	reason = 'frame-conflict'
+	reason = 'concurrent-replace-overlap'
 ) => ( {
 	data: JSON.stringify( { intent, actorId, reason } ),
 	type: INTENT_LOG_UPDATE_TYPES.PARKED,
+} );
+
+/**
+ * The payload of a text edit that puts text into a block's content.
+ *
+ * @param syncId The block.
+ * @param offset Where the text goes.
+ * @param text   The text.
+ * @return The payload.
+ */
+const typedAt = ( syncId: string, offset: number, text: string ) => ( {
+	syncId,
+	field: 'content',
+	ops: changeOps( offset, 0, text ),
+} );
+
+/**
+ * The payload of a text edit that replaces part of a block's content.
+ *
+ * @param syncId  The block.
+ * @param start   Where the replaced text starts.
+ * @param removed How long it is.
+ * @param text    The text that takes its place.
+ * @return The payload.
+ */
+const rewriteAt = (
+	syncId: string,
+	start: number,
+	removed: number,
+	text: string
+) => ( {
+	syncId,
+	field: 'content',
+	ops: changeOps( start, removed, text ),
 } );
 
 /**
@@ -272,8 +307,8 @@ describe( 'provider: review records and decisions', () => {
 				intent: {
 					intentId: `i-${ reason }`,
 					txnId: null,
-					type: 'insert_text',
-					payload: { text: 'lost words' },
+					type: 'edit_text',
+					payload: typedAt( 'gone', 0, 'lost words' ),
 				},
 				actorId,
 				reason,
@@ -283,7 +318,7 @@ describe( 'provider: review records and decisions', () => {
 		} );
 
 		transport.captured.session!.receiveUpdate(
-			proposalRow( 'u999c999', 'frame-conflict' )
+			proposalRow( 'u999c999', 'concurrent-replace-overlap' )
 		);
 		// Listeners hear about the settled open list one microtask later.
 		await settle();
@@ -292,7 +327,7 @@ describe( 'provider: review records and decisions', () => {
 			manager.conflicts.getOpenConflicts( 'postType/post', '1' )
 		).toEqual( [
 			expect.objectContaining( {
-				id: 'i-frame-conflict',
+				id: 'i-concurrent-replace-overlap',
 				kind: 'merge',
 				authorId: 999,
 			} ),
@@ -307,7 +342,7 @@ describe( 'provider: review records and decisions', () => {
 		expect(
 			manager.conflicts.getOpenConflicts( 'postType/post', '1' )
 		).toEqual( [
-			expect.objectContaining( { id: 'i-frame-conflict' } ),
+			expect.objectContaining( { id: 'i-concurrent-replace-overlap' } ),
 			expect.objectContaining( {
 				id: 'i-requires-approval',
 				kind: 'sequestration',
@@ -331,8 +366,8 @@ describe( 'provider: review records and decisions', () => {
 				{
 					intentId: 'p-anchored',
 					txnId: null,
-					type: 'insert_text',
-					payload: { syncId: 'block-a', text: 'lost' },
+					type: 'edit_text',
+					payload: typedAt( 'block-a', 0, 'lost' ),
 				},
 				'u9c9'
 			)
@@ -457,8 +492,8 @@ describe( 'provider: review records and decisions', () => {
 				{
 					intentId: 'old-1',
 					txnId: null,
-					type: 'insert_text',
-					payload: { text: 'ancient' },
+					type: 'edit_text',
+					payload: typedAt( 'gone', 0, 'ancient' ),
 				},
 				'u9c9'
 			)
@@ -482,8 +517,8 @@ describe( 'provider: review records and decisions', () => {
 				{
 					intentId: 'live-1',
 					txnId: null,
-					type: 'insert_text',
-					payload: { text: 'fresh' },
+					type: 'edit_text',
+					payload: typedAt( 'gone', 0, 'fresh' ),
 				},
 				'u9c9'
 			)
@@ -510,7 +545,7 @@ describe( 'provider: review records and decisions', () => {
 		).toEqual( [] );
 	} );
 
-	it( 'a parked text edit carries its base, proposed, and current sides', async () => {
+	it( 'a set-aside text edit carries its base, proposed, and current sides', async () => {
 		const { manager, transport } = await loadManagedEntity();
 
 		transport.captured.session!.receiveUpdate(
@@ -518,24 +553,20 @@ describe( 'provider: review records and decisions', () => {
 				{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello' },
 			] )
 		);
-		// A collaborator's edit landed first...
+		// A collaborator's rewrite of the word was stored first...
 		transport.captured.session!.receiveUpdate( {
 			data: JSON.stringify( {
 				intentId: 'remote-1',
 				actorId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
-				type: 'insert_text',
-				payload: {
-					syncId: 'p1',
-					field: 'content',
-					offset: 5,
-					text: ' there',
-				},
+				type: 'edit_text',
+				payload: rewriteAt( 'p1', 0, 5, 'Howdy' ),
 			} ),
 			type: INTENT_LOG_UPDATE_TYPES.INTENT,
 		} );
-		// ...and another author's edit against the same base parked.
+		// ...and another author's rewrite of the same word, made on the
+		// same document, was set aside.
 		transport.captured.session!.receiveUpdate(
 			parkedRow(
 				{
@@ -543,13 +574,8 @@ describe( 'provider: review records and decisions', () => {
 					actorId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 5,
-						text: ' friend',
-					},
+					type: 'edit_text',
+					payload: rewriteAt( 'p1', 0, 5, 'Hi' ),
 				},
 				'u8c8'
 			)
@@ -567,8 +593,8 @@ describe( 'provider: review records and decisions', () => {
 			target: { type: 'blocks', ids: [ 'p1' ], index: 0, count: 1 },
 		} );
 		expect( textOf( conflict.base ) ).toEqual( [ 'Hello' ] );
-		expect( textOf( conflict.proposed ) ).toEqual( [ 'Hello friend' ] );
-		expect( textOf( conflict.current ) ).toEqual( [ 'Hello there' ] );
+		expect( textOf( conflict.proposed ) ).toEqual( [ 'Hi' ] );
+		expect( textOf( conflict.current ) ).toEqual( [ 'Howdy' ] );
 	} );
 
 	it( "publishes a record again when a collaborator's edit changes its current side, and refuses a decision made against the older one", async () => {
@@ -586,13 +612,8 @@ describe( 'provider: review records and decisions', () => {
 					actorId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 5,
-						text: ' friend',
-					},
+					type: 'edit_text',
+					payload: typedAt( 'p1', 5, ' friend' ),
 				},
 				'u8c8'
 			)
@@ -616,13 +637,8 @@ describe( 'provider: review records and decisions', () => {
 				actorId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
-				type: 'insert_text',
-				payload: {
-					syncId: 'p1',
-					field: 'content',
-					offset: 5,
-					text: ' there',
-				},
+				type: 'edit_text',
+				payload: typedAt( 'p1', 5, ' there' ),
 			} ),
 			type: INTENT_LOG_UPDATE_TYPES.INTENT,
 		} );
@@ -696,13 +712,8 @@ describe( 'provider: review records and decisions', () => {
 					actorId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 5,
-						text: ' friend',
-					},
+					type: 'edit_text',
+					payload: typedAt( 'p1', 5, ' friend' ),
 				},
 				'u8c8'
 			)
@@ -719,18 +730,18 @@ describe( 'provider: review records and decisions', () => {
 				actorId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
-				type: 'insert_text',
-				payload: {
-					syncId: 'p2',
-					field: 'content',
-					offset: 5,
-					text: ' words',
-				},
+				type: 'edit_text',
+				payload: typedAt( 'p2', 5, ' words' ),
 			} ),
 			type: INTENT_LOG_UPDATE_TYPES.INTENT,
 		} );
 		await settle();
 
+		// The edit is in the document, and the record reads as before.
+		expect(
+			( transport.captured.session as IntentLogSession ).getDocument()!
+				.root[ 1 ].fields.content.text
+		).toBe( 'Other words' );
 		expect( changed ).not.toHaveBeenCalled();
 	} );
 
@@ -754,13 +765,8 @@ describe( 'provider: review records and decisions', () => {
 						actorId: 'u8c8',
 						baseSeq: 0,
 						txnId: null,
-						type: 'insert_text',
-						payload: {
-							syncId: 'p1',
-							field: 'content',
-							offset,
-							text,
-						},
+						type: 'edit_text',
+						payload: typedAt( 'p1', offset, text ),
 					},
 					'u8c8'
 				)
@@ -854,13 +860,8 @@ describe( 'provider: review records and decisions', () => {
 						actorId: 'u8c8',
 						baseSeq: 0,
 						txnId: 'txn-ends',
-						type: 'insert_text',
-						payload: {
-							syncId,
-							field: 'content',
-							offset,
-							text: '!',
-						},
+						type: 'edit_text',
+						payload: typedAt( syncId, offset, '!' ),
 					},
 					'u8c8'
 				)
@@ -961,13 +962,8 @@ describe( 'provider: review records and decisions', () => {
 						actorId: 'u8c8',
 						baseSeq: 0,
 						txnId: 'txn-ends',
-						type: 'insert_text',
-						payload: {
-							syncId,
-							field: 'content',
-							offset,
-							text: '!',
-						},
+						type: 'edit_text',
+						payload: typedAt( syncId, offset, '!' ),
 					},
 					'u8c8'
 				)
@@ -1032,13 +1028,8 @@ describe( 'provider: review records and decisions', () => {
 						actorId: 'u8c8',
 						baseSeq: 0,
 						txnId: 'txn-ends',
-						type: 'insert_text',
-						payload: {
-							syncId,
-							field: 'content',
-							offset,
-							text: '!',
-						},
+						type: 'edit_text',
+						payload: typedAt( syncId, offset, '!' ),
 					},
 					'u8c8'
 				)
@@ -1090,13 +1081,8 @@ describe( 'provider: review records and decisions', () => {
 					actorId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
-					type: 'insert_text',
-					payload: {
-						syncId: 'p2',
-						field: 'content',
-						offset: 4,
-						text: '!',
-					},
+					type: 'edit_text',
+					payload: typedAt( 'p2', 4, '!' ),
 				},
 				'u8c8'
 			)
@@ -1113,42 +1099,74 @@ describe( 'provider: review records and decisions', () => {
 		expect( doc.root.map( ( block ) => block.syncId ) ).toEqual( [ 'p1' ] );
 	} );
 
-	it( "REGRESSION: accepting the split version of the reviewer's OWN parked split keeps both halves", async () => {
-		// Manual finding: user B split "This block is too long. It
-		// should be split…" at the period while user A typed into the
-		// same paragraph. B's split was set aside; the record's proposed
-		// side showed both halves. B chose that version and accepted,
-		// and only the first half remained. The parked split had left
-		// B's optimistic document, so the second half's id was
-		// tombstoned, and the accept path's stale-tree filter dropped
-		// the block the reviewer had just chosen to put back.
+	it( "REGRESSION: accepting the split version of the reviewer's OWN set-aside split keeps both halves", async () => {
+		// Manual finding: user B changed a paragraph and split it at the
+		// period while user A changed the same paragraph. B's split was
+		// set aside. The record's proposed side showed both halves. B
+		// chose that version and accepted, and only the first half
+		// remained. The set-aside split had left B's document, so the
+		// second half's id was no longer known, and the accept path
+		// dropped the block the reviewer had just chosen to put back.
 		const paragraph = {
 			syncId: 'p1',
 			blockType: 'core/paragraph',
 			text: 'This block is too long. It should be split into multiple paragraphs.',
 		};
-		const head = 'This block is too long.';
+		const reworded = paragraph.text.replace( 'too', 'way' );
+		const head = 'This block is way long.';
 		const tail = ' It should be split into multiple paragraphs.';
-		const server = rebaseCreateServer(
-			createDocument( [ paragraph ] )
-		) as unknown as {
-			log: Array< Record< string, unknown > >;
-			proposals: Array< Record< string, unknown > >;
-		};
-		const ingest = ( rows: Parameters< typeof serverIngestBatch >[ 1 ] ) =>
-			serverIngestBatch( server as never, rows ) as Array< {
-				status: string;
-				reason?: string;
-			} >;
-		const takeSent = () =>
+		const server = rebaseCreateServer( createDocument( [ paragraph ] ) );
+		const { manager, handlers, transport } = await loadManagedEntity();
+		const session = transport.captured.session as IntentLogSession;
+		const takeSent = (): Parameters< typeof serverIngestBatch >[ 1 ] =>
 			transport.captured.sent
 				.splice( 0 )
 				.filter(
 					( update ) => INTENT_LOG_UPDATE_TYPES.INTENT === update.type
 				)
 				.map( ( update ) => JSON.parse( update.data ) );
-		const { manager, handlers, transport } = await loadManagedEntity();
-		const session = transport.captured.session as IntentLogSession;
+		/**
+		 * One request to the server, and its answer: the rows the tab has
+		 * not seen, the edits set aside, then the outcome of each edit.
+		 *
+		 * @param edits The request's edits.
+		 * @return Why each edit was set aside, if it was.
+		 */
+		const exchange = ( edits: ReturnType< typeof takeSent > ) => {
+			const proposalsBefore = server.proposals.length;
+			const dispositions = serverIngestBatch( server, edits );
+
+			server.log.slice( session.getSeq() ).forEach( ( row, index ) => {
+				session.receiveUpdate( {
+					data: JSON.stringify( {
+						...row,
+						seq: session.getSeq() + index + 1,
+					} ),
+					type: INTENT_LOG_UPDATE_TYPES.INTENT,
+				} );
+			} );
+
+			for ( const proposal of server.proposals.slice(
+				proposalsBefore
+			) ) {
+				session.receiveUpdate( {
+					data: JSON.stringify( proposal ),
+					type: INTENT_LOG_UPDATE_TYPES.PARKED,
+				} );
+			}
+
+			session.receiveDispositions?.(
+				dispositions.map( ( disposition, index ) => ( {
+					...disposition,
+					intentId: edits[ index ].intentId,
+				} ) )
+			);
+
+			return dispositions.map(
+				( disposition ) => disposition.reason ?? disposition.status
+			);
+		};
+
 		session.receiveUpdate( snapshotRow( [ paragraph ] ) );
 		const lastPush = () =>
 			handlers.edits.at( -1 ) as {
@@ -1159,15 +1177,15 @@ describe( 'provider: review records and decisions', () => {
 			};
 		const clientId = lastPush().blocks[ 0 ].clientId;
 
-		// B types into the paragraph, then presses Enter after the
-		// period: the text gets shorter and a new block holds the rest.
+		// B replaces a word, then presses Enter after the period: the
+		// text gets shorter and a new block holds the rest.
 		manager.edit( [
 			{
 				type: 'set-attribute',
 				clientId,
 				attribute: 'content',
 				previousValue: paragraph.text,
-				value: `Yes, ${ paragraph.text }`,
+				value: reworded,
 			},
 		] );
 		manager.edit( [
@@ -1175,8 +1193,8 @@ describe( 'provider: review records and decisions', () => {
 				type: 'set-attribute',
 				clientId,
 				attribute: 'content',
-				previousValue: `Yes, ${ paragraph.text }`,
-				value: `Yes, ${ head }`,
+				previousValue: reworded,
+				value: head,
 			},
 			{
 				type: 'insert',
@@ -1191,65 +1209,51 @@ describe( 'provider: review records and decisions', () => {
 			},
 		] );
 		jest.runOnlyPendingTimers();
-		const burst = takeSent();
-		expect( burst.map( ( row ) => row.type ) ).toEqual( [
-			'insert_text',
-			'split_block',
-		] );
-		const tailId = burst[ 1 ].payload.newSyncId as string;
-		expect( session.getDocument()!.root.map( ( b ) => b.syncId ) ).toEqual(
-			[ 'p1', tailId ]
-		);
 
-		// A's keystroke into the same paragraph reaches the server
-		// first, and B's burst, planned against the older frame, is set
-		// aside whole (rule 5).
+		// The rewrite is on its way. The split waits for its answer.
+		const rewrite = takeSent();
+		expect( rewrite.map( ( row ) => row.type ) ).toEqual( [ 'edit_text' ] );
+		const [ , tailId ] = session
+			.getDocument()!
+			.root.map( ( block ) => block.syncId );
+		expect( tailId ).toEqual( expect.any( String ) );
+
+		// A's rewrite of the same word reaches the server first, so B's
+		// rewrite is set aside. B's tab sees that when A's row arrives,
+		// and sets the split aside itself: it was made on text the
+		// document does not have.
 		expect(
-			ingest( [
+			serverIngestBatch( server, [
 				{
 					intentId: 'a-1',
 					actorId: 'u9c9',
 					baseSeq: 0,
 					txnId: null,
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 0,
-						text: 'I think ',
-					},
+					type: 'edit_text',
+					payload: rewriteAt( 'p1', 14, 3, 'not' ),
 				},
-			] ).map( ( d ) => d.status )
+			] ).map( ( disposition ) => disposition.status )
 		).toEqual( [ 'applied' ] );
-		const dispositions = ingest( burst );
-		expect( dispositions.map( ( d ) => d.reason ) ).toEqual( [
-			'frame-conflict',
-			'dependent-on-escalated',
+		expect( exchange( rewrite ) ).toEqual( [
+			'concurrent-replace-overlap',
 		] );
-		// One poll: the accepted row, the parked rows, the acks.
-		session.receiveUpdate( {
-			data: JSON.stringify( server.log[ 0 ] ),
-			type: INTENT_LOG_UPDATE_TYPES.INTENT,
-		} );
-		for ( const proposal of server.proposals ) {
-			session.receiveUpdate( {
-				data: JSON.stringify( proposal ),
-				type: INTENT_LOG_UPDATE_TYPES.PARKED,
-			} );
-		}
-		session.receiveDispositions!(
-			dispositions.map( ( disposition, index ) => ( {
-				...disposition,
-				intentId: burst[ index ].intentId as string,
-			} ) ) as never
-		);
+
+		const split = takeSent();
+		expect( split ).toMatchObject( [
+			{
+				type: 'split_block',
+				setAside: { reason: 'dependent-on-escalated' },
+			},
+		] );
+		expect( exchange( split ) ).toEqual( [ 'dependent-on-escalated' ] );
 		await settle();
-		// B's optimistic document no longer shows the split.
+
+		// B's document no longer shows the split.
 		expect(
 			session
 				.getDocument()!
 				.root.map( ( b ) => `${ b.syncId }:${ b.fields.content.text }` )
-		).toEqual( [ `p1:I think ${ paragraph.text }` ] );
+		).toEqual( [ `p1:${ paragraph.text.replace( 'too', 'not' ) }` ] );
 		const open = manager.conflicts.getOpenConflicts( 'postType/post', '1' );
 		expect( open ).toHaveLength( 1 );
 		// The side is one serialized chunk per block (the test's serialize
@@ -1260,7 +1264,7 @@ describe( 'provider: review records and decisions', () => {
 			attributes: { content: string; metadata?: { syncId?: string } };
 		} >;
 		expect( proposedBlocks.map( ( b ) => b.attributes.content ) ).toEqual( [
-			`Yes, ${ head }`,
+			head,
 			tail,
 		] );
 		expect( proposedBlocks[ 1 ].attributes.metadata?.syncId ).toBe(
@@ -1275,7 +1279,7 @@ describe( 'provider: review records and decisions', () => {
 			current: open[ 0 ].current,
 		} );
 
-		const bothHalves = [ `Yes, ${ head }`, tail ];
+		const bothHalves = [ head, tail ];
 		expect(
 			session.getDocument()!.root.map( ( b ) => b.fields.content.text )
 		).toEqual( bothHalves );
@@ -1286,19 +1290,26 @@ describe( 'provider: review records and decisions', () => {
 			manager.conflicts.getOpenConflicts( 'postType/post', '1' )
 		).toEqual( [] );
 
-		// The server takes the accepted result as it was authored.
-		const acceptBatch = takeSent();
-		expect( acceptBatch.length ).toBeGreaterThan( 0 );
-		expect( ingest( acceptBatch ).map( ( d ) => d.status ) ).toEqual(
-			acceptBatch.map( () => 'applied' )
-		);
-		const serverHead = serverDocAtForTest(
-			server as never,
-			server.log.length
-		);
-		expect( serverHead.root.map( ( b ) => b.fields.content.text ) ).toEqual(
-			bothHalves
-		);
+		// The server takes the accepted result as it was made. The edits
+		// go out one group after the other.
+		let groups = 0;
+
+		for (
+			let group = takeSent();
+			group.length > 0 && groups < 10;
+			group = takeSent()
+		) {
+			groups++;
+			expect( exchange( group ) ).toEqual( group.map( () => 'applied' ) );
+		}
+
+		expect( groups ).toBeGreaterThan( 0 );
+		expect(
+			serverDocAtForTest( server, server.log.length ).root.map(
+				( b ) => b.fields.content.text
+			)
+		).toEqual( bothHalves );
+		expect( session.getPendingCount() ).toBe( 0 );
 	} );
 
 	it( 'accept of a post-field record authors one set_property at the observed version, then closes the record', async () => {
@@ -1410,13 +1421,8 @@ describe( 'provider: review records and decisions', () => {
 				{
 					intentId: 'lost-1',
 					txnId: null,
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 4,
-						text: ' recovered',
-					},
+					type: 'edit_text',
+					payload: typedAt( 'p1', 4, ' recovered' ),
 				},
 				'u9c9'
 			)
@@ -1434,14 +1440,11 @@ describe( 'provider: review records and decisions', () => {
 		const authored = sentTypes.find(
 			( row ) =>
 				INTENT_LOG_UPDATE_TYPES.INTENT === row.type &&
-				'insert_text' === row.decoded.type
+				'edit_text' === row.decoded.type
 		);
-		expect( authored!.decoded.payload ).toMatchObject( {
-			syncId: 'p1',
-			field: 'content',
-			offset: 'Existing text'.length,
-			text: ' recovered',
-		} );
+		expect( authored!.decoded.payload ).toEqual(
+			typedAt( 'p1', 'Existing text'.length, ' recovered' )
+		);
 		const resolved = sentTypes.find(
 			( row ) => INTENT_LOG_UPDATE_TYPES.RESOLVED === row.type
 		);

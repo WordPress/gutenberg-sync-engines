@@ -19,6 +19,7 @@ import {
 	paragraph,
 	type CapturedEdit,
 } from '../known-defects/helpers';
+import type { TextOp } from '../../../src/engines/intent-log/engine-types';
 
 /*
  * An emoji takes two UTF-16 units, and two different emoji can share
@@ -80,6 +81,24 @@ function hasHalfCharacter( text: string ): boolean {
 }
 
 /**
+ * Whether a value is a list of text edit steps.
+ *
+ * @param value The value.
+ * @return Whether every member is a step.
+ */
+function isSteps( value: unknown ): value is TextOp[] {
+	return (
+		Array.isArray( value ) &&
+		value.every(
+			( step ) =>
+				null !== step &&
+				'object' === typeof step &&
+				( 'retain' in step || 'insert' in step || 'delete' in step )
+		)
+	);
+}
+
+/**
  * Lists what is wrong with a captured text edit, if anything.
  *
  * @param edit   The captured edit.
@@ -88,22 +107,44 @@ function hasHalfCharacter( text: string ): boolean {
  */
 function halfCharacterProblems( edit: CapturedEdit, before: string ): string[] {
 	const problems: string[] = [];
-	for ( const name of [ 'offset', 'start', 'end' ] ) {
-		const position = edit.payload[ name ];
-		if (
-			'number' === typeof position &&
-			cutsACharacter( before, position )
-		) {
-			problems.push(
-				`${ edit.type }: ${ name } ${ position } is inside a character`
-			);
-		}
+	const { ops } = edit.payload;
+
+	if ( ! isSteps( ops ) ) {
+		problems.push( `${ edit.type }: no steps to check` );
+
+		return problems;
 	}
 
-	for ( const name of [ 'text', 'removedText' ] ) {
-		const text = edit.payload[ name ];
-		if ( 'string' === typeof text && hasHalfCharacter( text ) ) {
-			problems.push( `${ edit.type }: ${ name } holds half a character` );
+	let position = 0;
+
+	for ( const step of ops ) {
+		if ( 'retain' in step ) {
+			position += step.retain;
+			continue;
+		}
+
+		if ( cutsACharacter( before, position ) ) {
+			problems.push(
+				`${ edit.type }: a change at ${ position } is inside a character`
+			);
+		}
+
+		if ( 'insert' in step ) {
+			if ( hasHalfCharacter( step.insert ) ) {
+				problems.push(
+					`${ edit.type }: the added text holds half a character`
+				);
+			}
+
+			continue;
+		}
+
+		position += step.delete;
+
+		if ( cutsACharacter( before, position ) ) {
+			problems.push(
+				`${ edit.type }: a removal ends at ${ position }, inside a character`
+			);
 		}
 	}
 
@@ -111,6 +152,26 @@ function halfCharacterProblems( edit: CapturedEdit, before: string ): string[] {
 }
 
 describe( 'comparing two documents: an emoji stays whole', () => {
+	// The check these tests rely on must find an edit that is wrong.
+	it( 'has a check that finds half an emoji in an edit', () => {
+		const before = `A${ GRIN }B`;
+		const cut: CapturedEdit = {
+			type: 'edit_text',
+			payload: {
+				syncId: 'p1',
+				field: 'content',
+				// Replaces only the second half of the emoji.
+				ops: [ { retain: 2 }, { insert: BEAM[ 1 ] }, { delete: 1 } ],
+			},
+		};
+
+		expect( halfCharacterProblems( cut, before ) ).toEqual( [
+			'edit_text: a change at 2 is inside a character',
+			'edit_text: the added text holds half a character',
+			'edit_text: a change at 2 is inside a character',
+		] );
+	} );
+
 	// Replacing one emoji with another that shares its first half must not
 	// be captured as "replace the second half only".
 	it( 'does not cut an emoji in half when one emoji replaces another', () => {

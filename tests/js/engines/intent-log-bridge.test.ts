@@ -28,7 +28,10 @@ import {
 	serverDocAt,
 	serverIngestBatch,
 } from '../../../src/engines/intent-log/rebase.js';
-import type { EngineDocument } from '../../../src/engines/intent-log/engine-types';
+import type {
+	EngineDocument,
+	IntentEnvelope,
+} from '../../../src/engines/intent-log/engine-types';
 
 const paragraph = (
 	syncId: string,
@@ -169,12 +172,11 @@ describe( 'intent-log bridge', () => {
 			expect( derived.coarseBlockCount ).toBe( 0 );
 			expect( derived.intents ).toEqual( [
 				{
-					type: 'insert_text',
+					type: 'edit_text',
 					payload: {
 						syncId: 'p1',
 						field: 'content',
-						offset: 6,
-						text: 'brave ',
+						ops: [ { retain: 6 }, { insert: 'brave ' } ],
 					},
 				},
 			] );
@@ -352,7 +354,7 @@ describe( 'intent-log bridge', () => {
 			expect( resultIds( doc, derived )[ 0 ] ).toBe( 'genesis-1' );
 			expect( resultIds( doc, derived )[ 1 ] ).toBe( 'genesis-2' );
 			expect( derived.intents.map( ( intent ) => intent.type ) ).toEqual(
-				[ 'insert_text' ]
+				[ 'edit_text' ]
 			);
 		} );
 	} );
@@ -372,7 +374,7 @@ describe( 'intent-log bridge', () => {
 			)!;
 
 			expect( derived.intents.map( ( intent ) => intent.type ) ).toEqual(
-				[ 'insert_text' ]
+				[ 'edit_text' ]
 			);
 			expect( derived.coarseBlockCount ).toBe( 0 );
 		} );
@@ -447,9 +449,14 @@ describe( 'intent-log bridge', () => {
 				},
 			] )!;
 			expect( derived.coarseBlockCount ).toBe( 0 );
-			const sent = derived.intents.map( ( intent ) =>
-				alice.author( intent.type, intent.payload )
-			);
+			for ( const intent of derived.intents ) {
+				alice.author( intent.type, intent.payload );
+			}
+			// The transport takes the edits: they are on their way.
+			const sent: IntentEnvelope[] = alice
+				.takeUpdatesToSend( { maxBytes: Infinity } )
+				.map( ( update ) => JSON.parse( update.data ) );
+			expect( sent ).toHaveLength( derived.intents.length );
 
 			// Wire round trip: server plans, both sessions receive rows.
 			const dispositions = serverIngestBatch( server, sent );
@@ -712,7 +719,7 @@ describe( 'rich-text coordinate capture', () => {
 		const types = derived.intents.map( ( intent ) => intent.type );
 		expect( types ).toContain( 'merge_blocks' );
 		expect( types ).not.toContain( 'remove_block' );
-		expect( types ).not.toContain( 'insert_text' );
+		expect( types ).not.toContain( 'edit_text' );
 		const merge = derived.intents.find(
 			( intent ) => 'merge_blocks' === intent.type
 		)!;
@@ -755,11 +762,19 @@ describe( 'rich-text coordinate capture', () => {
 			paragraph( 'p1', 'Hey <strong>World</strong>' ),
 		] )!;
 
-		const types = derived.intents.map( ( intent ) => intent.type );
-		expect( types ).toContain( 'replace_text' );
+		// One rewrite: "llo" becomes "y".
+		expect( derived.intents ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { retain: 2 }, { insert: 'y' }, { delete: 3 } ],
+				},
+			},
+		] );
 		// The reducer shifts the strong span through the replacement; the
 		// target agrees, so no format churn.
-		expect( types ).not.toContain( 'format_text' );
 		expect( derived.coarseBlockCount ).toBe( 0 );
 	} );
 

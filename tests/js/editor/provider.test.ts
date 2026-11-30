@@ -167,7 +167,10 @@ interface Tab {
 	) => void;
 	/** Types text at the end of a paragraph's content. */
 	type: ( clientId: string, before: string, after: string ) => void;
-	/** One exchange with the server, then the tasks that were scheduled. */
+	/**
+	 * Exchanges with the server until the tab has nothing more on its way,
+	 * then runs the tasks that were scheduled.
+	 */
 	sync: () => void;
 }
 
@@ -222,7 +225,7 @@ async function openTab(
 
 	const { link } = links[ before ];
 	const sync = () => {
-		link.poll();
+		link.settle();
 		jest.runOnlyPendingTimers();
 	};
 
@@ -1056,50 +1059,64 @@ describe( 'provider: a room the server starts again', () => {
 } );
 
 describe( 'provider: two people in one paragraph', () => {
-	it( 'brings both editors to the server’s text when both type at the end at once', async () => {
+	/**
+	 * What a tab's editor shows after a burst of typing: the last pushed
+	 * blocks, or the person's own typing when nothing was pushed since.
+	 */
+	const typed = new Map< Tab, { text: string; pushes: number } >();
+	const shownText = ( tab: Tab ) => {
+		const own = typed.get( tab );
+
+		if ( own && own.pushes === tab.pushes.length ) {
+			return own.text;
+		}
+
+		return tab.blocks()[ 0 ].attributes.content;
+	};
+	/**
+	 * Types letters one key at a time at the end of "Alpha".
+	 *
+	 * @param tab      The tab.
+	 * @param clientId The paragraph.
+	 * @param burst    The letters.
+	 */
+	const typeBurst = ( tab: Tab, clientId: string, burst: string ) => {
+		let text = 'Alpha';
+
+		for ( const letter of burst ) {
+			tab.edit(
+				[
+					{
+						type: 'set-attribute',
+						clientId,
+						attribute: 'content',
+						previousValue: text,
+						value: text + letter,
+					},
+				],
+				{ isCached: text !== 'Alpha' }
+			);
+			text += letter;
+		}
+
+		typed.set( tab, { text, pushes: tab.pushes.length } );
+	};
+
+	beforeEach( () => {
+		typed.clear();
+	} );
+
+	it( 'merges both texts and brings both editors to the server’s text when both type at the end at once', async () => {
 		/*
 		 * Two people type at the end of the same paragraph before either
-		 * has seen the other. The later burst is set aside for review.
-		 * Both editors must end up showing exactly the server's text:
-		 * the set-aside text is in a review record, not in the editor.
+		 * has seen the other. Nothing overlaps, so both texts are kept,
+		 * the one the server stored first in front. Nothing goes to
+		 * review, and both editors end up showing the server's text.
 		 */
 		wire = createWireServer( [ roomParagraph( 'p1', 'Alpha' ) ] );
 
 		const alice = await openTab( [ paragraph( 'a-1', 'Alpha', 'p1' ) ] );
 		const bob = await openTab( [ paragraph( 'b-1', 'Alpha', 'p1' ) ] );
-		const typed = new Map< Tab, { text: string; pushes: number } >();
-		const typeBurst = ( tab: Tab, clientId: string, burst: string ) => {
-			let text = 'Alpha';
-
-			for ( const letter of burst ) {
-				tab.edit(
-					[
-						{
-							type: 'set-attribute',
-							clientId,
-							attribute: 'content',
-							previousValue: text,
-							value: text + letter,
-						},
-					],
-					{ isCached: text !== 'Alpha' }
-				);
-				text += letter;
-			}
-
-			typed.set( tab, { text, pushes: tab.pushes.length } );
-		};
-		// What the editor shows: the last pushed blocks, or the person's
-		// own typing when nothing was pushed since.
-		const shownText = ( tab: Tab ) => {
-			const own = typed.get( tab );
-
-			if ( own && own.pushes === tab.pushes.length ) {
-				return own.text;
-			}
-
-			return tab.blocks()[ 0 ].attributes.content;
-		};
 
 		typeBurst( alice, 'a-1', ' from-A' );
 		typeBurst( bob, 'b-1', ' from-B' );
@@ -1111,23 +1128,64 @@ describe( 'provider: two people in one paragraph', () => {
 
 		await Promise.resolve();
 
-		expect( serverText( 'p1' ) ).toBe( 'Alpha from-A' );
+		expect( serverText( 'p1' ) ).toBe( 'Alpha from-A from-B' );
+		expect(
+			alice.provider.conflicts.getOpenConflicts( 'postType/post', '1' )
+		).toHaveLength( 0 );
 		expect(
 			bob.provider.conflicts.getOpenConflicts( 'postType/post', '1' )
-		).not.toHaveLength( 0 );
+		).toHaveLength( 0 );
 		expect( shownText( alice ) ).toBe( serverText( 'p1' ) );
 		expect( shownText( bob ) ).toBe( serverText( 'p1' ) );
+	} );
+
+	it( 'keeps a rewrite that clashes out of both editors, in a review record', async () => {
+		/*
+		 * Two people replace the same word before either has seen the
+		 * other. The later rewrite is set aside for review. Both editors
+		 * must end up showing exactly the server's text: the set-aside
+		 * text is in a review record, not in the editor.
+		 */
+		wire = createWireServer( [ roomParagraph( 'p1', 'Alpha' ) ] );
+
+		const alice = await openTab( [ paragraph( 'a-1', 'Alpha', 'p1' ) ] );
+		const bob = await openTab( [ paragraph( 'b-1', 'Alpha', 'p1' ) ] );
+
+		alice.type( 'a-1', 'Alpha', 'From A' );
+		typed.set( alice, { text: 'From A', pushes: alice.pushes.length } );
+		bob.type( 'b-1', 'Alpha', 'From B' );
+		typed.set( bob, { text: 'From B', pushes: bob.pushes.length } );
+
+		for ( let round = 0; round < 4; round++ ) {
+			alice.sync();
+			bob.sync();
+		}
+
+		await Promise.resolve();
+
+		expect( serverText( 'p1' ) ).toBe( 'From A' );
+
+		const records = bob.provider.conflicts.getOpenConflicts(
+			'postType/post',
+			'1'
+		);
+
+		expect( records ).toHaveLength( 1 );
+		expect( records[ 0 ].proposed ).toContain( 'From B' );
+		// Alice's editor keeps what she typed. Bob's was written over.
+		expect( shownText( alice ) ).toBe( 'From A' );
+		expect( bob.blocks()[ 0 ].attributes.content ).toBe( 'From A' );
 	} );
 } );
 
 describe( 'provider: typing that is about to be set aside', () => {
 	it( 'leaves the text under the caret alone until the person pauses', async () => {
 		/*
-		 * Alice is typing when Bob's edit of the same paragraph arrives.
-		 * Her tab knows at once that her unanswered letters will be set
-		 * aside, before the server says so. Her editor must keep her text
-		 * until she pauses, so that the letters she types next go into
-		 * the same text, and into the same review record.
+		 * Alice is typing inside a word when Bob's rewrite of that word
+		 * arrives. Her tab knows at once that her unanswered letters will
+		 * be set aside, before the server says so. Her editor must keep
+		 * her text until she pauses, so that the letters she types next go
+		 * into the same text, and into the same review record.
 		 */
 		wire = createWireServer( [ roomParagraph( 'p1', 'Alpha' ) ] );
 
@@ -1140,24 +1198,24 @@ describe( 'provider: typing that is about to be set aside', () => {
 		const bob = await openTab( [ paragraph( 'b-1', 'Alpha', 'p1' ) ] );
 		const pushesBefore = alice.pushes.length;
 
-		bob.type( 'b-1', 'Alpha', 'Bob: Alpha' );
+		bob.type( 'b-1', 'Alpha', 'Omega' );
 		bob.sync();
 
-		alice.type( 'a-1', 'Alpha', 'Alpha 1' );
-		alice.type( 'a-1', 'Alpha 1', 'Alpha 12' );
+		alice.type( 'a-1', 'Alpha', 'Al1pha' );
+		alice.type( 'a-1', 'Al1pha', 'Al12pha' );
 		alice.sync();
 
-		// Nothing was written to her editor: it still shows "Alpha 12".
+		// Nothing was written to her editor: it still shows "Al12pha".
 		expect( alice.pushes ).toHaveLength( pushesBefore );
 
 		// She types on, in the text her editor shows.
-		alice.type( 'a-1', 'Alpha 12', 'Alpha 123' );
+		alice.type( 'a-1', 'Al12pha', 'Al123pha' );
 		alice.sync();
 		alice.sync();
 		await Promise.resolve();
 
 		expect( alice.pushes ).toHaveLength( pushesBefore );
-		expect( serverText( 'p1' ) ).toBe( 'Bob: Alpha' );
+		expect( serverText( 'p1' ) ).toBe( 'Omega' );
 
 		// All three letters are in one review record, in order.
 		const records = alice.provider.conflicts.getOpenConflicts(
@@ -1166,13 +1224,44 @@ describe( 'provider: typing that is about to be set aside', () => {
 		);
 
 		expect( records ).toHaveLength( 1 );
-		expect( records[ 0 ].proposed ).toContain( 'Alpha 123' );
+		expect( records[ 0 ].proposed ).toContain( 'Al123pha' );
 
 		// She pauses, and her editor is brought to the server's text.
 		typing = false;
 		jest.advanceTimersByTime( 300 );
 
-		expect( alice.blocks()[ 0 ].attributes.content ).toBe( 'Bob: Alpha' );
+		expect( alice.blocks()[ 0 ].attributes.content ).toBe( 'Omega' );
+	} );
+
+	it( 'writes someone else’s text to the editor at once when nothing clashes with the typing', async () => {
+		/*
+		 * Alice types at the end of the paragraph while Bob's text at its
+		 * start arrives. The two merge, so nothing of hers is about to be
+		 * set aside, and her editor gets Bob's text without a wait.
+		 */
+		wire = createWireServer( [ roomParagraph( 'p1', 'Alpha' ) ] );
+
+		const alice = await openTab(
+			[ paragraph( 'a-1', 'Alpha', 'p1' ) ],
+			{},
+			{ isTypingIn: ( clientId ) => 'a-1' === clientId }
+		);
+		const bob = await openTab( [ paragraph( 'b-1', 'Alpha', 'p1' ) ] );
+
+		bob.type( 'b-1', 'Alpha', 'Bob: Alpha' );
+		bob.sync();
+
+		alice.type( 'a-1', 'Alpha', 'Alpha 1' );
+		alice.type( 'a-1', 'Alpha 1', 'Alpha 12' );
+		alice.sync();
+
+		expect( serverText( 'p1' ) ).toBe( 'Bob: Alpha 12' );
+		expect( alice.blocks()[ 0 ].attributes.content ).toBe(
+			'Bob: Alpha 12'
+		);
+		expect(
+			alice.provider.conflicts.getOpenConflicts( 'postType/post', '1' )
+		).toHaveLength( 0 );
 	} );
 } );
 

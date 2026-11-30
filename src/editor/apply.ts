@@ -2,9 +2,15 @@
  * Internal dependencies
  */
 import { getBlock } from '../engines/intent-log/document.js';
+import {
+	isValid as isValidOps,
+	movePosition,
+} from '../engines/intent-log/text-ops.js';
+import { textSliceIntents } from '../engines/intent-log/text-slices.js';
 import type {
 	EngineBlock,
 	EngineDocument,
+	IntentEnvelope,
 } from '../engines/intent-log/engine-types';
 import {
 	engineBlockToBlock,
@@ -207,7 +213,218 @@ export function createEditorBlockBuilder(
 }
 
 /**
- * Moves one end of the selection along with the text around it.
+ * A place in a text: a block, one of its fields, and a position in it.
+ */
+interface TextPlace {
+	syncId: string;
+	field: string;
+	offset: number;
+}
+
+/**
+ * Moves a place in a text through one row: an edit the editor is about to
+ * show.
+ *
+ * @param place      The place, in the document before the row.
+ * @param row        The row.
+ * @param stayBefore When the row inserts text exactly at the place: true
+ *                   keeps the place in front of that text.
+ * @return The place in the document after the row.
+ */
+function movePlace(
+	place: TextPlace,
+	row: IntentEnvelope,
+	stayBefore: boolean
+): TextPlace {
+	if ( row.textSlices ) {
+		// One part per block and field. At most one touches the place.
+		return textSliceIntents( row ).reduce(
+			( moved, part ) => movePlace( moved, part, stayBefore ),
+			place
+		);
+	}
+
+	const payload: Record< string, unknown > = row.payload;
+	const inField = ( syncId: unknown ): boolean =>
+		syncId === place.syncId && payload.field === place.field;
+
+	switch ( row.type ) {
+		case 'edit_text': {
+			if ( ! inField( payload.syncId ) || ! isValidOps( payload.ops ) ) {
+				return place;
+			}
+
+			return {
+				...place,
+				offset: movePosition( payload.ops, place.offset, stayBefore ),
+			};
+		}
+
+		case 'split_block': {
+			const cut = Number( payload.offset );
+
+			// A place exactly at the cut stays at the end of the first
+			// block.
+			if (
+				! inField( payload.syncId ) ||
+				'string' !== typeof payload.newSyncId ||
+				place.offset <= cut
+			) {
+				return place;
+			}
+
+			return {
+				...place,
+				syncId: payload.newSyncId,
+				offset: place.offset - cut,
+			};
+		}
+
+		case 'merge_blocks': {
+			if (
+				! inField( payload.absorbedId ) ||
+				'string' !== typeof payload.survivorId
+			) {
+				return place;
+			}
+
+			return {
+				...place,
+				syncId: payload.survivorId,
+				offset: place.offset + Number( payload.joinOffset ),
+			};
+		}
+
+		case 'replace_attr_content': {
+			if (
+				! inField( payload.syncId ) ||
+				'string' !== typeof payload.newText
+			) {
+				return place;
+			}
+
+			// The whole text was replaced. No letter around the place is
+			// left to follow.
+			return {
+				...place,
+				offset: Math.min( place.offset, payload.newText.length ),
+			};
+		}
+
+		default:
+			return place;
+	}
+}
+
+/**
+ * Moves one end of the selection through the rows the editor is about to
+ * show.
+ *
+ * @param end        The selection end.
+ * @param rows       The rows, in order.
+ * @param ids        The id table.
+ * @param stayBefore See movePlace().
+ * @return The selection end for the new document.
+ */
+function moveSelectionEnd(
+	end: SelectionEnd | undefined,
+	rows: IntentEnvelope[],
+	ids: BlockIdentityTable,
+	stayBefore: boolean
+): SelectionEnd | undefined {
+	if (
+		! end ||
+		undefined === end.clientId ||
+		undefined === end.attributeKey ||
+		'number' !== typeof end.offset
+	) {
+		return end;
+	}
+
+	const syncId = ids.getSyncId( end.clientId );
+
+	if ( undefined === syncId ) {
+		return end;
+	}
+
+	const start: TextPlace = {
+		syncId,
+		field: end.attributeKey,
+		offset: end.offset,
+	};
+	const moved = rows.reduce(
+		( place, row ) => movePlace( place, row, stayBefore ),
+		start
+	);
+
+	if ( moved.syncId === start.syncId && moved.offset === start.offset ) {
+		return end;
+	}
+
+	// The text went to another block (a split or a merge). The editor
+	// must know that block already.
+	const clientId = ids.getClientId( moved.syncId );
+
+	if ( undefined === clientId ) {
+		return end;
+	}
+
+	return { ...end, clientId, offset: moved.offset };
+}
+
+/**
+ * Moves the person's selection along when other people's edits are shown.
+ * Each end is moved through every edit in turn, so it stays between the
+ * same two letters.
+ *
+ *   before "Hello| world", someone adds "Oh, " at the start
+ *   after  "Oh, Hello| world": the caret moved from 5 to 9
+ *
+ * When someone inserts exactly at the caret, the caret stays in front of
+ * their text. A selected range does not grow around someone else's text:
+ * its start moves past text put in exactly there, and its end stays.
+ *
+ * A selection outside a text, or in a block that is gone, is returned as
+ * it is.
+ *
+ * @param selection The editor's selection.
+ * @param rows      What the editor has not shown yet, in order, each as it
+ *                  applies on top of what the editor shows (see
+ *                  `getUnshown` of the session).
+ * @param ids       The id table. It must know the blocks of the document
+ *                  the editor is about to show.
+ * @return The selection to hand to the editor with the new blocks, or
+ *         undefined when there was none.
+ */
+export function moveSelection(
+	selection: EditorSelection | undefined,
+	rows: IntentEnvelope[],
+	ids: BlockIdentityTable
+): EditorSelection | undefined {
+	if ( ! selection ) {
+		return undefined;
+	}
+
+	const { selectionStart: start, selectionEnd: end } = selection;
+	const isRange =
+		undefined !== start &&
+		undefined !== end &&
+		( start.clientId !== end.clientId ||
+			start.attributeKey !== end.attributeKey ||
+			start.offset !== end.offset );
+	const selectionStart = moveSelectionEnd( start, rows, ids, ! isRange );
+	const selectionEnd = moveSelectionEnd( end, rows, ids, true );
+
+	if ( selectionStart === start && selectionEnd === end ) {
+		return selection;
+	}
+
+	return { ...selection, selectionStart, selectionEnd };
+}
+
+/**
+ * Moves one end of the selection by comparing the text before and after.
+ * See moveSelectionByText().
  *
  * @param end    The selection end.
  * @param before The document the editor showed.
@@ -215,7 +432,7 @@ export function createEditorBlockBuilder(
  * @param ids    The id table.
  * @return The selection end for the new document.
  */
-function moveSelectionEnd(
+function moveSelectionEndByText(
 	end: SelectionEnd | undefined,
 	before: EngineDocument,
 	after: EngineDocument,
@@ -268,15 +485,10 @@ function moveSelectionEnd(
 }
 
 /**
- * Moves the person's selection along when the document changes under
- * it. Text that someone else puts in front of the caret pushes the caret
- * forward by the same amount, so it stays between the same two letters.
- *
- *   before "Hello| world", someone adds "Oh, " at the start
- *   after  "Oh, Hello| world": the caret moved from 5 to 9
- *
- * A selection outside a text, or in a block that is gone, is returned as
- * it is.
+ * Moves the person's selection by comparing the text before and after: a
+ * guess, for the one case where the edits in between are not known. The
+ * session jumped to a newer whole copy of the document and never received
+ * the rows that led to it.
  *
  * @param selection The editor's selection.
  * @param before    The document the editor showed.
@@ -285,7 +497,7 @@ function moveSelectionEnd(
  * @return The selection to hand to the editor with the new blocks, or
  *         undefined when there was none.
  */
-export function moveSelection(
+export function moveSelectionByText(
 	selection: EditorSelection | undefined,
 	before: EngineDocument,
 	after: EngineDocument,
@@ -295,13 +507,13 @@ export function moveSelection(
 		return undefined;
 	}
 
-	const selectionStart = moveSelectionEnd(
+	const selectionStart = moveSelectionEndByText(
 		selection.selectionStart,
 		before,
 		after,
 		ids
 	);
-	const selectionEnd = moveSelectionEnd(
+	const selectionEnd = moveSelectionEndByText(
 		selection.selectionEnd,
 		before,
 		after,

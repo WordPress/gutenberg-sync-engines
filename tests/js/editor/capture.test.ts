@@ -591,7 +591,7 @@ describe( 'capture: which block is which', () => {
 			{ lookupSavedSyncId: () => 'b1' }
 		);
 
-		expect( summarize( result.intents ) ).toBe( 'insert_text' );
+		expect( summarize( result.intents ) ).toBe( 'edit_text' );
 		expect( result.counters.unknownClientId ).toBe( 0 );
 		expect( ids.getSyncId( 'c-reparsed' ) ).toBe( 'b1' );
 	} );
@@ -613,14 +613,12 @@ describe( 'capture: text', () => {
 
 		expect( result.intents ).toEqual( [
 			{
-				type: 'replace_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'b1',
 					field: 'content',
-					start: 1,
-					end: 3,
-					removedText: GRIN,
-					text: BEAM,
+					// The whole emoji goes, and the whole new one comes.
+					ops: [ { retain: 1 }, { insert: BEAM }, { delete: 2 } ],
 				},
 			},
 		] );
@@ -695,10 +693,7 @@ describe( 'capture: text', () => {
 		);
 
 		expect( result.intents[ 0 ].payload ).toMatchObject( {
-			start: 6,
-			end: 11,
-			removedText: 'world',
-			text: 'w',
+			ops: [ { retain: 6 }, { insert: 'w' }, { delete: 5 } ],
 		} );
 	} );
 
@@ -745,12 +740,11 @@ describe( 'capture: text', () => {
 
 		expect( result.intents ).toEqual( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'b1',
 					field: 'content',
-					offset: 5,
-					text: '!',
+					ops: [ { retain: 5 }, { insert: '!' } ],
 				},
 			},
 		] );
@@ -776,7 +770,7 @@ describe( 'capture: text', () => {
 			},
 		] );
 
-		expect( summarize( result.intents ) ).toBe( 'insert_text x2' );
+		expect( summarize( result.intents ) ).toBe( 'edit_text x2' );
 		expect( text( result.doc, 'b1' ) ).toBe( 'Xabcd' );
 		expect( result.counters.stalePreviousValue ).toBe( 0 );
 	} );
@@ -801,9 +795,7 @@ describe( 'capture: text', () => {
 			},
 		] );
 
-		expect( summarize( result.intents ) ).toBe(
-			'insert_block, replace_text'
-		);
+		expect( summarize( result.intents ) ).toBe( 'insert_block, edit_text' );
 		expect( text( result.doc, 'b1' ) ).toBe( 'HelloPasted A' );
 	} );
 
@@ -825,9 +817,7 @@ describe( 'capture: text', () => {
 			{ type: 'remove', clientId: 'c-3' },
 		] );
 
-		expect( summarize( result.intents ) ).toBe(
-			'remove_block, insert_text'
-		);
+		expect( summarize( result.intents ) ).toBe( 'remove_block, edit_text' );
 	} );
 } );
 
@@ -854,12 +844,11 @@ describe( 'capture: an editor that is behind the engine', () => {
 
 		expect( result.intents ).toEqual( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'b1',
 					field: 'content',
-					offset: 1,
-					text: 'a',
+					ops: [ { retain: 1 }, { insert: 'a' } ],
 				},
 			},
 		] );
@@ -905,12 +894,11 @@ describe( 'capture: an editor that is behind the engine', () => {
 
 		expect( result.intents ).toEqual( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'b1',
 					field: 'content',
-					offset: 14,
-					text: ' three',
+					ops: [ { retain: 14 }, { insert: ' three' } ],
 				},
 			},
 		] );
@@ -967,7 +955,7 @@ describe( 'capture: attributes', () => {
 			{ ids, richTextFields: () => [ 'content' ] }
 		);
 
-		expect( summarize( result.intents ) ).toBe( 'insert_text' );
+		expect( summarize( result.intents ) ).toBe( 'edit_text' );
 	} );
 
 	it( 'does not send a default value the document leaves out when a whole block arrives', () => {
@@ -1138,12 +1126,11 @@ describe( 'capture: attributes', () => {
 
 		expect( result.intents ).toEqual( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'b1',
 					field: 'content',
-					offset: 0,
-					text: 'plain words',
+					ops: [ { insert: 'plain words' } ],
 				},
 			},
 		] );
@@ -1243,7 +1230,7 @@ describe( 'capture: saved markup', () => {
 		);
 
 		expect( summarize( result.intents ) ).toBe(
-			'set_attr x2, insert_text, format_text'
+			'set_attr x2, edit_text, format_text'
 		);
 		expect( getBlock( result.doc, 'b1' )?.attrs._wrapper ).toEqual( {
 			open: '<figure>',
@@ -1340,7 +1327,7 @@ describe( 'capture: blocks inside a raw markup block', () => {
 			context
 		);
 
-		expect( summarize( result.intents ) ).toBe( 'insert_text' );
+		expect( summarize( result.intents ) ).toBe( 'edit_text' );
 		expect( result.rawContentToRefresh ).toEqual( [] );
 	} );
 } );

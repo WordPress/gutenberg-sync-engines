@@ -23,6 +23,16 @@ import {
 } from '../../../src/replica/replica';
 import { createDocument } from '../../../src/engines/intent-log/document.js';
 import { createIntent } from '../../../src/engines/intent-log/intents.js';
+import {
+	createServer,
+	serverDocAt,
+	serverIngestBatch,
+} from '../../../src/engines/intent-log/rebase.js';
+import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+import type {
+	IntentEnvelope,
+	TextOp,
+} from '../../../src/engines/intent-log/engine-types';
 import type { EngineUpdate } from '../../../src/registry/types';
 import { contentText } from '../known-defects/helpers';
 
@@ -55,24 +65,78 @@ function copy( text: string, seq?: number ): EngineUpdate {
 }
 
 /**
- * Another person's accepted edit: text put at the start of the paragraph.
+ * Another person's accepted text edit.
  *
- * @param id      The edit's id.
- * @param seq     The room's position after it.
- * @param baseSeq The position it was made at.
+ * @param id  The edit's id.
+ * @param seq The room's position after it.
+ * @param ops The steps of the edit.
  * @return The row.
  */
-function otherEdit( id: string, seq: number, baseSeq = seq - 1 ): EngineUpdate {
+function otherRow( id: string, seq: number, ops: TextOp[] ): EngineUpdate {
 	return {
 		data: JSON.stringify( {
 			...createIntent(
-				'insert_text',
-				{ syncId: 'p1', field: 'content', offset: 0, text: `${ id } ` },
-				{ actorId: 'u2c22', baseSeq, intentId: id }
+				'edit_text',
+				{ syncId: 'p1', field: 'content', ops },
+				{ actorId: 'u2c22', baseSeq: seq - 1, intentId: id }
 			),
 			seq,
 		} ),
 		type: INTENT_LOG_UPDATE_TYPES.INTENT,
+	};
+}
+
+/**
+ * Another person's accepted edit: text put at the start of the paragraph.
+ *
+ * @param id  The edit's id.
+ * @param seq The room's position after it.
+ * @return The row.
+ */
+function otherEdit( id: string, seq: number ): EngineUpdate {
+	return otherRow( id, seq, [ { insert: `${ id } ` } ] );
+}
+
+/**
+ * The row the server stores for one of the person's own edits.
+ *
+ * @param edit The edit, as it was sent.
+ * @param seq  The room's position after it.
+ * @return The row.
+ */
+function ownRow( edit: IntentEnvelope, seq: number ): EngineUpdate {
+	return {
+		data: JSON.stringify( { ...edit, seq } ),
+		type: INTENT_LOG_UPDATE_TYPES.INTENT,
+	};
+}
+
+/**
+ * The edits inside the updates a transport was given.
+ *
+ * @param updates The updates.
+ * @return The edits.
+ */
+function editsIn( updates: EngineUpdate[] ): IntentEnvelope[] {
+	return updates.map( ( update ) => JSON.parse( update.data ) );
+}
+
+/**
+ * One change to the paragraph's text, as an edit to queue.
+ *
+ * @param start    Where the change is.
+ * @param removed  How much text it removes.
+ * @param inserted The text it adds.
+ * @return The edit's type and payload.
+ */
+function change( start: number, removed: number, inserted: string ) {
+	return {
+		type: 'edit_text',
+		payload: {
+			syncId: 'p1',
+			field: 'content',
+			ops: changeOps( start, removed, inserted ),
+		},
 	};
 }
 
@@ -118,11 +182,10 @@ function type( replica: Replica, text: string ) {
 		throw new Error( 'The replica has no document.' );
 	}
 
-	return replica.author( 'insert_text', {
+	return replica.author( 'edit_text', {
 		syncId: 'p1',
 		field: 'content',
-		offset: contentText( doc, 'p1' ).length,
-		text,
+		ops: changeOps( contentText( doc, 'p1' ).length, 0, text ),
 	} );
 }
 
@@ -178,11 +241,10 @@ describe( 'the replica of one room', () => {
 			const { replica } = setUp();
 
 			expect( () =>
-				replica.author( 'insert_text', {
+				replica.author( 'edit_text', {
 					syncId: 'p1',
 					field: 'content',
-					offset: 0,
-					text: 'x',
+					ops: [ { insert: 'x' } ],
 				} )
 			).toThrow();
 			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [] );
@@ -204,7 +266,7 @@ describe( 'the replica of one room', () => {
 	} );
 
 	describe( 'what a transport is given to send', () => {
-		it( 'is everything not on its way, oldest first, and each update once', () => {
+		it( 'is every edit not sent yet as one group, oldest first, and each update once', () => {
 			const { replica } = setUp();
 
 			replica.receive( [ copy( 'Hello' ) ] );
@@ -214,12 +276,128 @@ describe( 'the replica of one room', () => {
 			const second = type( replica, 'b' );
 			const sent = replica.takeToSend( NO_LIMIT );
 
-			expect(
-				sent.map( ( update ) => JSON.parse( update.data ).intentId )
-			).toEqual( [ first.intentId, second.intentId ] );
+			expect( editsIn( sent ).map( ( edit ) => edit.intentId ) ).toEqual(
+				[ first.intentId, second.intentId ]
+			);
 			expect( marks( replica ) ).toEqual( [ 'in-flight', 'in-flight' ] );
 			expect( replica.hasWorkToSend() ).toBe( false );
 			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [] );
+		} );
+
+		it( 'holds no new edit while an edit that was sent has no answer', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const first = type( replica, 'a' );
+
+			replica.takeToSend( NO_LIMIT );
+
+			const second = type( replica, 'b' );
+
+			expect( shownText( replica ) ).toBe( 'Helloab' );
+			expect( marks( replica ) ).toEqual( [ 'in-flight', 'not-sent' ] );
+			expect( replica.hasWorkToSend() ).toBe( false );
+			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [] );
+
+			// The answer comes: the first edit's own row.
+			replica.receive( [ ownRow( first, 1 ) ] );
+
+			expect( replica.hasWorkToSend() ).toBe( true );
+
+			const next = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			expect( next.map( ( edit ) => edit.intentId ) ).toEqual( [
+				second.intentId,
+			] );
+			// It is sent with the position the tab has now.
+			expect( next[ 0 ].baseSeq ).toBe( 1 );
+		} );
+
+		it( 'waits until every edit of the group has its answer', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const first = type( replica, 'a' );
+			const second = type( replica, 'b' );
+
+			replica.takeToSend( NO_LIMIT );
+			type( replica, 'c' );
+			replica.receive( [ ownRow( first, 1 ) ] );
+
+			expect( replica.hasWorkToSend() ).toBe( false );
+			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [] );
+
+			replica.receive( [ ownRow( second, 2 ) ] );
+
+			expect( replica.takeToSend( NO_LIMIT ) ).toHaveLength( 1 );
+		} );
+
+		it( 'says that work waits when the answer arrives and an edit waits', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const first = type( replica, 'a' );
+
+			replica.takeToSend( NO_LIMIT );
+			type( replica, 'b' );
+
+			const announcedBefore = seen.workWaiting;
+
+			replica.receive( [ ownRow( first, 1 ) ] );
+			expect( seen.workWaiting ).toBe( announcedBefore + 1 );
+
+			// With no edit waiting, an answer announces nothing.
+			const [ second ] = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			replica.receive( [ ownRow( second, 2 ) ] );
+			expect( seen.workWaiting ).toBe( announcedBefore + 1 );
+		} );
+
+		it( 'says that work waits when the answer is not a row', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const first = type( replica, 'a' );
+
+			replica.takeToSend( NO_LIMIT );
+			type( replica, 'b' );
+
+			const announcedBefore = seen.workWaiting;
+
+			replica.receiveAnswers( [
+				{
+					intentId: first.intentId,
+					status: 'voided',
+					reason: 'invalid-payload',
+				},
+			] );
+
+			expect( seen.workWaiting ).toBe( announcedBefore + 1 );
+			expect( replica.takeToSend( NO_LIMIT ) ).toHaveLength( 1 );
+		} );
+
+		it( 'still hands over a review decision while an edit waits for its answer', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			type( replica, 'a' );
+			replica.takeToSend( NO_LIMIT );
+			type( replica, 'b' );
+			replica.resolveProposal( 'item-1', 'dismissed' );
+
+			expect( replica.hasWorkToSend() ).toBe( true );
+			expect(
+				replica.takeToSend( NO_LIMIT ).map( ( update ) => update.type )
+			).toEqual( [ INTENT_LOG_UPDATE_TYPES.RESOLVED ] );
+			expect( marks( replica ) ).toEqual( [
+				'in-flight',
+				'not-sent',
+				'in-flight',
+			] );
 		} );
 
 		it( 'stays within the size it is given, and keeps the order', () => {
@@ -242,6 +420,559 @@ describe( 'the replica of one room', () => {
 				1
 			);
 			expect( marks( replica ) ).toEqual( [ 'in-flight', 'send-again' ] );
+		} );
+
+		it( 'makes a group of the edits that fit, and the rest wait for its answer', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const first = type( replica, 'a' );
+			const second = type( replica, 'b' );
+
+			replica.resolveProposal( 'item-1', 'dismissed' );
+
+			// Room for one edit and the decision behind the edits.
+			const sizeOf = ( update: EngineUpdate ): number =>
+				new TextEncoder().encode( JSON.stringify( update ) ).length + 1;
+			const sent = replica.takeToSend( {
+				maxBytes:
+					sizeOf( {
+						data: JSON.stringify( first ),
+						type: INTENT_LOG_UPDATE_TYPES.INTENT,
+					} ) +
+					sizeOf( {
+						data: JSON.stringify( {
+							proposalId: 'item-1',
+							resolution: 'dismissed',
+						} ),
+						type: INTENT_LOG_UPDATE_TYPES.RESOLVED,
+					} ),
+			} );
+
+			expect( sent.map( ( update ) => update.type ) ).toEqual( [
+				INTENT_LOG_UPDATE_TYPES.RESOLVED,
+				INTENT_LOG_UPDATE_TYPES.INTENT,
+			] );
+			expect( editsIn( sent )[ 1 ].intentId ).toBe( first.intentId );
+			expect( marks( replica ) ).toEqual( [
+				'in-flight',
+				'not-sent',
+				'in-flight',
+			] );
+			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [] );
+
+			replica.receive( [ ownRow( first, 1 ) ] );
+			expect(
+				editsIn( replica.takeToSend( NO_LIMIT ) ).map(
+					( edit ) => edit.intentId
+				)
+			).toEqual( [ second.intentId ] );
+		} );
+	} );
+
+	describe( 'an edit that waits to be sent', () => {
+		it( 'is rewritten around a row that arrives, and sent with the tab’s new position', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const edit = type( replica, '!' );
+
+			expect( edit.baseSeq ).toBe( 0 );
+			expect( edit.payload.ops ).toEqual( [
+				{ retain: 5 },
+				{ insert: '!' },
+			] );
+
+			replica.receive( [ otherEdit( 'a', 1 ) ] );
+			expect( shownText( replica ) ).toBe( 'a Hello!' );
+			expect( marks( replica ) ).toEqual( [ 'not-sent' ] );
+
+			const [ sent ] = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			// The same edit, counted on the text the tab has now.
+			expect( sent.intentId ).toBe( edit.intentId );
+			expect( sent.baseSeq ).toBe( 1 );
+			expect( sent.payload.ops ).toEqual( [
+				{ retain: 7 },
+				{ insert: '!' },
+			] );
+			expect( sent.setAside ).toBeUndefined();
+		} );
+
+		it( 'is rewritten once more for every later row', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			type( replica, '!' );
+			replica.receive( [ otherEdit( 'a', 1 ) ] );
+			replica.receive( [ otherEdit( 'b', 2 ), otherEdit( 'c', 3 ) ] );
+
+			const [ sent ] = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			expect( sent.baseSeq ).toBe( 3 );
+			expect( sent.payload.ops ).toEqual( [
+				{ retain: 11 },
+				{ insert: '!' },
+			] );
+			expect( shownText( replica ) ).toBe( 'c b a Hello!' );
+		} );
+
+		it( 'is not changed any more once it was sent', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			type( replica, '!' );
+
+			const [ sent ] = replica.takeToSend( NO_LIMIT );
+
+			replica.receive( [ otherEdit( 'a', 1 ) ] );
+			expect( shownText( replica ) ).toBe( 'a Hello!' );
+
+			// Sent again after a lost connection, it is the same update.
+			replica.connectionLost();
+			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [ sent ] );
+		} );
+
+		it( 'is sent with a mark when it clashes with a row, and the server stores it for review', () => {
+			const { replica, seen } = setUp();
+			const server = createServer(
+				createDocument( [
+					{
+						syncId: 'p1',
+						blockType: 'core/paragraph',
+						text: 'Hello world',
+					},
+				] )
+			);
+
+			replica.receive( [ copy( 'Hello world' ) ] );
+
+			// The person selects "world" and types "there". Someone else
+			// rewrote the same word first.
+			const [ edit ] = replica.authorHead( [ change( 6, 5, 'there' ) ] );
+			const others = createIntent(
+				'edit_text',
+				{
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 6, 5, 'all' ),
+				},
+				{ actorId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
+			);
+
+			serverIngestBatch( server, [ others ] );
+			replica.receive( [ ownRow( server.log[ 0 ], 1 ) ] );
+
+			// The tab decided it: the edit is off the screen and marked.
+			expect( shownText( replica ) ).toBe( 'Hello all' );
+			expect(
+				replica.getPredictedSetAside().map( ( one ) => one.intentId )
+			).toEqual( [ edit.intentId ] );
+			expect( marks( replica ) ).toEqual( [ 'not-sent' ] );
+			expect( seen.settled ).toEqual( [] );
+
+			const [ sent ] = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			// It goes out as the person made it, at the position before
+			// the row it clashed with.
+			expect( sent ).toEqual( {
+				...edit,
+				baseSeq: 0,
+				setAside: { reason: 'concurrent-replace-overlap', atSeq: 0 },
+			} );
+
+			expect( serverIngestBatch( server, [ sent ] ) ).toEqual( [
+				{ status: 'escalated', reason: 'concurrent-replace-overlap' },
+			] );
+			expect( server.log ).toHaveLength( 1 );
+			expect(
+				server.proposals.map( ( proposal ) => proposal.intent.intentId )
+			).toEqual( [ edit.intentId ] );
+		} );
+
+		it( 'takes what the person typed on top of a marked edit along to review', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello world' ) ] );
+
+			const [ rewrite ] = replica.authorHead( [
+				change( 6, 5, 'there' ),
+			] );
+			// Typed behind the new word: it counts on that word.
+			const [ after ] = replica.authorHead( [ change( 11, 0, '!' ) ] );
+
+			replica.receive( [
+				otherRow( 'theirs', 1, changeOps( 6, 5, 'all' ) ),
+			] );
+
+			expect( shownText( replica ) ).toBe( 'Hello all' );
+
+			const sent = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			expect( sent.map( ( edit ) => edit.intentId ) ).toEqual( [
+				rewrite.intentId,
+				after.intentId,
+			] );
+			expect( sent.map( ( edit ) => edit.setAside?.reason ) ).toEqual( [
+				'concurrent-replace-overlap',
+				'dependent-on-escalated',
+			] );
+		} );
+
+		it( 'leaves the list with a local answer when it comes to nothing, and the server never sees it', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello world' ) ] );
+
+			// The person removes "world". Someone else removed " world".
+			const [ edit ] = replica.authorHead( [ change( 6, 5, '' ) ] );
+
+			expect( shownText( replica ) ).toBe( 'Hello ' );
+			replica.receive( [
+				otherRow( 'theirs', 1, changeOps( 5, 6, '' ) ),
+			] );
+
+			expect( shownText( replica ) ).toBe( 'Hello' );
+			expect( replica.getOutgoing() ).toEqual( [] );
+			expect( replica.getState() ).toBe( 'in-step' );
+			expect( seen.settled ).toEqual( [
+				{
+					intentId: edit.intentId,
+					status: 'voided',
+					reason: 'already-deleted',
+					predicted: null,
+				},
+			] );
+			expect( replica.hasWorkToSend() ).toBe( false );
+			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [] );
+		} );
+
+		it( 'lands where the person typed it when the server stores it', () => {
+			const { replica } = setUp();
+			const server = createServer(
+				createDocument( [
+					{
+						syncId: 'p1',
+						blockType: 'core/paragraph',
+						text: 'Hello',
+					},
+				] )
+			);
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			type( replica, '!' );
+			serverIngestBatch( server, [
+				createIntent(
+					'edit_text',
+					{
+						syncId: 'p1',
+						field: 'content',
+						ops: [ { insert: 'Oh, ' } ],
+					},
+					{ actorId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
+				),
+			] );
+			replica.receive( [ ownRow( server.log[ 0 ], 1 ) ] );
+
+			const sent = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			expect( serverIngestBatch( server, sent ) ).toEqual( [
+				{ status: 'applied' },
+			] );
+			// The server stored it as sent: nothing was left to adjust.
+			expect( server.log[ 1 ] ).toEqual( sent[ 0 ] );
+			expect( contentText( serverDocAt( server, 2 ), 'p1' ) ).toBe(
+				'Oh, Hello!'
+			);
+		} );
+	} );
+
+	describe( 'edits from an editor that is behind', () => {
+		it( 'are adjusted around the rows the editor has not shown', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			// The editor shows the first document, and says so.
+			replica.setShownSeq( 0 );
+			replica.receive( [ otherEdit( 'a', 1 ) ] );
+
+			expect( shownText( replica ) ).toBe( 'a Hello' );
+
+			// The editor still shows "Hello". The person types at its end.
+			const [ edit ] = replica.authorShown( [ change( 5, 0, '!' ) ] );
+
+			expect( edit.payload.ops ).toEqual( [
+				{ retain: 7 },
+				{ insert: '!' },
+			] );
+			expect( edit.baseSeq ).toBe( 1 );
+			expect( shownText( replica ) ).toBe( 'a Hello!' );
+			expect( marks( replica ) ).toEqual( [ 'not-sent' ] );
+		} );
+
+		it( 'are taken as made when the editor shows the newest document', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			replica.setShownSeq( 0 );
+			replica.receive( [ otherEdit( 'a', 1 ) ] );
+			replica.setShownSeq( 1 );
+
+			const [ edit ] = replica.authorShown( [ change( 7, 0, '!' ) ] );
+
+			expect( edit.payload.ops ).toEqual( [
+				{ retain: 7 },
+				{ insert: '!' },
+			] );
+			expect( shownText( replica ) ).toBe( 'a Hello!' );
+		} );
+
+		it( 'are each made on top of the one before', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			replica.setShownSeq( 0 );
+			replica.receive( [ otherEdit( 'a', 1 ) ] );
+
+			const edits = replica.authorShown( [
+				change( 5, 0, '!' ),
+				change( 6, 0, '?' ),
+			] );
+
+			expect( edits.map( ( edit ) => edit.payload.ops ) ).toEqual( [
+				[ { retain: 7 }, { insert: '!' } ],
+				[ { retain: 8 }, { insert: '?' } ],
+			] );
+			expect( shownText( replica ) ).toBe( 'a Hello!?' );
+		} );
+
+		it( 'are set aside by the tab when they clash with such a row', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello world' ) ] );
+			replica.setShownSeq( 0 );
+			replica.receive( [
+				otherRow( 'theirs', 1, changeOps( 6, 5, 'all' ) ),
+			] );
+
+			// The editor still shows "Hello world". The person rewrites
+			// the word that is gone.
+			const [ edit ] = replica.authorShown( [ change( 6, 5, 'there' ) ] );
+
+			expect( edit.setAside ).toEqual( {
+				reason: 'concurrent-replace-overlap',
+				atSeq: 0,
+			} );
+			// It is kept as it was made, on the document the editor showed.
+			expect( edit.baseSeq ).toBe( 0 );
+			expect( edit.payload.ops ).toEqual( changeOps( 6, 5, 'there' ) );
+			expect( shownText( replica ) ).toBe( 'Hello all' );
+			expect(
+				replica.getPredictedSetAside().map( ( one ) => one.intentId )
+			).toEqual( [ edit.intentId ] );
+			expect( editsIn( replica.takeToSend( NO_LIMIT ) ) ).toEqual( [
+				edit,
+			] );
+		} );
+
+		it( 'are left out, with a local answer, when they come to nothing', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello world' ) ] );
+			replica.setShownSeq( 0 );
+			replica.receive( [
+				otherRow( 'theirs', 1, changeOps( 5, 6, '' ) ),
+			] );
+
+			expect( replica.authorShown( [ change( 6, 5, '' ) ] ) ).toEqual(
+				[]
+			);
+			expect( replica.getOutgoing() ).toEqual( [] );
+			expect( seen.settled ).toHaveLength( 1 );
+			expect( seen.settled[ 0 ] ).toMatchObject( {
+				status: 'voided',
+				reason: 'already-deleted',
+				predicted: null,
+			} );
+			expect( shownText( replica ) ).toBe( 'Hello' );
+		} );
+
+		it( 'need a document, and no edits are no work', () => {
+			const { replica, seen } = setUp();
+
+			expect( () =>
+				replica.authorShown( [ change( 0, 0, 'x' ) ] )
+			).toThrow();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const changesBefore = seen.changes;
+
+			expect( replica.authorShown( [] ) ).toEqual( [] );
+			expect( seen.changes ).toBe( changesBefore );
+		} );
+	} );
+
+	describe( 'edits worked out on an older document', () => {
+		/**
+		 * A replica that keeps its history. The person typed "!" at the
+		 * end of "Hello", the server stored it, and someone else then put
+		 * "a " at the start.
+		 *
+		 * @return The replica and what it reported.
+		 */
+		const typedThenOtherEdit = () => {
+			const made = setUp();
+			const { replica } = made;
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			replica.setUndoRetainSeq( 0 );
+
+			const edit = type( replica, '!' );
+			const [ sent ] = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			replica.receive( [ ownRow( sent, 1 ), otherEdit( 'a', 2 ) ] );
+			expect( shownText( replica ) ).toBe( 'a Hello!' );
+
+			return { ...made, edit };
+		};
+
+		it( 'are moved past every row stored since', () => {
+			const { replica } = typedThenOtherEdit();
+
+			// The reverse of the person's edit, on "Hello!": take the
+			// sixth letter out.
+			const [ undo ] = replica.authorAt( [ change( 5, 1, '' ) ], {
+				seq: 1,
+			} );
+
+			expect( undo.payload.ops ).toEqual( [
+				{ retain: 7 },
+				{ delete: 1 },
+			] );
+			expect( undo.baseSeq ).toBe( 2 );
+			expect( shownText( replica ) ).toBe( 'a Hello' );
+			expect( marks( replica ) ).toEqual( [ 'not-sent' ] );
+		} );
+
+		it( 'are moved past the tab’s own unanswered edits too', () => {
+			const { replica } = typedThenOtherEdit();
+
+			type( replica, '?' );
+			replica.authorHead( [ change( 0, 0, '> ' ) ] );
+			expect( shownText( replica ) ).toBe( '> a Hello!?' );
+
+			const [ undo ] = replica.authorAt( [ change( 5, 1, '' ) ], {
+				seq: 1,
+			} );
+
+			expect( undo.payload.ops ).toEqual( [
+				{ retain: 9 },
+				{ delete: 1 },
+			] );
+			expect( shownText( replica ) ).toBe( '> a Hello?' );
+		} );
+
+		it( 'carry the transaction they are given', () => {
+			const { replica } = typedThenOtherEdit();
+			const [ undo ] = replica.authorAt( [ change( 5, 1, '' ) ], {
+				seq: 1,
+				txnId: 'undo-1',
+			} );
+
+			expect( undo.txnId ).toBe( 'undo-1' );
+		} );
+
+		it( 'are set aside by the tab when a row by someone else clashes with them', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+			replica.setUndoRetainSeq( 0 );
+
+			const [ made ] = replica.authorHead( [ change( 5, 0, ' world' ) ] );
+			const [ sent ] = editsIn( replica.takeToSend( NO_LIMIT ) );
+
+			expect( sent.intentId ).toBe( made.intentId );
+			// Someone else then rewrote the word the person had typed.
+			replica.receive( [
+				ownRow( sent, 1 ),
+				otherRow( 'theirs', 2, changeOps( 6, 5, 'all' ) ),
+			] );
+			expect( shownText( replica ) ).toBe( 'Hello all' );
+
+			// The reverse of the person's edit removes " world".
+			const [ undo ] = replica.authorAt( [ change( 5, 6, '' ) ], {
+				seq: 1,
+			} );
+
+			expect( undo.setAside ).toEqual( {
+				reason: 'concurrent-replace-overlap',
+				atSeq: 1,
+			} );
+			expect( shownText( replica ) ).toBe( 'Hello all' );
+		} );
+
+		it( 'are worked out on the oldest document the replica holds when the position is older', () => {
+			const { replica } = setUp();
+
+			// The replica started from a later whole copy.
+			replica.receive( [ copy( 'Hello', 40 ) ] );
+			replica.setUndoRetainSeq( 0 );
+			replica.receive( [ otherEdit( 'a', 41 ) ] );
+
+			const [ edit ] = replica.authorAt( [ change( 0, 1, '' ) ], {
+				seq: 3,
+			} );
+
+			// Taken as made on "Hello", and moved past the row since.
+			expect( edit.payload.ops ).toEqual( [
+				{ retain: 2 },
+				{ delete: 1 },
+			] );
+			expect( shownText( replica ) ).toBe( 'a ello' );
+		} );
+	} );
+
+	describe( 'what is lost when the room is given up', () => {
+		it( 'is every unanswered update, an unsent edit as it would be sent now', () => {
+			const { replica } = setUp();
+
+			expect( replica.getUnansweredUpdates() ).toEqual( [] );
+			replica.receive( [ copy( 'Hello' ) ] );
+			expect( replica.getUnansweredUpdates() ).toEqual( [] );
+
+			type( replica, '!' );
+
+			const [ sent ] = replica.takeToSend( NO_LIMIT );
+			const waiting = type( replica, '?' );
+
+			replica.resolveProposal( 'item-1', 'dismissed' );
+			replica.receive( [ otherEdit( 'a', 1 ) ] );
+
+			const updates = replica.getUnansweredUpdates();
+
+			expect( updates.map( ( update ) => update.type ) ).toEqual( [
+				INTENT_LOG_UPDATE_TYPES.INTENT,
+				INTENT_LOG_UPDATE_TYPES.INTENT,
+				INTENT_LOG_UPDATE_TYPES.RESOLVED,
+			] );
+			// The sent edit as it was sent.
+			expect( updates[ 0 ] ).toEqual( sent );
+			// The waiting edit as the row left it.
+			expect( JSON.parse( updates[ 1 ].data ) ).toMatchObject( {
+				intentId: waiting.intentId,
+				payload: {
+					ops: [ { retain: 8 }, { insert: '?' } ],
+				},
+			} );
+			// Reading them does not send them.
+			expect( marks( replica ) ).toEqual( [
+				'in-flight',
+				'not-sent',
+				'not-sent',
+			] );
 		} );
 	} );
 
@@ -300,12 +1031,7 @@ describe( 'the replica of one room', () => {
 			const edit = type( replica, '!' );
 
 			replica.takeToSend( NO_LIMIT );
-			replica.receive( [
-				{
-					data: JSON.stringify( { ...edit, seq: 1 } ),
-					type: INTENT_LOG_UPDATE_TYPES.INTENT,
-				},
-			] );
+			replica.receive( [ ownRow( edit, 1 ) ] );
 
 			expect( replica.getState() ).toBe( 'in-step' );
 			expect( replica.getOutgoing() ).toEqual( [] );
@@ -350,7 +1076,7 @@ describe( 'the replica of one room', () => {
 	} );
 
 	describe( 'a lost connection', () => {
-		it( 'makes everything on its way go out again, before newer work', () => {
+		it( 'makes everything on its way go out again, and newer edits wait for its answer', () => {
 			const { replica, seen } = setUp();
 
 			replica.receive( [ copy( 'Hello' ) ] );
@@ -366,11 +1092,21 @@ describe( 'the replica of one room', () => {
 
 			expect( marks( replica ) ).toEqual( [ 'send-again', 'not-sent' ] );
 			expect( seen.workWaiting ).toBe( announcedBefore + 1 );
+			expect( replica.hasWorkToSend() ).toBe( true );
+			// Only its answer can tell whether the server has it, so the
+			// newer edit keeps waiting.
 			expect(
-				replica
-					.takeToSend( NO_LIMIT )
-					.map( ( update ) => JSON.parse( update.data ).intentId )
-			).toEqual( [ first.intentId, second.intentId ] );
+				editsIn( replica.takeToSend( NO_LIMIT ) ).map(
+					( edit ) => edit.intentId
+				)
+			).toEqual( [ first.intentId ] );
+
+			replica.receive( [ ownRow( first, 1 ) ] );
+			expect(
+				editsIn( replica.takeToSend( NO_LIMIT ) ).map(
+					( edit ) => edit.intentId
+				)
+			).toEqual( [ second.intentId ] );
 		} );
 	} );
 
@@ -670,12 +1406,16 @@ describe( 'the replica of one room', () => {
 		const setAside = ( id: string ): EngineUpdate => ( {
 			data: JSON.stringify( {
 				intent: createIntent(
-					'insert_text',
-					{ syncId: 'p1', field: 'content', offset: 0, text: 'x' },
+					'edit_text',
+					{
+						syncId: 'p1',
+						field: 'content',
+						ops: [ { insert: 'x' } ],
+					},
 					{ actorId: 'u2c22', baseSeq: 0, intentId: id }
 				),
 				actorId: 'u2c22',
-				reason: 'frame-conflict',
+				reason: 'concurrent-replace-overlap',
 			} ),
 			type: INTENT_LOG_UPDATE_TYPES.PARKED,
 		} );
@@ -745,12 +1485,11 @@ describe( 'the replica of one room', () => {
 			const row: EngineUpdate = {
 				data: JSON.stringify(
 					createIntent(
-						'insert_text',
+						'edit_text',
 						{
 							syncId: 'p1',
 							field: 'content',
-							offset: 0,
-							text: 'a ',
+							ops: [ { insert: 'a ' } ],
 						},
 						{ actorId: 'u2c22', baseSeq: 0, intentId: 'a' }
 					)

@@ -6,6 +6,7 @@ import type { EngineDocument, IntentEnvelope } from './intent-log/engine-types';
 import {
 	createReplica,
 	INTENT_LOG_UPDATE_TYPES,
+	type AuthoredEdit,
 	type IntentLogProposal,
 	type ReplicaState,
 	type SettledDisposition,
@@ -35,7 +36,9 @@ import type {
  * - receive `intent`: an accepted edit, in the form the server stored;
  * - receive `parked`: an edit set aside for review;
  * - receive `voided`: a marker for an edit that was thrown away;
- * - send `intent` rows for local edits, which are applied here at once;
+ * - send `intent` rows for local edits, which are applied here at once.
+ *   They go out one group at a time: the next group waits for the answer
+ *   to the one before (see src/replica/replica.ts);
  * - `dispositions` in the response are the answers, delivered AFTER the
  *   same response's rows (the transport guarantees this order), so the
  *   document never goes backwards inside one response.
@@ -51,7 +54,7 @@ export const INTENT_LOG_ENGINE_SLUG = 'intent-log';
  * Protocol version of the intent-log engine. Must match
  * WP_Intent_Log_Engine::PROTOCOL_VERSION on the PHP side.
  */
-export const INTENT_LOG_ENGINE_PROTOCOL = 3;
+export const INTENT_LOG_ENGINE_PROTOCOL = 4;
 
 export { INTENT_LOG_UPDATE_TYPES };
 export type {
@@ -95,9 +98,11 @@ export interface IntentLogSession extends EngineSessionCodec {
 	getState: () => ReplicaState;
 
 	/**
-	 * Authors one intent against the optimistic document, applies it
-	 * locally, and queues it for the transport. Throws before the snapshot
-	 * arrives (there is no document to author against).
+	 * Queues one edit made on the document the person sees (see
+	 * `getDocument`), applies it there, and hands it to the transport.
+	 * For code other than the editor: the editor shows the edit only
+	 * after the next write to it. Throws before the snapshot arrives
+	 * (there is no document to make the edit on).
 	 */
 	author: (
 		type: string,
@@ -106,31 +111,68 @@ export interface IntentLogSession extends EngineSessionCodec {
 	) => IntentEnvelope;
 
 	/**
-	 * Authors a batch of intents that were all derived against ONE document
-	 * state: the document at `baseSeq`, plus this session's own edits. That
-	 * is usually not the optimistic head. Every intent is stamped with
-	 * `baseSeq`, so the planner (here and on the server) rebases it over
-	 * everything that landed since; the optimistic document is recomputed
-	 * once, from the plan, rather than by applying stale coordinates to the
-	 * head. `baseSeq` is clamped into the history the replica still holds.
+	 * Like `author`, for several edits, each made on top of the one
+	 * before. `shown` says the editor shows their content already (work
+	 * that is sent again).
 	 */
-	authorBatch: (
-		intents: Array< { type: string; payload: Record< string, unknown > } >,
-		options: { baseSeq: number; txnId?: string }
+	authorHead: (
+		intents: AuthoredEdit[],
+		options?: { txnId?: string; shown?: boolean }
 	) => IntentEnvelope[];
 
 	/**
+	 * Queues edits that come from the editor. They were made on the
+	 * document the editor shows, which can be behind the one the person
+	 * should see (see `setShownSeq`). Each edit is adjusted around the
+	 * rows the editor has not shown before it joins the list.
+	 *
+	 * An edit that clashes with one of those rows is set aside by this
+	 * tab: it is in the result, and `getPredictedSetAside` lists it. An
+	 * edit that came to nothing (it removed text someone else removed
+	 * already) is left out of the result, and the disposition listeners
+	 * are told.
+	 */
+	authorFromEditor: (
+		intents: AuthoredEdit[],
+		options?: { txnId?: string }
+	) => IntentEnvelope[];
+
+	/**
+	 * Queues edits worked out on the stored document at an older
+	 * position: the reverse of an accepted edit, for undo. Each is moved
+	 * past everything stored since, and past this tab's unanswered edits.
+	 * `seq` is clamped into the history the replica still holds.
+	 */
+	authorAt: (
+		intents: AuthoredEdit[],
+		options: { seq: number; txnId?: string }
+	) => IntentEnvelope[];
+
+	/**
+	 * Runs a function that queues several edits, and tells the transport
+	 * about them once, afterwards. For edits that belong together (one
+	 * `txnId`) and are queued by more than one call.
+	 */
+	together: ( work: () => void ) => void;
+
+	/**
 	 * Records the engine log position of the document the editor shows.
-	 * The editor's next edit is made against that document, so the replica
-	 * may not trim its log copy below it: the planner needs the rows since
-	 * then to rebase the edit.
+	 * The editor's next edit is made on that document, so the replica
+	 * keeps the rows since then: the edit is adjusted around them.
 	 *
 	 * The value is clamped into [firstSeq, cursor] and advanced over any
 	 * contiguous run of entries this session authored itself: those are
-	 * already part of what the editor shows (it is where they came from),
-	 * and the one-sided transform skips same-actor priors anyway.
+	 * already part of what the editor shows (it is where they came from).
 	 */
 	setShownSeq: ( seq: number ) => void;
+
+	/**
+	 * What the editor has not shown yet, in order, each as it applies on
+	 * top of what the editor shows: other people's rows, and this tab's
+	 * own edits that did not come from the editor. The editor's caret is
+	 * moved through them when they are shown.
+	 */
+	getUnshown: () => IntentEnvelope[];
 
 	/**
 	 * Pins the replica's log retention at (or below) a seq the undo stack
@@ -455,7 +497,7 @@ export function createIntentLogSession(
 		},
 
 		onUpdatesDiscarded: () => {
-			const updates = replica.takeToSend( { maxBytes: Infinity } );
+			const updates = replica.getUnansweredUpdates();
 
 			discardListeners.forEach( ( listener ) => listener( updates ) );
 		},
@@ -471,12 +513,31 @@ export function createIntentLogSession(
 		author: ( type, payload, authorOptions = {} ) =>
 			replica.author( type, payload, authorOptions ),
 
-		authorBatch: ( intents, batchOptions ) =>
-			replica.authorBatch( intents, batchOptions ),
+		authorHead: ( intents, authorOptions ) =>
+			replica.authorHead( intents, authorOptions ),
+
+		authorFromEditor: ( intents, authorOptions ) =>
+			replica.authorShown( intents, authorOptions ),
+
+		authorAt: ( intents, authorOptions ) =>
+			replica.authorAt( intents, authorOptions ),
+
+		together: ( work ) => {
+			replica.together( work );
+		},
 
 		setShownSeq: ( seq ) => {
 			replica.setShownSeq( seq );
 		},
+
+		getUnshown: () =>
+			( replica.getClient()?.unshown ?? [] ).flatMap( ( entry ) => {
+				if ( entry.intent ) {
+					return [ entry.intent ];
+				}
+
+				return [];
+			} ),
 
 		setUndoRetainSeq: ( seq ) => {
 			replica.setUndoRetainSeq( seq );

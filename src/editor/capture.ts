@@ -5,6 +5,7 @@ import { getBlock } from '../engines/intent-log/document.js';
 import { applyIntent } from '../engines/intent-log/reducer.js';
 import { htmlToField } from '../engines/intent-log/rich-text.js';
 import { mintSyncId } from '../engines/intent-log/sync-id.js';
+import { changeOps } from '../engines/intent-log/text-ops.js';
 import type {
 	EngineBlock,
 	EngineDocument,
@@ -48,7 +49,7 @@ import { findTextChange, type CaretHint, type TextChange } from './text-change';
  *   remove                     remove_block
  *   move                       move_block, for the block that moved
  *   set-attribute, plain       set_attr, or remove_attr when cleared
- *   set-attribute, text        insert_text, delete_text, replace_text,
+ *   set-attribute, text        edit_text,
  *                              format_text
  *   set-block-property "name"  transform_block
  *
@@ -1104,30 +1105,15 @@ export function captureBlockOperations(
 		field: string,
 		change: TextChange
 	) => {
-		if ( '' === change.removed ) {
-			emit( 'insert_text', {
-				syncId,
-				field,
-				offset: change.start,
-				text: change.inserted,
-			} );
-			return;
-		}
-
-		const range = {
+		emit( 'edit_text', {
 			syncId,
 			field,
-			start: change.start,
-			end: change.start + change.removed.length,
-			removedText: change.removed,
-		};
-
-		if ( '' === change.inserted ) {
-			emit( 'delete_text', range );
-			return;
-		}
-
-		emit( 'replace_text', { ...range, text: change.inserted } );
+			ops: changeOps(
+				change.start,
+				change.removed.length,
+				change.inserted
+			),
+		} );
 	};
 
 	/**

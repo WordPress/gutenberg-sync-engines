@@ -7,6 +7,10 @@ import { describe, expect, it } from '@jest/globals';
  * Internal dependencies
  */
 import {
+	changes,
+	isValid as isValidOps,
+} from '../../../src/engines/intent-log/text-ops.js';
+import {
 	listRecordings,
 	loadRecording,
 	replay,
@@ -30,6 +34,59 @@ const times = ( count: number, summary: string ): string[] =>
 const TRANSFORM = 'transform_block, set_attr, remove_attr';
 
 /*
+ * A text edit is one edit type. What it does shows in its steps, and the
+ * expectations below say which it is: text added, text removed, or text
+ * replaced.
+ */
+const INSERT = 'edit_text (insert)';
+const DELETE = 'edit_text (delete)';
+const REWRITE = 'edit_text (rewrite)';
+
+type CapturedIntents = Parameters< typeof summarize >[ 0 ];
+
+/**
+ * A short description of a batch's edits, like summarize(), with what
+ * each text edit does.
+ *
+ * @param intents The edits.
+ * @return The description.
+ */
+function describeEdits( intents: CapturedIntents ): string {
+	return summarize(
+		intents.map( ( intent ) => {
+			if ( 'edit_text' !== intent.type ) {
+				return intent;
+			}
+
+			const { ops } = intent.payload;
+
+			if ( ! isValidOps( ops ) ) {
+				throw new Error( 'A text edit has no usable steps.' );
+			}
+
+			const kinds = new Set(
+				changes( ops ).map( ( change ) => {
+					if ( change.start === change.end ) {
+						return 'insert';
+					}
+
+					if ( '' === change.text ) {
+						return 'delete';
+					}
+
+					return 'rewrite';
+				} )
+			);
+
+			return {
+				...intent,
+				type: `edit_text (${ [ ...kinds ].join( ' and ' ) })`,
+			};
+		} )
+	);
+}
+
+/*
  * The edits each recording becomes, one entry per batch that holds a
  * block operation. A batch that only moves the caret, or only changes a
  * post field, has no entry.
@@ -43,43 +100,43 @@ const EXPECTED: Record< string, string[] > = {
 	// The last batch names a block id the engine has never seen. See the
 	// test for it below.
 	'code-editor-edit': [ '' ],
-	'delete-backward-and-forward': times( 4, 'delete_text' ),
+	'delete-backward-and-forward': times( 4, DELETE ),
 	'drag-to-reorder': [ 'move_block' ],
 	duplicate: [ 'insert_block' ],
-	emoji: [ 'insert_text', 'insert_text', 'delete_text', 'delete_text' ],
-	'enter-at-end': [ 'insert_block', ...times( 4, 'insert_text' ) ],
+	emoji: [ INSERT, INSERT, DELETE, DELETE ],
+	'enter-at-end': [ 'insert_block', ...times( 4, INSERT ) ],
 	'enter-in-middle': [ 'split_block' ],
 	'enter-in-middle-with-block-after': [ 'split_block' ],
-	'fast-typing': times( 40, 'insert_text' ),
+	'fast-typing': times( 40, INSERT ),
 	// The recorder's blocks carry no saved ids, so the two grouped
 	// paragraphs arrive as new blocks. With saved ids they keep their ids
 	// and move (see capture.test.ts).
 	'group-blocks': [ 'insert_block, remove_block x2' ],
 	'heading-level-change': [ 'set_attr' ],
 	'indent-list-item': [ 'insert_block, move_block' ],
-	'input-method-composition': times( 2, 'insert_text' ),
+	'input-method-composition': times( 2, INSERT ),
 	'insert-pattern': [ 'insert_block' ],
 	'meta-change': [],
 	// 70 blocks reported as "insert at the end, then move the block that
 	// follows": 70 inserts and no move.
 	'more-than-64-changes': [
 		'insert_block x70',
-		'insert_text',
+		INSERT,
 		...times( 5, 'insert_block' ),
 	],
 	'move-into-group': [ 'move_block' ],
 	'move-with-shortcut': [ 'move_block', 'move_block' ],
 	'paste-blocks-into-empty-paragraph': [ 'insert_block x3, remove_block' ],
-	'paste-blocks-into-text': [ 'insert_block, replace_text' ],
-	'paste-inline-text': [ 'insert_text' ],
+	'paste-blocks-into-text': [ `insert_block, ${ REWRITE }` ],
+	'paste-inline-text': [ INSERT ],
 	'remove-block': [ 'remove_block' ],
-	'replace-selection': [ 'replace_text', ...times( 4, 'insert_text' ) ],
-	'reusable-block-edit': times( 5, 'insert_text' ),
+	'replace-selection': [ REWRITE, ...times( 4, INSERT ) ],
+	'reusable-block-edit': times( 5, INSERT ),
 	'select-all-and-delete': [ 'insert_block, remove_block x3' ],
 	'slash-insert': [
-		...times( 8, 'insert_text' ),
-		`${ TRANSFORM }, delete_text`,
-		...times( 5, 'insert_text' ),
+		...times( 8, INSERT ),
+		`${ TRANSFORM }, ${ DELETE }`,
+		...times( 5, INSERT ),
 	],
 	// The engine never loads a template part, so it skips its batches.
 	'template-part-edit': [],
@@ -87,13 +144,13 @@ const EXPECTED: Record< string, string[] > = {
 	'transform-in-the-middle': [ TRANSFORM ],
 	'transform-paragraph-to-heading': [ TRANSFORM ],
 	'transform-with-typed-prefix': [
-		...times( 3, 'insert_text' ),
-		`${ TRANSFORM }, delete_text`,
-		...times( 5, 'insert_text' ),
+		...times( 3, INSERT ),
+		`${ TRANSFORM }, ${ DELETE }`,
+		...times( 5, INSERT ),
 	],
-	'typing-at-end': times( 6, 'insert_text' ),
-	'typing-inside-repeated-characters': times( 2, 'insert_text' ),
-	'undo-and-redo': times( 4, 'insert_text' ),
+	'typing-at-end': times( 6, INSERT ),
+	'typing-inside-repeated-characters': times( 2, INSERT ),
+	'undo-and-redo': times( 4, INSERT ),
 };
 
 /**
@@ -124,7 +181,7 @@ describe( 'capture, replaying recorded edit batches', () => {
 			const batches = replay( loadRecording( name ) );
 
 			expect(
-				batches.map( ( batch ) => summarize( batch.intents ) )
+				batches.map( ( batch ) => describeEdits( batch.intents ) )
 			).toEqual( EXPECTED[ name ] );
 		}
 	);
@@ -184,12 +241,11 @@ describe( 'capture, replaying recorded edit batches', () => {
 
 		expect( first.intents ).toEqual( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'b1',
 					field: 'content',
-					offset: 1,
-					text: 'a',
+					ops: [ { retain: 1 }, { insert: 'a' } ],
 				},
 			},
 		] );
@@ -202,23 +258,12 @@ describe( 'capture, replaying recorded edit batches', () => {
 			( batch ) => batch.intents[ 0 ].payload
 		);
 
-		expect( payloads ).toEqual( [
-			{ syncId: 'b1', field: 'content', offset: 5, text: '\u{1F601}' },
-			{ syncId: 'b1', field: 'content', offset: 7, text: 'x' },
-			{
-				syncId: 'b1',
-				field: 'content',
-				start: 7,
-				end: 8,
-				removedText: 'x',
-			},
-			{
-				syncId: 'b1',
-				field: 'content',
-				start: 5,
-				end: 7,
-				removedText: '\u{1F601}',
-			},
+		expect( payloads.map( ( payload ) => payload.ops ) ).toEqual( [
+			[ { retain: 5 }, { insert: '\u{1F601}' } ],
+			[ { retain: 7 }, { insert: 'x' } ],
+			[ { retain: 7 }, { delete: 1 } ],
+			// Both units of the emoji go at once.
+			[ { retain: 5 }, { delete: 2 } ],
 		] );
 	} );
 

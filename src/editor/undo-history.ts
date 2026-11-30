@@ -182,8 +182,18 @@ export function createUndoHistory(): UndoHistory {
 	 */
 	const pinHistory = ( history: RecordHistory ) => {
 		let oldest: number | null = null;
+		// A step whose undo or redo waits for an answer is on neither
+		// stack. Its rows are still needed: the reverse edits are worked
+		// out from them when the answer is in.
+		const waiting = [ ...waitingSteps ].flatMap( ( [ step, entry ] ) => {
+			if ( entry.history === history ) {
+				return [ step ];
+			}
 
-		for ( const step of [ ...history.undo, ...history.redo ] ) {
+			return [];
+		} );
+
+		for ( const step of [ ...history.undo, ...history.redo, ...waiting ] ) {
 			for ( const member of step.members ) {
 				if (
 					undefined !== member.seq &&
@@ -205,6 +215,29 @@ export function createUndoHistory(): UndoHistory {
 	 * @return The reverse edits, as the session sent them.
 	 */
 	const reverse = (
+		history: RecordHistory,
+		step: Step
+	): IntentEnvelope[] => {
+		const { session } = history;
+		const envelopes: IntentEnvelope[] = [];
+
+		// The reverse edits of one step go out together: edits made
+		// together reach the server in one request.
+		session.together( () => {
+			envelopes.push( ...reverseEdits( history, step ) );
+		} );
+
+		return envelopes;
+	};
+
+	/**
+	 * Queues the reverse edits of a settled step. See `reverse`.
+	 *
+	 * @param history The record's history.
+	 * @param step    The settled step.
+	 * @return The reverse edits, as the session queued them.
+	 */
+	const reverseEdits = (
 		history: RecordHistory,
 		step: Step
 	): IntentEnvelope[] => {
@@ -254,13 +287,13 @@ export function createUndoHistory(): UndoHistory {
 				transactions.set( entry.txnId, txnId );
 			}
 
-			// Each reverse edit is made against the history right after
-			// the edit it reverses, so the planner adjusts it around
-			// exactly what other people did since.
+			// Each reverse edit is worked out on the document right
+			// after the edit it reverses. The session moves it past
+			// what other people did since.
 			envelopes.push(
-				...session.authorBatch( inverses, {
+				...session.authorAt( inverses, {
 					txnId,
-					baseSeq: seq + 1,
+					seq: seq + 1,
 				} )
 			);
 		}

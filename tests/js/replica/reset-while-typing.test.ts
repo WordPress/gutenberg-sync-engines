@@ -21,7 +21,11 @@ import {
 } from '../../../src/engines/intent-log-session';
 import { createDocument } from '../../../src/engines/intent-log/document.js';
 import { createIntent } from '../../../src/engines/intent-log/intents.js';
-import type { EngineDocument } from '../../../src/engines/intent-log/engine-types';
+import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+import type {
+	EngineDocument,
+	IntentEnvelope,
+} from '../../../src/engines/intent-log/engine-types';
 import { contentText } from '../known-defects/helpers';
 
 /*
@@ -92,16 +96,31 @@ describe( 'a reset while the person keeps typing', () => {
 		} );
 
 		const typeOneLetter = () =>
-			session.author( 'insert_text', {
+			session.author( 'edit_text', {
 				syncId: 'p1',
 				field: 'content',
-				offset: contentText( documentOf( session ), 'p1' ).length,
-				text: 'x',
+				ops: changeOps(
+					contentText( documentOf( session ), 'p1' ).length,
+					0,
+					'x'
+				),
 			} );
+		/**
+		 * The transport sends what the session hands it.
+		 *
+		 * @return The edits that are now on their way.
+		 */
+		const send = (): IntentEnvelope[] =>
+			session
+				.takeUpdatesToSend( { maxBytes: Infinity } )
+				.map( ( update ) => JSON.parse( update.data ) );
 
 		// One edit is waiting for its answer when the reset arrives.
-		let waiting = typeOneLetter();
-		session.takeUpdatesToSend( { maxBytes: Infinity } );
+		typeOneLetter();
+
+		let onTheirWay = send();
+
+		expect( onTheirWay ).toHaveLength( 1 );
 		session.receiveUpdate( {
 			data: JSON.stringify( {
 				doc: createDocument( [
@@ -120,12 +139,11 @@ describe( 'a reset while the person keeps typing', () => {
 		session.receiveUpdate( {
 			data: JSON.stringify(
 				createIntent(
-					'insert_text',
+					'edit_text',
 					{
 						syncId: 'p1',
 						field: 'content',
-						offset: 0,
-						text: 'Bob was here. ',
+						ops: [ { insert: 'Bob was here. ' } ],
 					},
 					{
 						actorId: 'u2c22',
@@ -136,25 +154,48 @@ describe( 'a reset while the person keeps typing', () => {
 			),
 			type: INTENT_LOG_UPDATE_TYPES.INTENT,
 		} );
+		expect( session.hasDeferredReset() ).toBe( true );
 
 		// The person keeps typing for a minute. Each answer comes
-		// back after the next letter was typed, so one edit is
-		// always waiting. The server refuses edits made before the
-		// reset, which is what "stale-base" means.
+		// back after the next letter was typed. The server refuses an
+		// edit made before the reset, which is what "stale-base"
+		// means, and stores the ones made after it.
 		for ( let round = 0; round < ROUNDS; round++ ) {
-			const next = typeOneLetter();
-			answer( session, [
-				{
-					intentId: waiting.intentId,
-					status: 'voided',
-					reason: 'stale-base',
-				},
-			] );
-			waiting = next;
+			typeOneLetter();
+
+			for ( const edit of onTheirWay ) {
+				if ( edit.baseSeq < RESET_POSITION ) {
+					answer( session, [
+						{
+							intentId: edit.intentId,
+							status: 'voided',
+							reason: 'stale-base',
+						},
+					] );
+				} else {
+					session.receiveUpdate( {
+						data: JSON.stringify( {
+							...edit,
+							seq: session.getSeq() + 1,
+						} ),
+						type: INTENT_LOG_UPDATE_TYPES.INTENT,
+					} );
+				}
+			}
+
+			// A letter typed while the reset waits is not sent, so it
+			// cannot make the wait longer.
+			onTheirWay = send();
+
+			if ( 0 === round ) {
+				expect( session.hasDeferredReset() ).toBe( false );
+			}
+
 			jest.advanceTimersByTime( 1000 );
 		}
 
 		// The tab has taken the reset and shows Bob's change.
+		expect( session.hasDeferredReset() ).toBe( false );
 		expect( session.getSeq() ).toBeGreaterThanOrEqual( RESET_POSITION );
 		expect( contentText( documentOf( session ), 'p1' ) ).toContain(
 			'Bob was here.'

@@ -204,11 +204,10 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 		} );
 
 		// The person types. The edit is written to the open socket.
-		const edit = session.author( 'insert_text', {
+		const edit = session.author( 'edit_text', {
 			syncId: 'p1',
 			field: 'content',
-			offset: 5,
-			text: ' world',
+			ops: [ { retain: 5 }, { insert: ' world' } ],
 		} );
 		const carriesTheEdit = ( update: SyncUpdate ) =>
 			update.data.includes( edit.intentId );

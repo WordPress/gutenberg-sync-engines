@@ -37,9 +37,10 @@ import {
  * the combining rules on one schedule: a tab catches up, sends everything
  * it has not sent as one request, and gets the answers at once.
  *
- * A real tab does not work that way. Over a WebSocket each edit goes out
- * as it is made, several requests are on their way at a time, answers come
- * late, and a connection can die with requests half delivered. This file
+ * A real tab does not work that way. Over a WebSocket an edit goes out as
+ * soon as the group before it is answered, answers come late, rows arrive
+ * while edits wait, and a connection can die with a request half
+ * delivered. This file
  * runs the real replica (src/replica/replica.ts) against the same reference
  * server on such schedules, from a seed, and checks at the end that:
  *
@@ -146,11 +147,17 @@ interface Tab {
 	onTheirWay: EngineUpdate[][];
 	/** The ids of the edits the tab made. */
 	authored: string[];
+	/**
+	 * The edits the tab answered itself: they came to nothing before
+	 * they were sent (someone else had removed the same text, say).
+	 */
+	answeredHere: Set< string >;
 	nextIntent: number;
 }
 
 function makeTab( index: number ): Tab {
 	const actorId = `u${ index + 1 }c${ index + 11 }`;
+	const answeredHere = new Set< string >();
 
 	return {
 		actorId,
@@ -158,7 +165,9 @@ function makeTab( index: number ): Tab {
 			change: () => {},
 			workWaiting: () => {},
 			acceptedRows: () => {},
-			settled: () => {},
+			settled: ( { intentId } ) => {
+				answeredHere.add( intentId );
+			},
 			proposal: () => {},
 			proposalsChange: () => {},
 			reset: () => {},
@@ -167,6 +176,7 @@ function makeTab( index: number ): Tab {
 		rowCursor: 0,
 		onTheirWay: [],
 		authored: [],
+		answeredHere,
 		nextIntent: 0,
 	};
 }
@@ -435,8 +445,11 @@ function run( seed: number ): string[] {
 		}
 
 		for ( const intentId of tab.authored ) {
-			if ( ! server.dispositions.has( intentId ) ) {
-				problems.push( `${ intentId }: the server never got it` );
+			if (
+				! server.dispositions.has( intentId ) &&
+				! tab.answeredHere.has( intentId )
+			) {
+				problems.push( `${ intentId }: nobody answered it` );
 			}
 		}
 	}

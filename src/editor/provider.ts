@@ -33,6 +33,7 @@ import { createAwarenessDoc } from '../awareness/awareness-sync';
 import {
 	createEditorBlockBuilder,
 	moveSelection,
+	moveSelectionByText,
 	type EditorBlockBuilder,
 } from './apply';
 import {
@@ -373,18 +374,17 @@ export function createIntentLogProvider(
 		engineDocumentToBlocks( doc, richTextFields, rawContent );
 
 	/**
-	 * Applies captured edits to the session, as edits made against what
-	 * the editor shows.
+	 * Hands captured edits to the session, as edits made on what the
+	 * editor shows. The session adjusts them around the rows the editor
+	 * has not shown yet.
 	 *
 	 * @param state   The record.
 	 * @param intents The edits.
-	 * @param baseSeq The point of the room's history they were made at.
-	 * @return The edits as the session sent them.
+	 * @return The edits as the session queued them.
 	 */
 	const author = (
 		state: RecordState,
-		intents: CapturedIntent[],
-		baseSeq: number
+		intents: CapturedIntent[]
 	): IntentEnvelope[] => {
 		if ( 0 === intents.length ) {
 			return [];
@@ -395,9 +395,33 @@ export function createIntentLogProvider(
 		state.capturing = true;
 
 		try {
-			return state.session.authorBatch( intents, {
-				baseSeq,
-			} );
+			return state.session.authorFromEditor( intents );
+		} finally {
+			state.capturing = false;
+		}
+	};
+
+	/**
+	 * Hands the session edits that were worked out on the session's own
+	 * document, for content the editor shows already (work that is sent
+	 * again after the server refused it or started the room over).
+	 *
+	 * @param state   The record.
+	 * @param intents The edits.
+	 * @return The edits as the session queued them.
+	 */
+	const authorShownAlready = (
+		state: RecordState,
+		intents: CapturedIntent[]
+	): IntentEnvelope[] => {
+		if ( 0 === intents.length ) {
+			return [];
+		}
+
+		state.capturing = true;
+
+		try {
+			return state.session.authorHead( intents, { shown: true } );
 		} finally {
 			state.capturing = false;
 		}
@@ -538,7 +562,7 @@ export function createIntentLogProvider(
 			rawContent,
 		} );
 		const wasInStep = shown.doc === state.session.getDocument();
-		const envelopes = author( state, captured.intents, shown.seq );
+		const envelopes = author( state, captured.intents );
 
 		// Part of the edit that changed the block.
 		undo.record( state.session, envelopes, false );
@@ -621,12 +645,20 @@ export function createIntentLogProvider(
 			if ( changed ) {
 				edits.blocks = after;
 
-				const moved = moveSelection(
-					state.selection,
-					shown.doc,
-					doc,
-					state.ids
-				);
+				// After a reset the rows in between are not known, so
+				// the caret is placed by comparing the two texts.
+				const moved = state.resetPending
+					? moveSelectionByText(
+							state.selection,
+							shown.doc,
+							doc,
+							state.ids
+					  )
+					: moveSelection(
+							state.selection,
+							session.getUnshown(),
+							state.ids
+					  );
 
 				if ( moved && moved !== state.selection ) {
 					edits.selection = moved;
@@ -852,7 +884,7 @@ export function createIntentLogProvider(
 		}
 
 		const wasInStep = shown.doc === session.getDocument();
-		const envelopes = author( state, intents, shown.seq );
+		const envelopes = author( state, intents );
 
 		if ( ! batch.options.undoIgnore ) {
 			undo.record( session, envelopes, ! batch.options.isCached );
@@ -912,8 +944,11 @@ export function createIntentLogProvider(
 			}
 		} else {
 			// The server started the room again. The editor still shows
-			// its old document, and the session's history starts anew.
+			// its old document, and the session's history starts anew:
+			// no row of the new room is something the editor has yet
+			// to show on top of that document.
 			state.shown = { doc: state.shown.doc, seq: session.getSeq() };
+			session.setShownSeq( session.getSeq() );
 		}
 
 		state.ready = true;
@@ -941,7 +976,7 @@ export function createIntentLogProvider(
 			state.restartFrom = null;
 
 			if ( derived ) {
-				author( state, derived.intents, session.getSeq() );
+				authorShownAlready( state, derived.intents );
 			}
 		}
 
@@ -1224,7 +1259,7 @@ export function createIntentLogProvider(
 				}
 			} );
 
-			session.onStaleBaseRecovery( ( { base, target, seq } ) => {
+			session.onStaleBaseRecovery( ( { base, target } ) => {
 				if ( state.unloaded ) {
 					return;
 				}
@@ -1245,7 +1280,7 @@ export function createIntentLogProvider(
 				if ( derived ) {
 					undo.record(
 						session,
-						author( state, derived.intents, seq ),
+						authorShownAlready( state, derived.intents ),
 						false
 					);
 				}
@@ -1397,7 +1432,7 @@ export function createIntentLogProvider(
 				state.fields
 			);
 
-			author( state, intents, state.shown.seq );
+			author( state, intents );
 
 			const doc = state.session.getDocument();
 

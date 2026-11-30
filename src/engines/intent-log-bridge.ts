@@ -6,6 +6,7 @@ import type { BlockSpec } from './intent-log/document.js';
 import { applyIntent } from './intent-log/reducer.js';
 import { mintSyncId } from './intent-log/sync-id.js';
 import { fieldToHtml, htmlToField } from './intent-log/rich-text.js';
+import { changeOps } from './intent-log/text-ops.js';
 import { longestRisingRun } from '../editor/rising-run';
 import { findTextChange } from '../editor/text-change';
 import type {
@@ -635,8 +636,7 @@ function textDelta(
 }
 
 /**
- * Diffs two plain texts by common prefix/suffix into at most one text intent
- * payload.
+ * Diffs two plain texts by common prefix/suffix into at most one text edit.
  *
  * @param before Old text.
  * @param after  New text.
@@ -654,32 +654,12 @@ function diffText(
 		return null;
 	}
 	const { prefix, removed, inserted } = textDelta( before, after );
-	const base = { syncId, field };
-	if ( '' === removed ) {
-		return {
-			type: 'insert_text',
-			payload: { ...base, offset: prefix, text: inserted },
-		};
-	}
-	if ( '' === inserted ) {
-		return {
-			type: 'delete_text',
-			payload: {
-				...base,
-				start: prefix,
-				end: prefix + removed.length,
-				removedText: removed,
-			},
-		};
-	}
 	return {
-		type: 'replace_text',
+		type: 'edit_text',
 		payload: {
-			...base,
-			start: prefix,
-			end: prefix + removed.length,
-			removedText: removed,
-			text: inserted,
+			syncId,
+			field,
+			ops: changeOps( prefix, removed.length, inserted ),
 		},
 	};
 }
@@ -1381,9 +1361,7 @@ export function deriveIntents(
 	 */
 	const coarse: DerivedIntents[ 'intents' ] = intents.filter(
 		( intent ) =>
-			'insert_text' !== intent.type &&
-			'delete_text' !== intent.type &&
-			'replace_text' !== intent.type &&
+			'edit_text' !== intent.type &&
 			'format_text' !== intent.type &&
 			'split_block' !== intent.type &&
 			'merge_blocks' !== intent.type

@@ -27,22 +27,20 @@
  *   the state the author started from. Null when the replica no
  *   longer holds that seq (a proposal older than the session, replayed on
  *   join). The review UI then compares proposed against current.
- * - `proposed`: that base document with the author's edits applied, then
- *   the same blocks. The author's edits are, first, what the author got
- *   ACCEPTED from the same frames (read back out of the retained log),
- *   then every member in authoring order. The accepted ones matter
- *   because a parked edit is expressed against the author's own view,
- *   which held them: custom HTML parks as a format over a placeholder
- *   character whose insertion was accepted, and the keystrokes a typing
- *   burst parks sit behind the ones it got through. Members of one
- *   capture batch are expressed against the base plus the batch's earlier
- *   members, and a later batch at the same frame against the base plus
- *   the earlier batches, so applying them in order rebuilds what the
- *   author saw. The log holds an accepted edit in the server's
- *   transformed form, whose coordinates count a peer's edits the author
- *   never saw; a row the transform moved carries the payload as the
- *   author sent it (`authoredPayload`), and that form is the one replayed
- *   here. An edit that no longer applies is skipped.
+ * - `proposed`: the document the author saw, then the same blocks. That
+ *   is the stored document the newest member was made on, with the
+ *   author's own edits applied: first what the author got ACCEPTED from
+ *   the same positions and the stored document does not hold yet (read
+ *   back out of the retained log), then every member in authoring order.
+ *   The accepted ones matter because a set-aside edit is made on the
+ *   author's own view, which held them: custom HTML is set aside as a
+ *   format over a placeholder character whose insertion was accepted, and
+ *   the keystrokes a typing burst has set aside sit behind the ones it
+ *   got through. The log holds an accepted edit in the server's adjusted
+ *   form, whose positions count other people's edits the author never
+ *   saw; a row the server moved carries the payload as the author sent it
+ *   (`authoredPayload`), and that form is the one replayed here. See
+ *   authorsDocument(). An edit that no longer applies is skipped.
  * - `current`: the run in this client's optimistic document.
  *
  * Pure: the documents and the serializer come in through `deps`, so the
@@ -52,6 +50,7 @@
 /**
  * Internal dependencies
  */
+import { moveIntentPast, pinMerge } from './intent-log/rebase.js';
 import { applyIntent } from './intent-log/reducer.js';
 import type {
 	EngineBlock,
@@ -537,46 +536,137 @@ function asAuthored( entry: IntentEnvelope ): IntentEnvelope {
 }
 
 /**
- * The edits the record's author got accepted from the frames the members
- * were authored at, touching the record's blocks: the part of the
- * author's own view the parked members are expressed against. Each comes
- * back in its authored form (see asAuthored()).
+ * A set-aside edit without the mark its tab put on it. The mark tells the
+ * server not to combine the edit. Here the edit is applied to a scratch
+ * document.
+ *
+ * @param intent The edit.
+ * @return The edit, unmarked.
+ */
+function unmarked( intent: IntentEnvelope ): IntentEnvelope {
+	if ( ! intent.setAside ) {
+		return intent;
+	}
+	const plain = { ...intent };
+	delete plain.setAside;
+	return plain;
+}
+
+/**
+ * Moves one of the author's edits past other people's rows, the way the
+ * author saw it. The edit was set aside because it clashes with one of
+ * those rows. The author made the edit without that row, so the row is
+ * passed over and the edit goes on from there.
+ *
+ * @param edit  The edit.
+ * @param rows  The rows, each with its place in the log.
+ * @param docAt The stored document at a position.
+ * @return The edit after the rows, or null when nothing is left of it.
+ */
+function moveAsSeen(
+	edit: IntentEnvelope,
+	rows: Array< { seq: number; intent: IntentEnvelope | null } >,
+	docAt: ( seq: number ) => EngineDocument
+): IntentEnvelope | null {
+	let current = edit;
+	for ( const row of rows ) {
+		const moved = moveIntentPast( current, [ row ], docAt );
+		if ( 'void' === moved.outcome ) {
+			return null;
+		}
+		if ( 'clean' === moved.outcome ) {
+			current = moved.intent;
+		}
+	}
+	return current;
+}
+
+/**
+ * The document the record's author saw: the stored document the newest
+ * member was made on, plus the author's own edits.
+ *
+ * Each set-aside edit is made on the stored document at its `baseSeq`
+ * plus the author's own earlier edits. The members of one record can
+ * have different positions: the server sets an edit aside as it was sent,
+ * and a tab sets one aside as it looked when the clashing row arrived. So
+ * every edit is first moved to the newest of those positions, past what
+ * other people stored in between, with the same function the server
+ * uses. A row the edit clashes with is passed over: the author never saw
+ * it. Then the edits are applied in order.
+ *
+ * The author's own edits are the ones accepted from the same positions
+ * that the stored document does not hold yet (each in the form its author
+ * sent, see asAuthored()), then every member. An edit that no longer
+ * applies is skipped.
  *
  * @param draft The record draft.
  * @param deps  The documents and the log.
- * @return The accepted intents, oldest first.
+ * @return The document, or null when the history is no longer held.
  */
-function acceptedSiblings(
+function authorsDocument(
 	draft: Draft,
 	deps: ConflictDeps
-): IntentEnvelope[] {
-	if ( ! deps.getLogSince ) {
-		return [];
-	}
+): EngineDocument | null {
 	const baseSeqs = draft.members.map( ( member ) => member.intent.baseSeq );
 	const from = Math.min( ...baseSeqs );
-	if ( ! Number.isFinite( from ) ) {
-		return [];
+	if ( ! deps.getLogSince || ! Number.isFinite( from ) ) {
+		return null;
 	}
 	const until = Math.max( ...baseSeqs );
+	const stored = deps.getDocumentAt( until );
+	if ( ! stored ) {
+		return null;
+	}
 	const actorId = draft.members[ 0 ].actorId;
 	const memberIds = new Set(
 		draft.members.map( ( member ) => member.intent.intentId )
 	);
-	return deps
+	// Each entry's `seq` is the position after it. Its place in the log
+	// is one less.
+	const rows = deps
 		.getLogSince( from )
-		.map( ( entry ) => entry.intent )
+		.map( ( entry ) => ( { index: entry.seq - 1, intent: entry.intent } ) );
+	const siblings = rows
 		.filter(
-			( intent ) =>
+			( { index, intent } ) =>
+				index >= until &&
 				intent.actorId === actorId &&
 				! memberIds.has( intent.intentId ) &&
-				intent.baseSeq >= from &&
 				intent.baseSeq <= until &&
 				blockIdsOf( intent ).some( ( id ) =>
 					draft.blockIds.includes( id )
 				)
 		)
-		.map( asAuthored );
+		.map( ( { intent } ) => asAuthored( intent ) );
+	const docAt = ( seq: number ): EngineDocument =>
+		deps.getDocumentAt( seq ) ?? stored;
+	const others = rows
+		.filter(
+			( { index, intent } ) => index < until && intent.actorId !== actorId
+		)
+		.map( ( { index, intent } ) => ( {
+			seq: index,
+			intent: pinMerge( intent, () => docAt( index ) ),
+		} ) );
+	const edits: IntentEnvelope[] = [];
+	for ( const edit of [
+		...siblings,
+		...draft.members.map( ( member ) => unmarked( member.intent ) ),
+	] ) {
+		try {
+			const moved = moveAsSeen(
+				edit,
+				others.filter( ( row ) => row.seq >= edit.baseSeq ),
+				docAt
+			);
+			if ( moved ) {
+				edits.push( moved );
+			}
+		} catch {
+			// An edit that cannot be moved is skipped.
+		}
+	}
+	return applyIntents( stored, edits );
 }
 
 /**
@@ -717,15 +807,12 @@ export function buildConflictRecords(
 		// Without the base, the members apply onto the current document
 		// (which holds the author's accepted edits already): the closest
 		// reading of the author's intent still available.
-		const proposedDoc = baseDoc
-			? applyIntents( baseDoc, [
-					...acceptedSiblings( draft, deps ),
-					...draft.members.map( ( member ) => member.intent ),
-			  ] )
-			: applyIntents(
-					current,
-					draft.members.map( ( member ) => member.intent )
-			  );
+		const proposedDoc =
+			( baseDoc ? authorsDocument( draft, deps ) : null ) ??
+			applyIntents(
+				current,
+				draft.members.map( ( member ) => unmarked( member.intent ) )
+			);
 
 		let base: string | null = null;
 		let proposed = '';
@@ -769,9 +856,10 @@ export function buildConflictRecords(
 				base,
 				proposed,
 				current: currentSide,
-				// The server sets an author's later typing in a held block
-				// aside into this record (rule 6, seeded from the parked
-				// rows). A property write has no text frame for that.
+				// An author's later typing on top of a set-aside edit, in
+				// an editor that still shows it, is set aside into this
+				// record too (the author's tab marks it). A property
+				// write has no text for that.
 				...( 'merge' === draft.kind && undefined === draft.property
 					? { followsTyping: true }
 					: {} ),

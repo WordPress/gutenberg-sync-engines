@@ -15,8 +15,22 @@ import {
 	createDocument,
 	getBlock,
 } from '../../../src/engines/intent-log/document.js';
+import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+import type {
+	IntentEnvelope,
+	TextOp,
+} from '../../../src/engines/intent-log/engine-types';
+import {
+	deriveInverse,
+	deriveInverses,
+} from '../../../src/engines/intent-log-undo';
 import { createUndoHistory } from '../../../src/editor/undo-history';
-import { connectToWire, createWireServer, type WireServer } from './wire';
+import {
+	connectToWire,
+	createWireServer,
+	type WireLinkOptions,
+	type WireServer,
+} from './wire';
 
 /*
  * What undo sends: the reverse of the person's own accepted edits, worked
@@ -39,24 +53,28 @@ const GENESIS_BLOCKS = [
 	},
 ];
 
-const connect = ( wire: WireServer, session: IntentLogSession ) =>
-	connectToWire( wire, session );
+const connect = (
+	wire: WireServer,
+	session: IntentLogSession,
+	options: WireLinkOptions = {}
+) => connectToWire( wire, session, options );
 
 /**
  * One tab with an undo history, connected to a server.
  *
  * @param userId   The user's id.
  * @param clientId The tab's client id.
+ * @param options  How the tab's connection sends.
  * @return The pieces a test drives.
  */
-function harness( userId = 1, clientId = 11 ) {
+function harness( userId = 1, clientId = 11, options: WireLinkOptions = {} ) {
 	const wire = createWireServer( GENESIS_BLOCKS );
 	const session = createIntentLogSession( { userId, clientId } );
-	const link = connect( wire, session );
+	const link = connect( wire, session, options );
 	const history = createUndoHistory();
 
 	history.attach( session, () => {} );
-	link.poll();
+	link.settle();
 
 	/**
 	 * Makes a local edit as one undo step, the way the provider does for
@@ -68,9 +86,7 @@ function harness( userId = 1, clientId = 11 ) {
 	const edit = (
 		intents: Array< { type: string; payload: Record< string, unknown > } >
 	) => {
-		const envelopes = session.authorBatch( intents, {
-			baseSeq: session.getSeq(),
-		} );
+		const envelopes = session.authorFromEditor( intents );
 
 		history.record( session, envelopes, true );
 
@@ -87,9 +103,129 @@ function harness( userId = 1, clientId = 11 ) {
 	return { wire, session, link, undo, edit, serverText };
 }
 
+describe( 'undo: the reverse of one text edit', () => {
+	const before = createDocument( [
+		{ syncId: 'p1', blockType: 'core/paragraph', text: 'The quick fox' },
+		{ syncId: 'p2', blockType: 'core/paragraph', text: 'jumps' },
+	] );
+	/**
+	 * A stored text edit of the first paragraph.
+	 *
+	 * @param ops The steps.
+	 * @return The row.
+	 */
+	const stored = ( ops: TextOp[] ): IntentEnvelope => ( {
+		intentId: 'edit',
+		actorId: 'u1c11',
+		baseSeq: 0,
+		txnId: null,
+		type: 'edit_text',
+		payload: { syncId: 'p1', field: 'content', ops },
+	} );
+	const reverseOf = ( ops: TextOp[] ) =>
+		deriveInverse( stored( ops ), before, before );
+
+	it( 'removes the text an insert added', () => {
+		// "brown " went in before "fox".
+		expect( reverseOf( [ { retain: 10 }, { insert: 'brown ' } ] ) ).toEqual(
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { retain: 10 }, { delete: 6 } ],
+				},
+			}
+		);
+	} );
+
+	it( 'puts back the text a delete removed, read from the document before it', () => {
+		// "quick " came out. The edit does not say what it removed.
+		expect( reverseOf( [ { retain: 4 }, { delete: 6 } ] ) ).toEqual( {
+			type: 'edit_text',
+			payload: {
+				syncId: 'p1',
+				field: 'content',
+				ops: [ { retain: 4 }, { insert: 'quick ' } ],
+			},
+		} );
+	} );
+
+	it( 'swaps the two texts of a rewrite', () => {
+		// "quick" was selected and "fast" typed over it.
+		expect(
+			reverseOf( [ { retain: 4 }, { insert: 'fast' }, { delete: 5 } ] )
+		).toEqual( {
+			type: 'edit_text',
+			payload: {
+				syncId: 'p1',
+				field: 'content',
+				ops: [ { retain: 4 }, { insert: 'quick' }, { delete: 4 } ],
+			},
+		} );
+	} );
+
+	it( 'reverses an edit with several changes in one go', () => {
+		// "The" became "A", and "!" went in at the end.
+		expect(
+			reverseOf( [
+				{ insert: 'A' },
+				{ delete: 3 },
+				{ retain: 10 },
+				{ insert: '!' },
+			] )?.payload.ops
+		).toEqual( [
+			{ insert: 'The' },
+			{ delete: 1 },
+			{ retain: 10 },
+			{ delete: 1 },
+		] );
+	} );
+
+	it( 'has no reverse for steps it cannot read', () => {
+		expect( reverseOf( [] ) ).toBeNull();
+		expect( reverseOf( [ { retain: 3 } ] ) ).toBeNull();
+	} );
+
+	it( 'reverses the parts of an edit that a split divided, the last part first', () => {
+		// One removal that reaches from the first paragraph into the
+		// second: "fox" and "ju".
+		const divided: IntentEnvelope = {
+			...stored( [ { retain: 10 }, { delete: 5 } ] ),
+			textSlices: [
+				{
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { retain: 10 }, { delete: 3 } ],
+				},
+				{ syncId: 'p2', field: 'content', ops: [ { delete: 2 } ] },
+			],
+		};
+
+		expect( deriveInverses( divided, before, before ) ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p2',
+					field: 'content',
+					ops: [ { insert: 'ju' } ],
+				},
+			},
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { retain: 10 }, { insert: 'fox' } ],
+				},
+			},
+		] );
+	} );
+} );
+
 describe( 'undo: the reverse edits', () => {
-	it.each( [ 'format_text', 'delete_text' ] )(
-		'undo and redo keep a split %s atomic',
+	it.each( [ 'format_text', 'edit_text' ] )(
+		'undo and redo keep a %s that a split divided in one piece',
 		( type ) => {
 			const { wire, session, link, undo, edit, serverText } = harness();
 			const peer = createIntentLogSession( { userId: 2, clientId: 22 } );
@@ -102,11 +238,11 @@ describe( 'undo: the reverse edits', () => {
 					payload: {
 						syncId: 'p1',
 						field: 'content',
-						start: 3,
-						end: 8,
+						// The format covers "lo wo". The text edit
+						// removes it.
 						...( type === 'format_text'
-							? { format: 'bold', on: true }
-							: { removedText: 'lo wo' } ),
+							? { start: 3, end: 8, format: 'bold', on: true }
+							: { ops: changeOps( 3, 5, '' ) } ),
 					},
 				},
 			] );
@@ -117,37 +253,43 @@ describe( 'undo: the reverse edits', () => {
 				newSyncId: 'tail',
 			} );
 			peerLink.poll();
-			link.poll();
+			link.settle();
 			const expected = wire.doc();
-			if ( type === 'delete_text' ) {
+			if ( type === 'edit_text' ) {
 				expect( serverText( 'p1' ) ).toBe( 'Hel' );
 				expect( serverText( 'tail' ) ).toBe( 'rld' );
 			}
 			undo.undo();
-			link.poll();
+			link.settle();
 			expect( serverText( 'p1' ) ).toBe( 'Hello' );
 			expect( serverText( 'tail' ) ).toBe( ' world' );
 			undo.redo();
-			link.poll();
+			link.settle();
 			expect( wire.doc() ).toEqual( expected );
 			expect( session.getDocument() ).toEqual( expected );
 		}
 	);
 
 	it( 'redo holds back every slice when a peer changed one selected range', () => {
-		const { wire, link, undo, edit, serverText } = harness();
+		// The reverse edits of one step must reach the server in one
+		// request for it to treat them as one. This tab sends when it is
+		// polled, so they do.
+		const { wire, session, link, undo, edit, serverText } = harness(
+			1,
+			11,
+			{ takes: 'when-polled' }
+		);
 		const peer = createIntentLogSession( { userId: 2, clientId: 22 } );
 		const peerLink = connect( wire, peer );
 		peerLink.poll();
 		edit( [
 			{
-				type: 'delete_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					start: 3,
-					end: 8,
-					removedText: 'lo wo',
+					// Removes "lo wo".
+					ops: changeOps( 3, 5, '' ),
 				},
 			},
 		] );
@@ -158,25 +300,26 @@ describe( 'undo: the reverse edits', () => {
 			newSyncId: 'tail',
 		} );
 		peerLink.poll();
-		link.poll();
+		link.settle();
 		undo.undo();
-		link.poll();
+		link.settle();
 		peerLink.poll();
-		peer.author( 'insert_text', {
+		peer.author( 'edit_text', {
 			syncId: 'tail',
 			field: 'content',
-			offset: 1,
-			text: 'PEER',
+			ops: changeOps( 1, 0, 'PEER' ),
 		} );
 		peerLink.poll();
-		link.poll();
+		link.settle();
 		undo.redo();
-		const results = link.poll();
+		const results = link.settle();
 		expect(
 			results?.filter( ( result ) => result.status === 'escalated' )
 		).toHaveLength( 2 );
 		expect( serverText( 'p1' ) ).toBe( 'Hello' );
 		expect( serverText( 'tail' ) ).toBe( ' PEERworld' );
+		// The tab shows the same: nothing of the redo is on screen.
+		expect( session.getDocument() ).toEqual( wire.doc() );
 	} );
 
 	it( 'a settled text edit undoes and redoes, converging on the server', () => {
@@ -184,27 +327,26 @@ describe( 'undo: the reverse edits', () => {
 
 		edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: ' EDIT',
+					ops: changeOps( 11, 0, ' EDIT' ),
 				},
 			},
 		] );
 		// Not yet settled — but undoable anyway: a fully-pending unit is
 		// CANCELABLE, so hasUndo no longer waits for the settle
 		// round trip.
-		link.poll();
+		link.settle();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world EDIT' );
 
 		undo.undo();
-		link.poll();
+		link.settle();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 
 		undo.redo();
-		link.poll();
+		link.settle();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world EDIT' );
 	} );
 
@@ -213,12 +355,11 @@ describe( 'undo: the reverse edits', () => {
 
 		edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: ' EDIT',
+					ops: changeOps( 11, 0, ' EDIT' ),
 				},
 			},
 		] );
@@ -230,7 +371,7 @@ describe( 'undo: the reverse edits', () => {
 
 		// The queued intent and its cancel travel in the SAME batch: the
 		// server drops the pair and the edit never lands.
-		link.poll();
+		link.settle();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 	} );
 
@@ -239,12 +380,11 @@ describe( 'undo: the reverse edits', () => {
 
 		const envelopes = edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: ' EDIT',
+					ops: changeOps( 11, 0, ' EDIT' ),
 				},
 			},
 		] );
@@ -266,12 +406,12 @@ describe( 'undo: the reverse edits', () => {
 		// (idempotent), the cancel acks too-late, the accepted row
 		// resurrects the effect, and the unit returns to the stack as a
 		// normal settled candidate.
-		link.poll();
+		link.settle();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world EDIT' );
 
 		// The second undo inverts it the ordinary way.
 		undo.undo();
-		link.poll();
+		link.settle();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 	} );
 
@@ -280,16 +420,15 @@ describe( 'undo: the reverse edits', () => {
 
 		const envelopes = edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: ' EDIT',
+					ops: changeOps( 11, 0, ' EDIT' ),
 				},
 			},
 		] );
-		link.poll(); // Settles: outbox empty.
+		link.settle(); // Settles: outbox empty.
 
 		expect(
 			session.cancelPendingIntents(
@@ -309,41 +448,172 @@ describe( 'undo: the reverse edits', () => {
 
 		alice.edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: ' ALICE',
+					ops: changeOps( 11, 0, ' ALICE' ),
 				},
 			},
 		] );
-		alice.link.poll();
+		alice.link.settle();
 
 		// Bob prepends BEFORE Alice's range, shifting it by four.
 		bobLink.poll();
-		bobSession.authorBatch(
-			[
-				{
-					type: 'insert_text',
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						offset: 0,
-						text: 'BOB ',
-					},
+		bobSession.authorHead( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 0, 0, 'BOB ' ),
 				},
-			],
-			{ baseSeq: bobSession.getSeq() }
-		);
+			},
+		] );
 		bobLink.poll();
-		alice.link.poll();
+		alice.link.settle();
 		expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world ALICE' );
 
 		alice.undo.undo();
-		alice.link.poll();
+		alice.link.settle();
 		// Alice's words came out; Bob's survived the rebase.
 		expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
+	} );
+
+	describe( 'after someone else typed earlier in the same paragraph', () => {
+		/**
+		 * Alice makes one change to "Hello world", and the server stores
+		 * it. Then Bob puts "BOB " at the start of the paragraph.
+		 *
+		 * @param ops Alice's change.
+		 * @return Alice's tab.
+		 */
+		const aliceThenBob = ( ops: TextOp[] ) => {
+			const alice = harness( 1, 11 );
+			const bobSession = createIntentLogSession( {
+				userId: 2,
+				clientId: 22,
+			} );
+			const bobLink = connect( alice.wire, bobSession );
+
+			bobLink.poll();
+			alice.edit( [
+				{
+					type: 'edit_text',
+					payload: { syncId: 'p1', field: 'content', ops },
+				},
+			] );
+			alice.link.settle();
+			bobLink.poll();
+			bobSession.author( 'edit_text', {
+				syncId: 'p1',
+				field: 'content',
+				ops: [ { insert: 'BOB ' } ],
+			} );
+			bobLink.poll();
+			alice.link.settle();
+
+			return alice;
+		};
+		/**
+		 * The paragraph as Alice's tab shows it.
+		 *
+		 * @param alice Alice's tab.
+		 * @return The text.
+		 */
+		const shownText = ( alice: ReturnType< typeof harness > ) => {
+			const doc = alice.session.getDocument();
+
+			return doc ? getBlock( doc, 'p1' )?.fields.content.text : undefined;
+		};
+
+		it( 'undo takes out the letters an insert added, and redo puts them back there', () => {
+			const alice = aliceThenBob( changeOps( 5, 0, ', dear' ) );
+
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello, dear world' );
+
+			alice.undo.undo();
+			expect( shownText( alice ) ).toBe( 'BOB Hello world' );
+			alice.link.settle();
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
+
+			alice.undo.redo();
+			alice.link.settle();
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello, dear world' );
+			expect( shownText( alice ) ).toBe( 'BOB Hello, dear world' );
+		} );
+
+		it( 'undo puts removed letters back where they were, and redo removes the same letters', () => {
+			// Alice removed "world".
+			const alice = aliceThenBob( changeOps( 6, 5, '' ) );
+
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello ' );
+
+			alice.undo.undo();
+			expect( shownText( alice ) ).toBe( 'BOB Hello world' );
+			alice.link.settle();
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
+
+			alice.undo.redo();
+			alice.link.settle();
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello ' );
+			expect( shownText( alice ) ).toBe( 'BOB Hello ' );
+		} );
+
+		it( 'undo puts a rewritten word back, and redo rewrites the same word', () => {
+			// Alice selected "world" and typed "there".
+			const alice = aliceThenBob( changeOps( 6, 5, 'there' ) );
+
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello there' );
+
+			alice.undo.undo();
+			expect( shownText( alice ) ).toBe( 'BOB Hello world' );
+			alice.link.settle();
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
+
+			alice.undo.redo();
+			alice.link.settle();
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello there' );
+			expect( shownText( alice ) ).toBe( 'BOB Hello there' );
+		} );
+
+		it( 'undo lands on the right letters when the other person’s row arrives after it was asked for', () => {
+			// Alice's edit is stored. Bob's text is stored too, but has
+			// not reached Alice when she presses undo.
+			const alice = harness( 1, 11 );
+			const bobSession = createIntentLogSession( {
+				userId: 2,
+				clientId: 22,
+			} );
+			const bobLink = connect( alice.wire, bobSession );
+
+			bobLink.poll();
+			alice.edit( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: changeOps( 6, 5, 'there' ),
+					},
+				},
+			] );
+			alice.link.settle();
+			bobLink.poll();
+			bobSession.author( 'edit_text', {
+				syncId: 'p1',
+				field: 'content',
+				ops: [ { insert: 'BOB ' } ],
+			} );
+			bobLink.poll();
+
+			alice.undo.undo();
+			expect( shownText( alice ) ).toBe( 'Hello world' );
+			alice.link.settle();
+
+			expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
+			expect( shownText( alice ) ).toBe( 'BOB Hello world' );
+		} );
 	} );
 
 	it( 'a multi-intent capture batch reverts as one unit', () => {
@@ -351,12 +621,11 @@ describe( 'undo: the reverse edits', () => {
 
 		edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: '!',
+					ops: changeOps( 11, 0, '!' ),
 				},
 			},
 			{
@@ -369,20 +638,19 @@ describe( 'undo: the reverse edits', () => {
 				},
 			},
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'q1',
 					field: 'citation',
-					offset: 0,
-					text: 'W. ',
+					ops: changeOps( 0, 0, 'W. ' ),
 				},
 			},
 		] );
-		link.poll();
+		link.settle();
 		expect( serverText( 'q1', 'citation' ) ).toBe( 'W. Shakespeare' );
 
 		undo.undo();
-		link.poll();
+		link.settle();
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 		expect( serverText( 'q1', 'citation' ) ).toBe( 'Shakespeare' );
 		// The attr write inverted to a removal (it had no prior value).
@@ -393,11 +661,11 @@ describe( 'undo: the reverse edits', () => {
 		const { link, undo, edit, wire } = harness();
 
 		edit( [ { type: 'remove_block', payload: { syncId: 'q1' } } ] );
-		link.poll();
+		link.settle();
 		expect( getBlock( wire.doc(), 'q1' ) ).toBeNull();
 
 		undo.undo();
-		link.poll();
+		link.settle();
 		const restored = getBlock( wire.doc(), 'q1' );
 		expect( restored ).not.toBeNull();
 		expect( restored?.fields.content.text ).toBe( 'To be or not to be' );
@@ -423,7 +691,7 @@ describe( 'undo: the reverse edits', () => {
 				},
 			},
 		] );
-		link.poll();
+		link.settle();
 		edit( [
 			{
 				type: 'set_attr',
@@ -435,11 +703,11 @@ describe( 'undo: the reverse edits', () => {
 				},
 			},
 		] );
-		link.poll();
+		link.settle();
 		expect( getBlock( wire.doc(), 'p1' )?.attrs.align ).toBe( 'full' );
 
 		undo.undo();
-		link.poll();
+		link.settle();
 		expect( getBlock( wire.doc(), 'p1' )?.attrs.align ).toBe( 'wide' );
 	} );
 
@@ -448,27 +716,25 @@ describe( 'undo: the reverse edits', () => {
 
 		edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: ' one',
+					ops: changeOps( 11, 0, ' one' ),
 				},
 			},
 		] );
-		link.poll();
+		link.settle();
 		undo.undo();
-		link.poll();
+		link.settle();
 
 		edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 11,
-					text: ' two',
+					ops: changeOps( 11, 0, ' two' ),
 				},
 			},
 		] );
@@ -481,16 +747,15 @@ describe( 'undo: the reverse edits', () => {
 
 		edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 0,
-					text: 'X',
+					ops: changeOps( 0, 0, 'X' ),
 				},
 			},
 		] );
-		link.poll();
+		link.settle();
 
 		// A compaction checkpoint beyond our cursor re-bootstraps the
 		// replica; documents below it are gone.
@@ -511,32 +776,30 @@ describe( 'undo: the reverse edits', () => {
 
 		const first = edit( [
 			{
-				type: 'insert_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					offset: 0,
-					text: 'A',
+					ops: changeOps( 0, 0, 'A' ),
 				},
 			},
 		] );
-		link.poll();
+		link.settle();
 		// Move what the editor shows forward; without the undo pin the replica
 		// would be free to trim the first row away.
 		session.setShownSeq( session.getSeq() );
 		for ( let i = 0; i < 5; i++ ) {
 			edit( [
 				{
-					type: 'insert_text',
+					type: 'edit_text',
 					payload: {
 						syncId: 'p1',
 						field: 'content',
-						offset: 0,
-						text: String( i ),
+						ops: changeOps( 0, 0, String( i ) ),
 					},
 				},
 			] );
-			link.poll();
+			link.settle();
 			session.setShownSeq( session.getSeq() );
 		}
 		expect( session.getRetainedFloor() ).toBeLessThanOrEqual( 0 );
