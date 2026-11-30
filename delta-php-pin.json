@@ -1,0 +1,13 @@
+{
+  "library": "automattic/delta-php",
+  "path": "includes/lib/delta-php",
+  "commit": "0fa6a067eff76fdca7fda733e310d83ef0fb4507",
+  "tree": "ae1ff1f359fa38218d74c7fa98b307572afd6523",
+  "ports": {
+    "library": "quill-delta",
+    "repository": "https://github.com/slab/delta",
+    "version": "5.1.0"
+  },
+  "note": "includes/lib/delta-php holds the library's src/ folder and its LICENSE, unchanged. The PHP files must equal src/ at this commit ('tree' is git rev-parse <commit>:src). The browser bundles quill-delta at the same version (package.json), so both sides do the same text math. To update: replace the folder from a delta-php checkout, update this file, and run the PHPUnit suite.",
+  "local_changes": []
+}

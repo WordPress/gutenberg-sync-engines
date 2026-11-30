@@ -65,5 +65,8 @@
     "test:vectors": "node tests/tools/check-vectors.mjs",
     "test:php": "wp-env --config .wp-env.tests.json run cli --env-cwd=wp-content/plugins/wp-real-time-collaboration vendor/bin/phpunit",
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "quill-delta": "5.1.0"
   }
 }

@@ -10,6 +10,8 @@
 	<exclude-pattern>/build/*</exclude-pattern>
 	<!-- The pinned Gutenberg subtree is vendored runtime, not this plugin's code. -->
 	<exclude-pattern>/gutenberg/*</exclude-pattern>
+	<!-- The pinned copy of the Delta library (delta-php-pin.json) keeps its own code style. -->
+	<exclude-pattern>/includes/lib/*</exclude-pattern>
 	<!-- Frozen JS engine core + vectors are not PHP. -->
 	<exclude-pattern>*/engines/intent-log/*.js</exclude-pattern>
 
