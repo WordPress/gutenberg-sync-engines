@@ -323,12 +323,11 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 							'actorId'  => 'ignored',
 							'baseSeq'  => 0,
 							'txnId'    => null,
-							'type'     => 'insert_text',
+							'type'     => 'edit_text',
 							'payload'  => array(
 								'syncId' => $target,
 								'field'  => 'content',
-								'offset' => 0,
-								'text'   => 'x',
+								'ops'    => WP_Intent_Log_Text_Ops::change_ops( 0, 0, 'x' ),
 							),
 						)
 					),

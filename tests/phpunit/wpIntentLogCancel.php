@@ -57,12 +57,11 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 				array(
 					'intentId' => $intent_id,
 					'baseSeq'  => 0,
-					'type'     => 'insert_text',
+					'type'     => 'edit_text',
 					'payload'  => array(
 						'syncId' => $sync_id,
 						'field'  => 'content',
-						'offset' => 11,
-						'text'   => ' EDIT',
+						'ops'    => WP_Intent_Log_Text_Ops::change_ops( 11, 0, ' EDIT' ),
 					),
 				)
 			),

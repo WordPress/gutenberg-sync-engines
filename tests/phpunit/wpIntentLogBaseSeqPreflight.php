@@ -112,12 +112,14 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 		$this->session_intent(
 			$room,
 			'i-session',
-			'insert_text',
+			'edit_text',
 			array(
 				'syncId' => $ids[0],
 				'field'  => 'content',
-				'offset' => 11,
-				'text'   => ' from the session',
+				'ops'    => array(
+					array( 'retain' => 11 ),
+					array( 'insert' => ' from the session' ),
+				),
 			)
 		);
 
@@ -144,6 +146,93 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 		$canonical = self::engine()->materialize( $room );
 		$this->assertStringContainsString( 'Hello world from the session', $canonical );
 		$this->assertStringContainsString( 'updated by the integration', $canonical );
+	}
+
+	/**
+	 * Two scripts read the post at the same position and save one after
+	 * the other, as the same user. The second save is not made on top of
+	 * the first, so it must not be refused the way a tab's early edit is.
+	 * It is combined with every row after its position, the first
+	 * script's rows included.
+	 */
+	public function test_two_script_saves_from_the_same_position_are_combined_with_each_other() {
+		list( $post_id, $room, $ids ) = $this->make_room();
+
+		$first = wp_update_post(
+			array(
+				'ID'                  => $post_id,
+				'post_content'        => $this->writer_content( $ids, 'Second graf', 'Second graf, from the first script' ),
+				'intent_log_base_seq' => 0,
+			),
+			true
+		);
+		$this->assertNotWPError( $first );
+
+		// The second script read the post before the first one saved.
+		$second = wp_update_post(
+			array(
+				'ID'                  => $post_id,
+				'post_content'        => $this->writer_content( $ids, 'Hello world', 'Hello world, from the second script' ),
+				'intent_log_base_seq' => 0,
+			),
+			true
+		);
+		$this->assertNotWPError( $second );
+		$this->assertSame( array( 'applied' ), array_column( (array) WP_Intent_Log_Base_Seq_Preflight::last_dispositions(), 'status' ) );
+
+		$saved = get_post( $post_id )->post_content;
+		$this->assertStringContainsString( 'from the first script', $saved, 'The first save must survive the second.' );
+		$this->assertStringContainsString( 'from the second script', $saved );
+		$this->assertSame( $saved, self::engine()->materialize( $room ) );
+	}
+
+	/**
+	 * The same two scripts, changing the same paragraph. The second save
+	 * does not overwrite the first: its change of that paragraph goes to
+	 * review, and the post keeps the first script's text.
+	 */
+	public function test_two_script_saves_that_change_the_same_text_do_not_overwrite_each_other() {
+		list( $post_id, $room, $ids ) = $this->make_room();
+		$this->assertNotEmpty( $room );
+
+		$first = wp_update_post(
+			array(
+				'ID'                  => $post_id,
+				'post_content'        => $this->writer_content( $ids, 'Second graf', 'Text of the first script' ),
+				'intent_log_base_seq' => 0,
+			),
+			true
+		);
+		$this->assertNotWPError( $first );
+
+		$second = wp_update_post(
+			array(
+				'ID'                  => $post_id,
+				'post_content'        => $this->writer_content( $ids, 'Second graf', 'Text of the second script' ),
+				'intent_log_base_seq' => 0,
+			),
+			true
+		);
+		$this->assertNotWPError( $second );
+		$this->assertSame(
+			array(
+				array(
+					'status' => 'escalated',
+					'reason' => 'content-replaced',
+				),
+			),
+			array_map(
+				static function ( $disposition ) {
+					unset( $disposition['intentId'] );
+					return $disposition;
+				},
+				(array) WP_Intent_Log_Base_Seq_Preflight::last_dispositions()
+			)
+		);
+
+		$saved = get_post( $post_id )->post_content;
+		$this->assertStringContainsString( 'Text of the first script', $saved );
+		$this->assertStringNotContainsString( 'Text of the second script', $saved );
 	}
 
 	public function test_register_collision_parks_for_review_and_save_succeeds() {

@@ -28,6 +28,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 	 *   stored intent row carries `seq`, the room's position after it
 	 *   (the first edit of a room has 1), stamped by the server. A tab
 	 *   checks it and starts the room over when a number is missing.
+	 *   A tab sends one group of edits and waits for the answer before
+	 *   it sends the next. An edit sent too early is refused as
+	 *   `stale-base` (see drop_repeats()). A tab may mark one of its own
+	 *   edits with `setAside: { reason, atSeq }`, when the edit clashes
+	 *   with a row the tab already received. The server stores a marked
+	 *   edit as a review item and does not combine it.
 	 * - `parked` (server → clients): JSON `{ intent, actorId, reason }` —
 	 *   an escalated intent parked for review (the proposal lane).
 	 * - `voided` (server → clients): JSON `{ intentId, reason }` — a voided
@@ -74,12 +80,49 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		const SLUG = 'intent-log';
 
 		/**
-		 * Engine protocol version.
+		 * Engine protocol version. Version 4 replaced the three text edits
+		 * (`insert_text`, `delete_text`, `replace_text`) with one,
+		 * `edit_text`, whose payload is a list of Delta steps.
+		 *
+		 * A room remembers the number it was written with (see
+		 * PROTOCOL_META_KEY). A room written with a lower number is started
+		 * over from the saved post when it is loaded (see load_room()).
 		 *
 		 * @since 7.2.0
 		 * @var int
 		 */
-		const PROTOCOL_VERSION = 3;
+		const PROTOCOL_VERSION = 4;
+
+		/**
+		 * Room-meta key that holds the protocol version a room was written
+		 * with. It is stamped when the room's first document is stored,
+		 * beside the engine lineage, and goes away with the room when the
+		 * room is reset.
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const PROTOCOL_META_KEY = 'intent_log_protocol';
+
+		/**
+		 * The text edit types of protocol 3 and earlier. No tab may send
+		 * them, and a stored row of one of these types marks a room this
+		 * version cannot read.
+		 *
+		 * @since n.e.x.t
+		 * @var string[]
+		 */
+		const REMOVED_EDIT_TYPES = array( 'insert_text', 'delete_text', 'replace_text' );
+
+		/**
+		 * The most parts one edit from a tab may have (see
+		 * is_usable_text_slices()). An edit gets one more part for each
+		 * split of its text that it had not seen.
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		const MAX_TEXT_SLICES = 64;
 
 		/**
 		 * Update type: client-authored intent (stored transformed; when the
@@ -473,9 +516,20 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return $cancel_dispositions;
 			}
 
-			// 3. Drop repeats and edits based below the stored history.
-			$stale = array();
-			$units = self::drop_repeats( $decoded['intents'], $state, $base_seq, $stale );
+			// 3. Drop repeats, edits based below the stored history, edits
+			// sent before the answer to the sender's earlier ones, and edits
+			// whose set-aside mark cannot be taken. A script save is not made
+			// on top of the script's own earlier edits, so its edits are
+			// combined with every row after their position, also rows by the
+			// same actor.
+			$stale         = array();
+			$bad_marks     = array();
+			$one_at_a_time = WP_Intent_Log_Base_Seq_Preflight::WRITER_CLIENT_ID !== $client_id;
+			$units         = self::drop_repeats( $decoded['intents'], $state, $base_seq, $one_at_a_time, $stale, $bad_marks );
+			$stored        = $this->store_refusals( $room, $client_id, $bad_marks, $state );
+			if ( is_wp_error( $stored ) ) {
+				return $stored;
+			}
 
 			// 4. Markup the author may not publish is held for approval.
 			list( $units, $requires_approval ) = self::split_by_markup_policy( $units );
@@ -485,18 +539,11 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return $stored;
 			}
 
-			// 5. Combine the edits with the history. The batch's frame
-			// continues from this actor's earlier set-aside intents, so a
-			// typist whose editor still shows a set-aside letter parks the
-			// keystrokes that follow it beside it (rule 6 across requests)
-			// instead of landing them misplaced.
-			$plan = WP_Intent_Log_Planner::plan_batch(
-				$units,
-				$state['log'],
-				$doc_at,
-				$base_seq,
-				WP_Intent_Log_Planner::seed_frame_state( $state['parked'][ $actor_id ] ?? array() )
-			);
+			// 5. Combine the edits with every row stored after their
+			// position. The server keeps no memory of an author's set-aside
+			// edits between requests: a tab that types on top of one marks
+			// those edits itself (`setAside`).
+			$plan = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
 
 			// 6. Store the result.
 			$stored = $this->store_plan( $room, $client_id, $plan, $head_seq, $doc_at, $state );
@@ -548,9 +595,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * An edit refused as `stale-base` (further down) needs no
 		 * marker. The start of the stored history only moves forward,
-		 * so a repeat is refused again. A marker would also reach the
-		 * author's tab before the answer does, and settle the edit
-		 * there before the tab has recovered its text.
+		 * and a row by the same sender stays in the history after the
+		 * edit's position, so a repeat is refused again. A marker would
+		 * also reach the author's tab before the answer does, and settle
+		 * the edit there before the tab has recovered its text.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -667,44 +715,71 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * a redelivered prefix cannot fuse two distinct units (mirrors the
 		 * JS engine's serverIngestBatch). The in-batch set extends the
 		 * idempotency to duplicates WITHIN one request: the settled map
-		 * is only populated after planning. Intents authored BELOW the
-		 * retention horizon (baseSeq < base_seq — the priors they need
-		 * were compacted away, so a one-sided transform is impossible)
-		 * settle immediately as stale voids without planning; the client
-		 * re-derives the work from its editor tree after its reset.
+		 * is only populated after planning.
+		 *
+		 * Three kinds of fresh edit are refused here, without planning:
+		 *
+		 * - An edit made BELOW the start of the stored history (baseSeq <
+		 *   base_seq). The rows it would be combined with were trimmed
+		 *   away. It is refused as `stale-base`, and the tab works its
+		 *   edit out again from what its editor shows.
+		 * - An edit whose set-aside mark cannot be taken (see
+		 *   WP_Intent_Log_Planner::is_valid_set_aside()). It is refused as
+		 *   `invalid-payload`, and the refusal is stored.
+		 * - An unmarked edit that names a position with a row of its own
+		 *   sender after it. A tab sends one group, waits for the answer,
+		 *   and only then sends the next, so this edit was sent too early
+		 *   and its positions would count the sender's row twice. It is
+		 *   refused as `stale-base`.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $intents  Usable edits, from decode_updates().
-		 * @param array $state    Room state.
-		 * @param int   $base_seq Where the stored history starts.
-		 * @param array $stale    Filled with edit id => `stale-base` refusal.
+		 * @param array $intents       Usable edits, from decode_updates().
+		 * @param array $state         Room state.
+		 * @param int   $base_seq      Where the stored history starts.
+		 * @param bool  $one_at_a_time Whether the sender is held to one
+		 *                             group at a time. False for a script
+		 *                             save.
+		 * @param array $stale         Filled with edit id => `stale-base` refusal.
+		 * @param array $bad_marks     Filled with edit id => `invalid-payload`
+		 *                             refusal, for the commit to store.
 		 * @return array[] The units left to combine.
 		 */
-		private static function drop_repeats( array $intents, array $state, int $base_seq, array &$stale ): array {
-			$seen_in_batch     = array();
-						$units = array();
+		private static function drop_repeats( array $intents, array $state, int $base_seq, bool $one_at_a_time, array &$stale, array &$bad_marks ): array {
+			$seen_in_batch = array();
+			$units         = array();
 			foreach ( WP_Intent_Log_Planner::group_units( $intents ) as $unit ) {
-				$fresh = array_values(
-					array_filter(
-						$unit,
-						static function ( $intent ) use ( $state, $base_seq, &$seen_in_batch, &$stale ) {
-							$intent_id = $intent['intentId'];
-							if ( isset( $state['settled'][ $intent_id ] ) || isset( $seen_in_batch[ $intent_id ] ) ) {
-								return false;
-							}
-							$seen_in_batch[ $intent_id ] = true;
-							if ( $intent['baseSeq'] < $base_seq ) {
-								$stale[ $intent_id ] = array(
-									'status' => 'voided',
-									'reason' => 'stale-base',
-								);
-								return false;
-							}
-							return true;
+				$fresh = array();
+				foreach ( $unit as $intent ) {
+					$intent_id = $intent['intentId'];
+					if ( isset( $state['settled'][ $intent_id ] ) || isset( $seen_in_batch[ $intent_id ] ) ) {
+						continue;
+					}
+					$seen_in_batch[ $intent_id ] = true;
+					if ( $intent['baseSeq'] < $base_seq ) {
+						$stale[ $intent_id ] = array(
+							'status' => 'voided',
+							'reason' => 'stale-base',
+						);
+						continue;
+					}
+					if ( isset( $intent['setAside'] ) ) {
+						if ( ! WP_Intent_Log_Planner::is_valid_set_aside( $intent, $state['log'], $base_seq ) ) {
+							$bad_marks[ $intent_id ] = array(
+								'status' => 'voided',
+								'reason' => 'invalid-payload',
+							);
+							continue;
 						}
-					)
-				);
+					} elseif ( $one_at_a_time && WP_Intent_Log_Planner::follows_own_row( $intent, $state['log'], $base_seq ) ) {
+						$stale[ $intent_id ] = array(
+							'status' => 'voided',
+							'reason' => 'stale-base',
+						);
+						continue;
+					}
+					$fresh[] = $intent;
+				}
 				if ( count( $fresh ) > 0 ) {
 					$units[] = $fresh;
 				}
@@ -1201,8 +1276,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					continue;
 				}
 
-				$envelope_ok = ! array_key_exists( 'textSlices', $intent ) &&
+				// The fields the server writes itself are never taken from
+				// a tab. A set-aside mark is, when it has the right shape.
+				// Whether the row it names can be used is checked against
+				// the history, in drop_repeats().
+				$envelope_ok = ( ! array_key_exists( 'textSlices', $intent ) || self::is_usable_text_slices( $intent ) ) &&
 					! array_key_exists( 'authoredPayload', $intent ) &&
+					! array_key_exists( 'absorbedLength', $intent ) &&
+					( ! array_key_exists( 'setAside', $intent ) || WP_Intent_Log_Planner::is_set_aside_mark( $intent['setAside'] ) ) &&
 					is_int( $intent['baseSeq'] ?? null ) && $intent['baseSeq'] >= 0 &&
 					$intent['baseSeq'] <= $head_seq &&
 					is_string( $intent['type'] ?? null ) &&
@@ -1265,6 +1346,50 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				'refusals'    => $refusals,
 				'refused'     => $refused,
 			);
+		}
+
+		/**
+		 * Whether the parts a tab sent with an edit can be used.
+		 *
+		 * A tab adjusts the edits it has not sent around the rows it
+		 * receives. When someone else splits the block, an edit of its
+		 * text gets one part per block (`textSlices`), and the tab sends
+		 * it that way. Only a text edit or a format can have parts. Each
+		 * part must be a valid payload of the edit's own type, and the
+		 * parts of a format must carry the format the edit itself names:
+		 * the check for markup that needs approval reads that one.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $intent The decoded edit.
+		 * @return bool Whether the parts are usable.
+		 */
+		private static function is_usable_text_slices( array $intent ): bool {
+			$type    = $intent['type'] ?? null;
+			$parts   = $intent['textSlices'];
+			$payload = $intent['payload'] ?? null;
+			if (
+				! in_array( $type, array( 'edit_text', 'format_text' ), true ) ||
+				! is_array( $payload ) ||
+				! is_array( $parts ) ||
+				array_values( $parts ) !== $parts ||
+				count( $parts ) < 2 ||
+				count( $parts ) > self::MAX_TEXT_SLICES
+			) {
+				return false;
+			}
+			foreach ( $parts as $part ) {
+				if ( ! is_array( $part ) || ! WP_Intent_Log_Planner::is_valid_payload( $type, $part ) ) {
+					return false;
+				}
+				if (
+					'format_text' === $type &&
+					( ( $payload['format'] ?? null ) !== $part['format'] || ( $payload['on'] ?? null ) !== $part['on'] )
+				) {
+					return false;
+				}
+			}
+			return true;
 		}
 
 		/**
@@ -1402,6 +1527,29 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			return false;
+		}
+
+		/**
+		 * Whether a room that holds rows was written with a lower protocol
+		 * version than this one, or with none on record.
+		 *
+		 * The number is kept in room meta (PROTOCOL_META_KEY), stamped when
+		 * the room's first document is stored. A storage that keeps no room
+		 * meta cannot tell, and its rooms are read as they are.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string  $room Room identifier.
+		 * @param array[] $rows The room's stored rows, or the first of them.
+		 * @return bool Whether the room must start over.
+		 */
+		private function is_older_protocol_room( string $room, array $rows ): bool {
+			if ( array() === $rows || ! method_exists( $this->storage, 'get_room_meta' ) ) {
+				return false;
+			}
+			$written_with = $this->storage->get_room_meta( $room, self::PROTOCOL_META_KEY );
+
+			return ! is_int( $written_with ) || $written_with < self::PROTOCOL_VERSION;
 		}
 
 		/**
@@ -1852,9 +2000,15 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			 * room. A room that holds rows needs nothing more than the
 			 * rows, so an ordinary poll never rebuilds the room's state.
 			 */
-			if ( 0 === $this->storage->get_cursor( $room ) || ( 0 === $cursor && self::has_unnumbered_edit( $rows ) ) ) {
-				// The second case is a room written before edits carried
-				// their position. Loading it resets it (see load_room()).
+			if (
+				0 === $this->storage->get_cursor( $room ) ||
+				( 0 === $cursor && ( self::has_unnumbered_edit( $rows ) || $this->is_older_protocol_room( $room, $rows ) ) )
+			) {
+				// The second case is a room written by an older protocol
+				// version: before edits carried their position, or before
+				// the room remembered its version. Loading it resets it
+				// (see load_room()), so a tab that opens the post never
+				// receives rows it cannot read.
 				$this->load_room( $room );
 				$rows = $this->storage->get_updates_after_cursor( $room, $cursor );
 			}
@@ -2020,11 +2174,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$settled        = array();
 			$proposals_open = array();
 			$resolved       = array();
-			$parked         = array();
 			$base_seq       = 0;
 			$snapshot_seq   = 0;
 			$snapshot_doc   = null;
-			$unnumbered     = false;
+			$outdated       = false;
 
 			foreach ( $rows as $row ) {
 				$decoded = json_decode( $row['data'], true );
@@ -2072,8 +2225,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						}
 						break;
 					case self::UPDATE_TYPE_INTENT:
-						if ( ! is_int( $decoded['seq'] ?? null ) ) {
-							$unnumbered = true;
+						// An edit with no position, or of a type this version
+						// no longer has, was written by an older version.
+						if ( ! is_int( $decoded['seq'] ?? null ) || in_array( $decoded['type'] ?? null, self::REMOVED_EDIT_TYPES, true ) ) {
+							$outdated = true;
 						}
 						$log[]                           = $decoded;
 						$settled[ $decoded['intentId'] ] = array( 'status' => 'applied' );
@@ -2087,23 +2242,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 							'reason'  => $decoded['reason'],
 							'actorId' => $decoded['actorId'] ?? '',
 						);
-
-						/*
-						 * A planner escalation stays part of its author's
-						 * frame until the author observes the clash
-						 * (resolved or not): later batches from that actor
-						 * plan from it (see seed_frame_state). The settling
-						 * seq rides the row. A row written before it was
-						 * recorded falls back to the head at parking, the
-						 * conservative choice. Security holds are not frame
-						 * phantoms and are left out.
-						 */
-						if ( self::ESCALATION_REQUIRES_APPROVAL !== $decoded['reason'] ) {
-							$parked[ $decoded['actorId'] ][] = array(
-								'intent' => $decoded['intent'],
-								'atSeq'  => isset( $decoded['atSeq'] ) ? (int) $decoded['atSeq'] : (int) ( $decoded['at'] ?? 0 ) - 1,
-							);
-						}
 						break;
 					case self::UPDATE_TYPE_RESOLVED:
 						unset( $proposals_open[ $decoded['proposalId'] ] );
@@ -2121,13 +2259,22 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			/*
-			 * A room written before edits carried their position cannot be
-			 * read by today's tabs, and there is no conversion. It is
-			 * reset: emptied here, under the lock, and given a new first
-			 * document from the saved post just below. Edits in it that
-			 * were never saved are lost.
+			 * A room written by an older protocol version cannot be read by
+			 * today's code, and there is no conversion. Replaying its rows
+			 * would skip the edits this version does not know and build a
+			 * wrong document without any error. Such a room holds an edit
+			 * with no position, an edit of a removed type, or it carries a
+			 * lower protocol number or none.
+			 *
+			 * The room is reset: emptied here, under the lock, and given a
+			 * new first document from the saved post just below. Edits in
+			 * it that were never saved are lost, and so are its open review
+			 * items.
 			 */
-			if ( $unnumbered && method_exists( $this->storage, 'reset_room' ) ) {
+			if ( ! $outdated ) {
+				$outdated = $this->is_older_protocol_room( $room, $rows );
+			}
+			if ( $outdated && method_exists( $this->storage, 'reset_room' ) ) {
 				if ( isset( $this->room_lock_tokens[ $room ] ) ) {
 					$this->storage->reset_room( $room );
 					// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
@@ -2138,7 +2285,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$settled        = array();
 				$proposals_open = array();
 				$resolved       = array();
-				$parked         = array();
 				$base_seq       = 0;
 				$snapshot_seq   = 0;
 			}
@@ -2171,20 +2317,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$created      = true;
 			}
 
-			// A park settled below the retained window is dropped from the
-			// seed: it cannot affect any intent that can still be planned,
-			// since stale bases are voided before planning.
-			foreach ( $parked as $actor => $parks ) {
-				$parked[ $actor ] = array_values(
-					array_filter(
-						$parks,
-						static function ( $park ) use ( $base_seq ) {
-							return $park['atSeq'] >= $base_seq;
-						}
-					)
-				);
-			}
-
 			$state = array(
 				'genesis'        => $genesis,
 				'log'            => $log,
@@ -2194,9 +2326,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				// resolved ids, for resolution validation.
 				'proposals_open' => $proposals_open,
 				'resolved'       => $resolved,
-				// Each actor's planner escalations with their settling seq:
-				// the frame state the actor's next batch plans from.
-				'parked'         => $parked,
 				// Engine seq of the oldest stored snapshot (0, or that
 				// checkpoint's seq): log[i] is engine seq base_seq + i.
 				'base_seq'       => $base_seq,
@@ -2269,6 +2398,23 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						self::genesis_props( $post )
 					);
 				}
+			}
+
+			/*
+			 * The room remembers the protocol version it is written with,
+			 * so a later version can tell that it cannot read the rows (see
+			 * load_room()). The number is stored before the first row: a
+			 * room that holds rows always has its number.
+			 */
+			if (
+				method_exists( $this->storage, 'set_room_meta' ) &&
+				! $this->storage->set_room_meta( $room, self::PROTOCOL_META_KEY, self::PROTOCOL_VERSION )
+			) {
+				return new WP_Error(
+					'rest_sync_storage_error',
+					__( 'Failed to store the room genesis snapshot.', 'gutenberg' ),
+					array( 'status' => 500 )
+				);
 			}
 
 			if ( ! $this->add_row( $room, 0, self::UPDATE_TYPE_SNAPSHOT, array( 'doc' => $genesis ) ) ) {

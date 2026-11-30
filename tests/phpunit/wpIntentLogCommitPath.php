@@ -14,6 +14,8 @@
  * - Everything that changes a room's rows holds the room's lock.
  * - The rows of one request are stored together or not at all.
  * - Every stored edit carries the room's position after it.
+ * - A room remembers the protocol version it was written with, and a
+ *   room written with a lower one starts over from the saved post.
  *
  * Most of these tests began as proof of a defect, so many of them say
  * what once went wrong.
@@ -186,12 +188,11 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		return self::edit(
 			$id,
 			$base_seq,
-			'insert_text',
+			'edit_text',
 			array(
 				'syncId' => $block,
 				'field'  => 'content',
-				'offset' => $offset,
-				'text'   => $text,
+				'ops'    => WP_Intent_Log_Text_Ops::change_ops( $offset, 0, $text ),
 			)
 		);
 	}
@@ -954,7 +955,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 				'data' => wp_json_encode(
 					array(
 						'baseSeq' => 0,
-						'type'    => 'insert_text',
+						'type'    => 'edit_text',
 						'payload' => array(),
 					)
 				),
@@ -1145,7 +1146,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	public function test_first_row_with_an_edit_id_decides_inside_one_request() {
 		list( , $room, $block ) = $this->make_room();
 
-		$malformed = self::edit( 'twice-1', 0, 'insert_text', array() );
+		$malformed = self::edit( 'twice-1', 0, 'edit_text', array() );
 		$good      = self::text_edit( 'twice-1', $block, 0, 'x', 0 );
 		$answer    = self::commit( self::engine(), $room, 101, array( $malformed, $good ) );
 
@@ -1158,7 +1159,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$this->assertSame( array(), self::stored_edit_ids( $room ) );
 
 		// The other way round, the good row decides.
-		$answer = self::commit( self::engine(), $room, 101, array( self::text_edit( 'twice-2', $block, 0, 'x', 0 ), self::edit( 'twice-2', 0, 'insert_text', array() ) ) );
+		$answer = self::commit( self::engine(), $room, 101, array( self::text_edit( 'twice-2', $block, 0, 'x', 0 ), self::edit( 'twice-2', 0, 'edit_text', array() ) ) );
 
 		$applied = array(
 			'intentId' => 'twice-2',
@@ -1892,6 +1893,294 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'new-1' ) );
 		$this->assertSame( array( 'new-1' ), self::stored_edit_ids( $room ) );
 		$this->assertStringContainsString( '<p>xHello world</p>', (string) self::engine()->materialize( $room ) );
+	}
+
+	/*
+	 * A room written by an older protocol version.
+	 */
+
+	/**
+	 * Writes a room the way protocol 3 did, straight into the storage:
+	 * the engine stamp, a first document, one accepted `insert_text` edit
+	 * with its position, one edit held for review and one refusal marker.
+	 * The working copy says "Unsaved Hello world", which was never saved
+	 * to the post.
+	 *
+	 * @param WP_RTC_Storage $storage  Storage.
+	 * @param int            $post_id  Post id.
+	 * @param string         $room     Room name.
+	 * @param string         $block    The paragraph's id.
+	 * @param int|null       $protocol The number to leave on the room, or
+	 *                                 null for none (protocol 3 stored none).
+	 */
+	private static function write_protocol_3_room( WP_RTC_Storage $storage, int $post_id, string $room, string $block, ?int $protocol ): void {
+		$add = static function ( string $type, array $data ) use ( $storage, $room ): void {
+			$storage->add_update(
+				$room,
+				array(
+					'client_id' => 9,
+					'data'      => wp_json_encode( $data ),
+					'type'      => $type,
+				)
+			);
+		};
+
+		$storage->reset_room( $room );
+		$storage->set_room_engine( $room, WP_Intent_Log_Engine::SLUG );
+		if ( null !== $protocol ) {
+			$storage->set_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY, $protocol );
+		}
+		$add(
+			WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT,
+			array(
+				'doc' => WP_Intent_Log_Document::create_document(
+					WP_Intent_Log_Engine::blocks_to_specs( parse_blocks( self::POST_CONTENT ), $post_id, array() )
+				),
+			)
+		);
+		$add(
+			WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+			array(
+				'intentId' => 'old-applied',
+				'actorId'  => 'u9c9',
+				'baseSeq'  => 0,
+				'txnId'    => null,
+				'type'     => 'insert_text',
+				'payload'  => array(
+					'syncId' => $block,
+					'field'  => 'content',
+					'offset' => 0,
+					'text'   => 'Unsaved ',
+				),
+				'seq'      => 1,
+			)
+		);
+		$add(
+			WP_Intent_Log_Engine::UPDATE_TYPE_PARKED,
+			array(
+				'intent'  => array(
+					'intentId' => 'old-parked',
+					'actorId'  => 'u9c8',
+					'baseSeq'  => 0,
+					'txnId'    => null,
+					'type'     => 'delete_text',
+					'payload'  => array(
+						'syncId'      => $block,
+						'field'       => 'content',
+						'start'       => 0,
+						'end'         => 5,
+						'removedText' => 'Hello',
+					),
+				),
+				'actorId' => 'u9c8',
+				'reason'  => 'frame-conflict',
+				'atSeq'   => 0,
+				'at'      => 1,
+				'time'    => 1,
+				'context' => array( 'excerpt' => 'Unsaved Hello world' ),
+			)
+		);
+		$add(
+			WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED,
+			array(
+				'intentId' => 'old-voided',
+				'reason'   => 'already-deleted',
+			)
+		);
+	}
+
+	/**
+	 * The text of the first paragraph in a room's first stored document.
+	 *
+	 * @param WP_RTC_Storage $storage Storage.
+	 * @param string         $room    Room name.
+	 * @return string|null The text, or null when the room has no document.
+	 */
+	private static function first_document_text( WP_RTC_Storage $storage, string $room ): ?string {
+		foreach ( $storage->get_updates_after_cursor( $room, 0 ) as $row ) {
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT === $row['type'] ) {
+				return json_decode( $row['data'], true )['doc']['root'][0]['fields']['content']['text'] ?? null;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * A new room stores the protocol version it is written with, beside
+	 * the engine it was written by.
+	 *
+	 * @dataProvider data_storages
+	 *
+	 * @param string $storage_class Storage class.
+	 */
+	public function test_new_room_remembers_the_protocol_version_it_is_written_with( string $storage_class ) {
+		list( , $room ) = $this->make_post();
+		$storage        = new $storage_class();
+
+		( new WP_Intent_Log_Engine( $storage ) )->get_updates_since( $room, 101, 0, array() );
+
+		$this->assertSame( 4, WP_Intent_Log_Engine::PROTOCOL_VERSION );
+		$this->assertSame( WP_Intent_Log_Engine::PROTOCOL_VERSION, $storage->get_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY ) );
+		$this->assertSame( WP_Intent_Log_Engine::SLUG, $storage->get_room_engine( $room ) );
+	}
+
+	/**
+	 * A room written under protocol 3 holds text edits this version no
+	 * longer knows. Replaying them would skip them and build a wrong
+	 * document without any error. So the room starts over when it is
+	 * first read: the tab gets a new first document built from the saved
+	 * post, and none of the old rows.
+	 *
+	 * @dataProvider data_storages
+	 *
+	 * @param string $storage_class Storage class.
+	 */
+	public function test_room_written_with_protocol_3_starts_over_from_the_saved_post_when_read( string $storage_class ) {
+		list( $post_id, $room, $block ) = $this->make_post();
+		$storage                        = new $storage_class();
+
+		// Protocol 3 stored no number. A room that says 3 is treated alike.
+		foreach ( array( null, 3 ) as $protocol ) {
+			self::write_protocol_3_room( $storage, $post_id, $room, $block, $protocol );
+
+			$opened = ( new WP_Intent_Log_Engine( new $storage_class() ) )->get_updates_since( $room, 101, 0, array() );
+
+			$this->assertSame( array( WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT ), array_column( $opened['updates'], 'type' ) );
+			$snapshot = json_decode( $opened['updates'][0]['data'], true );
+			$this->assertSame( 'Hello world', $snapshot['doc']['root'][0]['fields']['content']['text'], 'The saved post, not the working copy.' );
+			$this->assertSame( 1, $opened['total_updates'], 'No old row is left.' );
+			$this->assertSame( WP_Intent_Log_Engine::PROTOCOL_VERSION, $storage->get_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY ) );
+			$this->assertSame( WP_Intent_Log_Engine::SLUG, $storage->get_room_engine( $room ) );
+		}
+	}
+
+	/**
+	 * The same room, first reached by an edit. The edit was made on the
+	 * new first document a tab of this version would have, and it is
+	 * applied to the saved post's text. The old review item and the old
+	 * refusal are gone with the room: their ids are free again.
+	 *
+	 * @dataProvider data_storages
+	 *
+	 * @param string $storage_class Storage class.
+	 */
+	public function test_room_written_with_protocol_3_starts_over_when_an_edit_arrives( string $storage_class ) {
+		list( $post_id, $room, $block ) = $this->make_post();
+		$storage                        = new $storage_class();
+		self::write_protocol_3_room( $storage, $post_id, $room, $block, null );
+
+		$engine = new WP_Intent_Log_Engine( new $storage_class() );
+		$answer = self::commit(
+			$engine,
+			$room,
+			101,
+			array(
+				self::text_edit( 'new-1', $block, 0, 'x', 0 ),
+				self::text_edit( 'old-voided', $block, 0, 'y', 0 ),
+			)
+		);
+
+		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'new-1' ) );
+		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'old-voided' ) );
+		$this->assertSame( 'Hello world', self::first_document_text( $storage, $room ) );
+		$this->assertStringContainsString( '<p>yxHello world</p>', (string) ( new WP_Intent_Log_Engine( new $storage_class() ) )->materialize( $room ) );
+
+		$types = array_column( $storage->get_updates_after_cursor( $room, 0 ), 'type' );
+		$this->assertSame(
+			array(
+				WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT,
+				WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+				WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+			),
+			$types
+		);
+
+		// The room is a room of this version now: loading it again keeps it.
+		$this->assertSame( 2, ( new WP_Intent_Log_Engine( new $storage_class() ) )->head_seq( $room ) );
+		$next = self::commit( new WP_Intent_Log_Engine( new $storage_class() ), $room, 101, array( self::text_edit( 'new-2', $block, 0, 'z', 2 ) ) );
+		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $next, 'new-2' ) );
+		$this->assertStringContainsString( '<p>zyxHello world</p>', (string) ( new WP_Intent_Log_Engine( new $storage_class() ) )->materialize( $room ) );
+	}
+
+	/**
+	 * A script that saves the post, or anything else that asks for the
+	 * room's document, also reaches an old room first. It gets the saved
+	 * post, and nothing crashes on the old rows.
+	 *
+	 * @dataProvider data_storages
+	 *
+	 * @param string $storage_class Storage class.
+	 */
+	public function test_room_written_with_protocol_3_starts_over_when_its_document_is_asked_for( string $storage_class ) {
+		list( $post_id, $room, $block ) = $this->make_post();
+		$storage                        = new $storage_class();
+
+		self::write_protocol_3_room( $storage, $post_id, $room, $block, null );
+		$content = ( new WP_Intent_Log_Engine( new $storage_class() ) )->materialize( $room );
+		$this->assertStringContainsString( '<p>Hello world</p>', (string) $content );
+		$this->assertStringNotContainsString( 'Unsaved', (string) $content );
+
+		self::write_protocol_3_room( $storage, $post_id, $room, $block, 3 );
+		$this->assertSame( 0, ( new WP_Intent_Log_Engine( new $storage_class() ) )->head_seq( $room ) );
+
+		self::write_protocol_3_room( $storage, $post_id, $room, $block, null );
+		$doc = ( new WP_Intent_Log_Engine( new $storage_class() ) )->document_at( $room, 0 );
+		$this->assertSame( 'Hello world', $doc['root'][0]['fields']['content']['text'] );
+		$this->assertNull( ( new WP_Intent_Log_Engine( new $storage_class() ) )->document_at( $room, 1 ), 'The old edit is not part of the history.' );
+	}
+
+	/**
+	 * The number decides, not the kind of rows. A room with a lower number
+	 * starts over even when every row in it is of a kind this version
+	 * still knows, because the same kind of row can mean something else
+	 * from one version to the next.
+	 *
+	 * @dataProvider data_storages
+	 *
+	 * @param string $storage_class Storage class.
+	 */
+	public function test_room_with_a_lower_protocol_number_starts_over_whatever_its_rows_are( string $storage_class ) {
+		list( , $room, $block ) = $this->make_post();
+		$storage                = new $storage_class();
+
+		// A room of this version, with one accepted edit.
+		$answer = self::commit( new WP_Intent_Log_Engine( new $storage_class() ), $room, 101, array( self::align_edit( 'kept-1', $block, 'wide' ) ) );
+		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'kept-1' ) );
+
+		// With its own number it is kept, however often it is loaded.
+		$this->assertSame( 1, ( new WP_Intent_Log_Engine( new $storage_class() ) )->head_seq( $room ) );
+		$this->assertSame( array( 'kept-1' ), array_column( self::rows_of_type( $storage, $room, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT ), 'intentId' ) );
+
+		// With a lower number, or none, it starts over.
+		foreach ( array( WP_Intent_Log_Engine::PROTOCOL_VERSION - 1, null ) as $protocol ) {
+			$storage->set_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY, $protocol );
+			$this->assertSame( 0, ( new WP_Intent_Log_Engine( new $storage_class() ) )->head_seq( $room ) );
+			$this->assertSame( array(), self::rows_of_type( $storage, $room, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT ) );
+			$this->assertSame( WP_Intent_Log_Engine::PROTOCOL_VERSION, $storage->get_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY ) );
+
+			$again = self::commit( new WP_Intent_Log_Engine( new $storage_class() ), $room, 101, array( self::align_edit( 'kept-1', $block, 'wide' ) ) );
+			$this->assertSame( array( 'status' => 'applied' ), self::verdict( $again, 'kept-1' ) );
+		}
+	}
+
+	/**
+	 * The decoded rows of one type in a room of the given storage.
+	 *
+	 * @param WP_RTC_Storage $storage Storage.
+	 * @param string         $room    Room name.
+	 * @param string         $type    Row type.
+	 * @return array[] Decoded rows.
+	 */
+	private static function rows_of_type( WP_RTC_Storage $storage, string $room, string $type ): array {
+		$rows = array();
+		foreach ( $storage->get_updates_after_cursor( $room, 0 ) as $row ) {
+			if ( $type === $row['type'] ) {
+				$rows[] = json_decode( $row['data'], true );
+			}
+		}
+
+		return $rows;
 	}
 }
 
