@@ -26,6 +26,7 @@ const VECTORS = [
 	{ generator: 'generate-planner-vectors.js', file: 'planner.json' },
 	{ generator: 'generate-rich-text-vectors.js', file: 'rich-text.json' },
 	{ generator: 'generate-sync-id-vectors.js', file: 'sync-id.json' },
+	{ generator: 'generate-text-ops-vectors.js', file: 'text-ops.json' },
 ];
 
 const COPIES = [

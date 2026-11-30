@@ -7,12 +7,17 @@
  * divergence depth, not wall-clock time, is the stressor. Every run is
  * exactly reproducible from its seed.
  *
- * Clients are REAL replicas (src/engines/intent-log/client.js): they apply their intents
- * optimistically, rebase pending work over received entries, and predict the
- * server's disposition for everything they flush. The oracles compare those
- * predictions and the optimistic documents against the server's ground
- * truth, so convergence is checked across independently computed states, not
- * against a replay of the same log by the same code path.
+ * Clients are REAL replicas (src/engines/intent-log/client.js): they apply
+ * their intents optimistically, send one group at a time, adjust their
+ * unsent edits around the rows that arrive, and forecast what the server
+ * will decide for the group they sent. The oracles compare those forecasts
+ * and the optimistic documents against the server's ground truth, so
+ * convergence is checked across independently computed states, not against
+ * a replay of the same log by the same code path.
+ *
+ * The schedule models what production does: an answer that arrives late
+ * or never, a group sent again, rows that arrive a few at a time, and an
+ * editor that is behind the rows its tab has received.
  *
  * No wall clocks and no ambient randomness anywhere in the simulated path:
  * intentIds, txnIds and minted syncIds all derive from the seed.
@@ -37,10 +42,16 @@ import {
 } from '../../../../src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
-	catchUp,
+	authorShown,
+	clientReceive,
+	clientSettle,
 	createClient,
 	flushClient,
+	predictedDisposition,
+	setShown,
+	takeToSend,
 } from '../../../../src/engines/intent-log/client.js';
+import { applyIntent } from '../../../../src/engines/intent-log/reducer.js';
 import { mintSyncId } from '../../../../src/engines/intent-log/sync-id.js';
 import { genesisSyncId } from './genesis-sync-id.js';
 
@@ -82,11 +93,14 @@ import { genesisSyncId } from './genesis-sync-id.js';
  * Result of one seeded run.
  *
  * @typedef {Object} SimulationResult
- * @property {IntentLogServer}             server     Server state after the drain.
- * @property {ClientReplica[]}             clients    Drained replicas.
- * @property {Map<string, IntentEnvelope>} authored   Every authored intent by intentId.
- * @property {EngineDocument}              finalDoc   Fresh replay of the full log.
- * @property {string[]}                    violations Oracle violations (empty = clean run).
+ * @property {IntentLogServer}             server         Server state after the drain.
+ * @property {ClientReplica[]}             clients        Drained replicas.
+ * @property {Map<string, IntentEnvelope>} authored       Every authored intent by intentId.
+ * @property {EngineDocument}              finalDoc       Fresh replay of the full log.
+ * @property {string[]}                    violations     Oracle violations (empty = clean run).
+ * @property {Map<string, string>}         droppedLocally Edits that came to
+ *                                                        nothing in their own
+ *                                                        tab, with the reason.
  */
 
 /**
@@ -110,10 +124,11 @@ export function mulberry32( seed ) {
 
 /*
  * Includes multibyte BMP content (é is 2 UTF-8 bytes / 1 UTF-16 code unit;
- * CJK is 3 bytes / 1 unit) so the frozen vectors pin the UTF-16 code-unit
- * coordinate space cross-language — a byte-offset PHP twin fails these.
- * Astral characters (surrogate pairs) are deliberately excluded: splitting
- * inside a pair is a documented open edge (SPEC.md), not yet pinned.
+ * CJK is 3 bytes / 1 unit) and emoji (4 bytes / 2 units, a surrogate
+ * pair) so the frozen vectors pin the UTF-16 code-unit coordinate space
+ * cross-language — a byte-offset PHP twin fails these. No generated edit
+ * cuts a pair in two (see wholeCharacter): that is refused, and has its
+ * own tests.
  */
 const WORDS = [
 	'lorem',
@@ -123,6 +138,8 @@ const WORDS = [
 	'niño',
 	'你好世界',
 	'blöck',
+	'🎉',
+	'a😀b',
 ];
 const FORMATS = [ 'bold', 'em', 'code' ];
 const ATTR_KEYS = [ 'align', 'dropCap', 'fontSize' ];
@@ -221,6 +238,62 @@ function envelopeFor( client, extra = {} ) {
 const PROPERTY_NAMES = [ 'title', 'excerpt' ];
 
 /**
+ * A position that does not cut one character (a surrogate pair) in two:
+ * the position itself, or the one after it.
+ *
+ * @param {string} text  Text.
+ * @param {number} index Candidate position.
+ * @return {number} A position between two whole characters.
+ */
+function wholeCharacter( text, index ) {
+	const before = text.charCodeAt( index - 1 );
+	const after = text.charCodeAt( index );
+	const cuts =
+		index > 0 &&
+		index < text.length &&
+		before >= 0xd800 &&
+		before <= 0xdbff &&
+		after >= 0xdc00 &&
+		after <= 0xdfff;
+	return cuts ? index + 1 : index;
+}
+
+/**
+ * The steps of one change: keep `start` units, insert, remove.
+ *
+ * @param {number} start    Position of the change.
+ * @param {number} removed  Units removed there.
+ * @param {string} inserted Text inserted there.
+ * @return {Array<Record<string, unknown>>} Steps (see text-ops.js).
+ */
+export function textOps( start, removed, inserted ) {
+	/** @type {Array<Record<string, unknown>>} */
+	const ops = [];
+	if ( start > 0 ) {
+		ops.push( { retain: start } );
+	}
+	if ( inserted !== '' ) {
+		ops.push( { insert: inserted } );
+	}
+	if ( removed > 0 ) {
+		ops.push( { delete: removed } );
+	}
+	return ops;
+}
+
+/**
+ * Where a random edit is made: the document it is made on, and what
+ * happens to it. By default that is the client's own document, and the
+ * edit is queued there at once.
+ *
+ * @typedef {Object} AuthorView
+ * @property {() => EngineDocument}             doc  The document.
+ * @property {(intent: IntentEnvelope) => void} emit Takes the edit and
+ *                                                   applies it to the
+ *                                                   document.
+ */
+
+/**
  * Authors one pseudo-random intent (occasionally an atomic pair) against the
  * client's local view, applies it optimistically, and queues it.
  *
@@ -233,9 +306,17 @@ const PROPERTY_NAMES = [ 'title', 'excerpt' ];
  * @param {Rng}           rng                   Seeded RNG.
  * @param {Object}        [options]             Options.
  * @param {boolean}       [options.propertyOps] Author set_property intents.
+ * @param {AuthorView}    [options.view]        Where the edit is made.
  * @return {IntentEnvelope[]} The authored intents (empty if the document is empty).
  */
 export function authorRandomIntent( client, rng, options = {} ) {
+	const view = options.view ?? {
+		doc: () => client.doc,
+		emit: ( /** @type {IntentEnvelope} */ intent ) => {
+			authorIntent( client, intent );
+		},
+	};
+	const doc = view.doc();
 	if ( options.propertyOps && rng() < 0.1 ) {
 		const name = pick( rng, PROPERTY_NAMES );
 		const propertyIntent = createIntent(
@@ -243,78 +324,78 @@ export function authorRandomIntent( client, rng, options = {} ) {
 			{
 				name,
 				value: pick( rng, WORDS ),
-				observedVersion: client.doc.propVersions?.[ name ] ?? 0,
+				observedVersion: doc.propVersions?.[ name ] ?? 0,
 			},
 			envelopeFor( client )
 		);
-		authorIntent( client, propertyIntent );
+		view.emit( propertyIntent );
 		return [ propertyIntent ];
 	}
-	const ids = allSyncIds( client.doc );
+	const ids = allSyncIds( doc );
 	if ( ids.length === 0 ) {
 		return [];
 	}
 	const syncId = pick( rng, ids );
-	// Ids come from allSyncIds( client.doc ), so the lookup cannot miss.
-	const block = /** @type {EngineBlock} */ ( getBlock( client.doc, syncId ) );
+	// Ids come from allSyncIds( doc ), so the lookup cannot miss.
+	const block = /** @type {EngineBlock} */ ( getBlock( doc, syncId ) );
 	const field = pick( rng, Object.keys( block.fields ) );
 	const fieldText = block.fields[ field ].text;
 	const textLength = fieldText.length;
+	/** @param {number} index */
+	const whole = ( index ) => wholeCharacter( fieldText, index );
 	const roll = rng();
 	/** @type {IntentEnvelope|null} */
 	let intent = null;
 
 	if ( roll < 0.24 ) {
 		intent = createIntent(
-			IntentTypes.INSERT_TEXT,
+			IntentTypes.EDIT_TEXT,
 			{
 				syncId,
 				field,
-				offset: randInt( rng, textLength + 1 ),
-				text: ` ${ pick( rng, WORDS ) }`,
+				ops: textOps(
+					whole( randInt( rng, textLength + 1 ) ),
+					0,
+					` ${ pick( rng, WORDS ) }`
+				),
 			},
 			envelopeFor( client )
 		);
 	} else if ( roll < 0.35 && textLength >= 4 ) {
-		const start = randInt( rng, textLength - 2 );
-		const end =
-			start + 1 + randInt( rng, Math.min( 5, textLength - start - 1 ) );
+		const start = whole( randInt( rng, textLength - 2 ) );
+		const end = whole(
+			start + 1 + randInt( rng, Math.min( 5, textLength - start - 1 ) )
+		);
 		intent = createIntent(
-			IntentTypes.DELETE_TEXT,
-			{
-				syncId,
-				field,
-				start,
-				end,
-				removedText: fieldText.slice( start, end ),
-			},
+			IntentTypes.EDIT_TEXT,
+			{ syncId, field, ops: textOps( start, end - start, '' ) },
 			envelopeFor( client )
 		);
 	} else if ( roll < 0.41 && textLength >= 4 ) {
-		const start = randInt( rng, textLength - 2 );
-		const end =
-			start + 1 + randInt( rng, Math.min( 4, textLength - start - 1 ) );
+		const start = whole( randInt( rng, textLength - 2 ) );
+		const end = whole(
+			start + 1 + randInt( rng, Math.min( 4, textLength - start - 1 ) )
+		);
 		intent = createIntent(
-			IntentTypes.REPLACE_TEXT,
+			IntentTypes.EDIT_TEXT,
 			{
 				syncId,
 				field,
-				start,
-				end,
-				removedText: fieldText.slice( start, end ),
-				text: pick( rng, WORDS ),
+				ops: textOps( start, end - start, pick( rng, WORDS ) ),
 			},
 			envelopeFor( client )
 		);
 	} else if ( roll < 0.49 && textLength >= 4 ) {
-		const start = randInt( rng, textLength - 2 );
+		const start = whole( randInt( rng, textLength - 2 ) );
 		intent = createIntent(
 			IntentTypes.FORMAT_TEXT,
 			{
 				syncId,
 				field,
 				start,
-				end: start + 1 + randInt( rng, textLength - start - 1 ),
+				end: whole(
+					start + 1 + randInt( rng, textLength - start - 1 )
+				),
 				format: pick( rng, FORMATS ),
 				on: rng() < 0.8,
 			},
@@ -362,7 +443,10 @@ export function authorRandomIntent( client, rng, options = {} ) {
 			{
 				syncId,
 				field,
-				offset: 1 + randInt( rng, textLength - 1 ),
+				offset: Math.min(
+					textLength,
+					whole( 1 + randInt( rng, textLength - 1 ) )
+				),
 				newSyncId: mintSyncId( rng ),
 			},
 			envelopeFor( client )
@@ -370,7 +454,7 @@ export function authorRandomIntent( client, rng, options = {} ) {
 	} else if ( roll < 0.79 ) {
 		const location =
 			/** @type {NonNullable<ReturnType<typeof locateBlock>>} */ (
-				locateBlock( client.doc, syncId )
+				locateBlock( doc, syncId )
 			);
 		const nextSibling = location.siblings[ location.index + 1 ];
 		if ( nextSibling && nextSibling.children.length === 0 ) {
@@ -417,55 +501,61 @@ export function authorRandomIntent( client, rng, options = {} ) {
 			envelopeFor( client )
 		);
 	} else {
-		// Atomic pair across two blocks (rule 4 material): both apply or
-		// both escalate.
+		// Atomic pair across two blocks: both apply or both escalate.
 		const other = pick( rng, [
 			syncId,
 			...ids.filter( ( id ) => id !== syncId ),
 		] );
 		const txnId = `txn-${ client.actorId }-${ client.nextIntent }`;
 		const first = createIntent(
-			IntentTypes.INSERT_TEXT,
+			IntentTypes.EDIT_TEXT,
 			{
 				syncId,
 				field,
-				offset: randInt( rng, textLength + 1 ),
-				text: ` ${ pick( rng, WORDS ) }`,
+				ops: textOps(
+					whole( randInt( rng, textLength + 1 ) ),
+					0,
+					` ${ pick( rng, WORDS ) }`
+				),
 			},
 			envelopeFor( client, { txnId } )
 		);
-		authorIntent( client, first );
+		view.emit( first );
 		const otherBlock = /** @type {EngineBlock} */ (
-			getBlock( client.doc, other )
+			getBlock( view.doc(), other )
 		);
 		const otherField = pick( rng, Object.keys( otherBlock.fields ) );
+		const otherText = otherBlock.fields[ otherField ].text;
 		const second = createIntent(
-			IntentTypes.INSERT_TEXT,
+			IntentTypes.EDIT_TEXT,
 			{
 				syncId: other,
 				field: otherField,
-				offset: randInt(
-					rng,
-					otherBlock.fields[ otherField ].text.length + 1
+				ops: textOps(
+					wholeCharacter(
+						otherText,
+						randInt( rng, otherText.length + 1 )
+					),
+					0,
+					` ${ pick( rng, WORDS ) }`
 				),
-				text: ` ${ pick( rng, WORDS ) }`,
 			},
 			envelopeFor( client, { txnId } )
 		);
-		authorIntent( client, second );
+		view.emit( second );
 		return [ first, second ];
 	}
 
 	if ( ! intent ) {
 		return [];
 	}
-	authorIntent( client, intent );
+	view.emit( intent );
 	return [ intent ];
 }
 
 /**
- * Full sync cycle: catch up (rebasing pending work), push the outbox, catch
- * up over the accepted entries. Returns the per-intent prediction report.
+ * Full sync cycle with an answer that comes at once: catch up, send every
+ * unsent edit, take the answer. Returns the per-intent prediction report.
  *
  * @param {IntentLogServer} server Server.
  * @param {ClientReplica}   client Client.
@@ -474,6 +564,30 @@ export function authorRandomIntent( client, rng, options = {} ) {
 export function syncClient( server, client ) {
 	return flushClient( server, client );
 }
+
+/**
+ * A group on its way: what was sent, and what the server made of it.
+ *
+ * @typedef {Object} Flight
+ * @property {IntentEnvelope[]}    batch        The group, as sent.
+ * @property {boolean}             ingested     Whether it reached the server.
+ * @property {boolean}             checked      Whether the forecast was
+ *                                              compared with the decision.
+ * @property {number}              headBefore   Rows the server held when it
+ *                                              decided.
+ * @property {number}              headAfter    Rows it held afterwards.
+ * @property {IntentDisposition[]} dispositions The server's decisions.
+ */
+
+/**
+ * The simulated editor of one client.
+ *
+ * @typedef {Object} EditorState
+ * @property {boolean}        behind Whether the editor has stopped
+ *                                   following the client's document.
+ * @property {EngineDocument} doc    The document the editor shows.
+ * @property {Flight|null}    flight The group on its way, if any.
+ */
 
 /**
  * Runs one seeded schedule.
@@ -489,9 +603,17 @@ export function syncClient( server, client ) {
  * @param {boolean}                 [options.propertyOps] Author entity
  *                                                        set_property intents
  *                                                        (opt-in: changes RNG
- *                                                        draws, so the
- *                                                        pre-entity vector
- *                                                        seeds keep it off).
+ *                                                        draws).
+ * @param {boolean}                 [options.calm]        Leave out what
+ *                                                        makes a schedule
+ *                                                        rough: every answer
+ *                                                        comes at once, a
+ *                                                        tab is caught up
+ *                                                        when it sends, rows
+ *                                                        arrive all together,
+ *                                                        and the editor never
+ *                                                        falls behind. The
+ *                                                        draws stay the same.
  * @param {IntentEnvelope[][]|null} [options.recorder]    Ingest transcript
  *                                                        recorder; every
  *                                                        serverIngestBatch
@@ -507,6 +629,7 @@ export function runSimulation( {
 	agentChance = 0.02,
 	propertyOps = false,
 	recorder = null,
+	calm = false,
 } ) {
 	const rng = mulberry32( seed );
 	const revision = { postId: 10, revisionId: 100 };
@@ -523,32 +646,166 @@ export function runSimulation( {
 	const authored = new Map();
 	/** @type {string[]} */
 	const violations = [];
-	/** @type {Map<string, LastFlush>} */
-	const lastFlush = new Map(); // actorId → { batch, dispositions }.
+	// Edits that came to nothing in their own tab, before they were sent.
+	/** @type {Map<string, string>} */
+	const droppedLocally = new Map();
+	/** @type {Map<ClientReplica, EditorState>} */
+	const editors = new Map(
+		clients.map( ( client ) => [
+			client,
+			{ behind: false, doc: client.doc, flight: null },
+		] )
+	);
+	/** @param {ClientReplica} client */
+	const editorOf = ( client ) =>
+		/** @type {EditorState} */ ( editors.get( client ) );
 
-	/** @param {PredictionRow[]} report */
-	const checkPredictions = ( report ) => {
-		for ( const row of report ) {
-			const predicted = JSON.stringify( row.predicted );
-			const actual = JSON.stringify( row.actual );
+	/** @param {ClientReplica} client */
+	const noteDropped = ( client ) => {
+		for ( const { intent, reason } of client.dropped ) {
+			droppedLocally.set( intent.intentId, reason );
+		}
+		client.dropped = [];
+	};
+
+	/**
+	 * The editor shows the client's document.
+	 *
+	 * @param {ClientReplica} client
+	 */
+	const show = ( client ) => {
+		setShown( client, client.cursor );
+		editorOf( client ).doc = client.doc;
+	};
+
+	/**
+	 * Compares the client's forecast for its sent group with what the
+	 * server decided. Called when the client holds exactly the rows the
+	 * server held when it decided.
+	 *
+	 * @param {ClientReplica} client
+	 * @param {Flight}        flight
+	 */
+	const checkForecast = ( client, flight ) => {
+		flight.checked = true;
+		flight.batch.forEach( ( intent, index ) => {
+			const predicted = JSON.stringify(
+				predictedDisposition( client, intent.intentId )
+			);
+			const actual = JSON.stringify( flight.dispositions[ index ] );
 			if ( predicted !== actual ) {
 				violations.push(
-					`${ row.intentId }: predicted ${ predicted }, server said ${ actual }`
+					`${ intent.intentId }: predicted ${ predicted }, server said ${ actual }`
 				);
 			}
+		} );
+	};
+
+	/**
+	 * Hands the client the rows up to a position, and the answers that
+	 * are due by then.
+	 *
+	 * @param {ClientReplica} client
+	 * @param {number}        upTo
+	 */
+	const deliver = ( client, upTo ) => {
+		const editor = editorOf( client );
+		/** @param {number} position */
+		const receiveTo = ( position ) => {
+			if ( position > client.cursor ) {
+				clientReceive(
+					client,
+					server.log.slice( client.cursor, position ),
+					client.cursor
+				);
+			}
+		};
+		const { flight } = editor;
+		if (
+			flight?.ingested &&
+			! flight.checked &&
+			upTo >= flight.headBefore
+		) {
+			receiveTo( flight.headBefore );
+			checkForecast( client, flight );
+		}
+		receiveTo( upTo );
+		if ( flight?.ingested && client.cursor >= flight.headAfter ) {
+			// Every row of the group is here. The members that got no
+			// row are answered now.
+			flight.batch.forEach( ( intent, index ) => {
+				clientSettle(
+					client,
+					intent.intentId,
+					flight.dispositions[ index ]
+				);
+			} );
+			editor.flight = null;
+		}
+		noteDropped( client );
+		if ( ! editor.behind ) {
+			show( client );
 		}
 	};
 
-	/** @param {ClientReplica} client */
-	const flush = ( client ) => {
-		const batch = [ ...client.outbox ];
-		const report = syncClient( server, client );
-		checkPredictions( report );
-		if ( batch.length > 0 ) {
-			lastFlush.set( client.actorId, {
-				batch,
-				dispositions: report.map( ( row ) => row.actual ),
-			} );
+	/**
+	 * The group on its way reaches the server (again, when it was there
+	 * before).
+	 *
+	 * @param {ClientReplica} client
+	 */
+	const arrive = ( client ) => {
+		const flight = /** @type {Flight} */ ( editorOf( client ).flight );
+		const headBefore = server.log.length;
+		const dispositions = serverIngestBatch( server, flight.batch );
+		if ( flight.ingested ) {
+			// At-least-once transport: the server must answer a repeat
+			// the same way and store nothing.
+			if ( server.log.length !== headBefore ) {
+				violations.push(
+					`${ client.actorId }: redelivery grew the log`
+				);
+			}
+			if (
+				JSON.stringify( dispositions ) !==
+				JSON.stringify( flight.dispositions )
+			) {
+				violations.push(
+					`${ client.actorId }: redelivery changed dispositions`
+				);
+			}
+			return;
+		}
+		flight.ingested = true;
+		flight.headBefore = headBefore;
+		flight.headAfter = server.log.length;
+		flight.dispositions = dispositions;
+		if ( client.cursor === headBefore ) {
+			checkForecast( client, flight );
+		}
+	};
+
+	/**
+	 * The client sends its unsent edits as one group.
+	 *
+	 * @param {ClientReplica} client
+	 * @param {boolean}       reaches Whether the request reaches the server.
+	 */
+	const send = ( client, reaches ) => {
+		const batch = takeToSend( client );
+		if ( batch.length === 0 ) {
+			return;
+		}
+		editorOf( client ).flight = {
+			batch,
+			ingested: false,
+			checked: false,
+			headBefore: 0,
+			headAfter: 0,
+			dispositions: [],
+		};
+		if ( reaches ) {
+			arrive( client );
 		}
 	};
 
@@ -580,66 +837,146 @@ export function runSimulation( {
 		}
 
 		const client = pick( rng, clients );
+		const editor = editorOf( client );
 		const action = rng();
-		if ( action < 0.06 ) {
+		if ( action < 0.05 ) {
 			client.online = ! client.online;
-		} else if ( action < 0.16 && client.online ) {
-			// Receive without sending: pending work rebases over the pull.
-			catchUp( server, client );
-		} else if ( action < 0.3 && client.online ) {
-			flush( client );
-		} else if ( action < 0.34 && lastFlush.has( client.actorId ) ) {
-			// At-least-once transport: redeliver the last flushed batch and
-			// hold the server to idempotency.
-			const { batch, dispositions } = /** @type {LastFlush} */ (
-				lastFlush.get( client.actorId )
-			);
-			const logLengthBefore = server.log.length;
-			const redelivered = serverIngestBatch( server, batch );
-			if ( server.log.length !== logLengthBefore ) {
-				violations.push(
-					`${ client.actorId }: redelivery grew the log`
-				);
+		} else if ( action < 0.09 ) {
+			// The editor stops following the client's document, or
+			// catches up with it.
+			editor.behind = ! calm && ! editor.behind;
+			if ( ! editor.behind ) {
+				show( client );
 			}
-			if (
-				JSON.stringify( redelivered ) !== JSON.stringify( dispositions )
-			) {
-				violations.push(
-					`${ client.actorId }: redelivery changed dispositions`
-				);
+		} else if ( action < 0.2 && client.online ) {
+			// Receive without sending, a few rows or all of them.
+			const waiting = server.log.length - client.cursor;
+			if ( waiting > 0 ) {
+				const some =
+					rng() < 0.5 ? waiting : 1 + randInt( rng, waiting );
+				deliver( client, client.cursor + ( calm ? waiting : some ) );
 			}
+		} else if ( action < 0.32 && client.online ) {
+			if ( editor.flight ) {
+				// The group is sent again: its request or its answer
+				// was lost.
+				arrive( client );
+				if ( rng() < 0.7 ) {
+					deliver( client, server.log.length );
+				}
+			} else {
+				// Usually a tab is caught up when it sends. Sometimes
+				// rows are still on their way to it.
+				const [ caughtUp, reaches, answered ] = [
+					rng() < 0.7,
+					rng() < 0.85,
+					rng() < 0.6,
+				];
+				if ( caughtUp || calm ) {
+					deliver( client, server.log.length );
+				}
+				send( client, reaches || calm );
+				if (
+					editorOf( client ).flight?.ingested &&
+					( answered || calm )
+				) {
+					deliver( client, server.log.length );
+				}
+			}
+		} else if ( editor.behind ) {
+			// Typing in an editor that is behind: the edit is made on
+			// the document the editor shows.
+			/** @type {IntentEnvelope[]} */
+			const made = [];
+			authorRandomIntent( client, rng, {
+				propertyOps,
+				view: {
+					doc: () => editor.doc,
+					emit: ( intent ) => {
+						made.push( intent );
+						editor.doc = applyIntent( editor.doc, intent ).doc;
+					},
+				},
+			} );
+			for ( const intent of made ) {
+				authored.set( intent.intentId, intent );
+			}
+			authorShown( client, made );
+			noteDropped( client );
 		} else {
 			for ( const intent of authorRandomIntent( client, rng, {
 				propertyOps,
 			} ) ) {
 				authored.set( intent.intentId, intent );
 			}
+			editor.doc = client.doc;
 		}
 	}
 
 	// Drain: everyone reconnects and syncs until quiescent.
 	for ( const client of clients ) {
 		client.online = true;
-		flush( client );
+		editorOf( client ).behind = false;
+		show( client );
+	}
+	for ( let round = 0; round < 20; round++ ) {
+		let busy = false;
+		for ( const client of clients ) {
+			if ( editorOf( client ).flight ) {
+				arrive( client );
+			}
+			deliver( client, server.log.length );
+			if ( client.outbox.length > 0 ) {
+				busy = true;
+				send( client, true );
+				deliver( client, server.log.length );
+			}
+		}
+		if ( ! busy ) {
+			break;
+		}
 	}
 	for ( const client of clients ) {
-		catchUp( server, client );
+		deliver( client, server.log.length );
+		if ( client.outbox.length > 0 || client.sent ) {
+			violations.push( `${ client.actorId }: edits left unanswered` );
+		}
 	}
 
 	const finalDoc = serverDocAt( server, server.log.length );
-	violations.push( ...checkOracles( server, clients, authored, finalDoc ) );
-	return { server, clients, authored, finalDoc, violations };
+	violations.push(
+		...checkOracles( server, clients, authored, finalDoc, droppedLocally )
+	);
+	return { server, clients, authored, finalDoc, violations, droppedLocally };
 }
 
 /**
- * @param {string} text     Source text.
- * @param {number} start    Splice start.
- * @param {number} end      Splice end.
- * @param {string} inserted Replacement.
- * @return {string} Spliced text.
+ * The text after a list of steps, worked out here with plain string
+ * operations: independent of the reducer and of the Delta library.
+ *
+ * @param {string}                         text Text before.
+ * @param {Array<Record<string, unknown>>} ops  Steps.
+ * @return {string|null} Text after, or null when the steps do not fit.
  */
-const spliced = ( text, start, end, inserted ) =>
-	text.slice( 0, start ) + inserted + text.slice( end );
+function textAfterOps( text, ops ) {
+	let at = 0;
+	let out = '';
+	for ( const op of ops ) {
+		if ( typeof op.insert === 'string' ) {
+			out += op.insert;
+			continue;
+		}
+		const length = Number( op.retain ?? op.delete );
+		if ( at + length > text.length ) {
+			return null;
+		}
+		if ( op.retain !== undefined ) {
+			out += text.slice( at, at + length );
+		}
+		at += length;
+	}
+	return out + text.slice( at );
+}
 
 /**
  * Mechanical intention check for one applied log entry: the documented
@@ -654,52 +991,16 @@ const spliced = ( text, start, end, inserted ) =>
  */
 export function verifyEffect( before, after, entry ) {
 	if ( entry.textSlices ) {
-		if ( entry.type === IntentTypes.FORMAT_TEXT ) {
-			for ( const payload of entry.textSlices ) {
-				const violation = verifyEffect( before, after, {
-					...entry,
-					textSlices: undefined,
-					payload,
-				} );
-				if ( violation ) {
-					return violation;
-				}
-			}
-			return null;
-		}
-		// Compute the expected text directly from the selected intervals,
-		// independently of the reducer and its slice application helper.
-		/** @type {Map<string, { syncId: string, field: string, ranges: {start: number, end: number}[] }>} */
-		const targets = new Map();
+		// Each part touches its own block and field, so each is checked
+		// by itself.
 		for ( const payload of entry.textSlices ) {
-			const syncId = String( payload.syncId );
-			const field = String( payload.field );
-			const key = JSON.stringify( [ syncId, field ] );
-			const target = targets.get( key ) ?? { syncId, field, ranges: [] };
-			target.ranges.push( {
-				start: Number( payload.start ),
-				end: Number( payload.end ),
+			const violation = verifyEffect( before, after, {
+				...entry,
+				textSlices: undefined,
+				payload,
 			} );
-			targets.set( key, target );
-		}
-		for ( const { syncId, field, ranges } of targets.values() ) {
-			const source = getBlock( before, syncId )?.fields[ field ]?.text;
-			const actual = getBlock( after, syncId )?.fields[ field ]?.text;
-			if ( source === undefined || actual === undefined ) {
-				return `${ entry.intentId }: slice target missing`;
-			}
-			const expected = source
-				.split( '' )
-				.filter(
-					( _, offset ) =>
-						! ranges.some(
-							( range ) =>
-								range.start <= offset && offset < range.end
-						)
-				)
-				.join( '' );
-			if ( actual !== expected ) {
-				return `${ entry.intentId }: slice deletion mismatch`;
+			if ( violation ) {
+				return violation;
 			}
 		}
 		return null;
@@ -835,25 +1136,15 @@ export function verifyEffect( before, after, entry ) {
 			}
 			return null;
 		}
-		case IntentTypes.INSERT_TEXT: {
+		case IntentTypes.EDIT_TEXT: {
 			const source = fieldOf( blockBefore( payload.syncId ) );
 			const field = fieldOf( blockAfter( payload.syncId ) );
-			const offset = Math.min( payload.offset, source.text.length );
-			if (
-				field.text !==
-				spliced( source.text, offset, offset, payload.text )
-			) {
-				return fail( 'inserted text not at its offset' );
+			const expected = textAfterOps( source.text, payload.ops );
+			if ( expected === null ) {
+				return fail( 'steps reach past the end of the text' );
 			}
-			return null;
-		}
-		case IntentTypes.DELETE_TEXT: {
-			const source = fieldOf( blockBefore( payload.syncId ) );
-			const field = fieldOf( blockAfter( payload.syncId ) );
-			const start = Math.min( payload.start, source.text.length );
-			const end = Math.min( payload.end, source.text.length );
-			if ( field.text !== spliced( source.text, start, end, '' ) ) {
-				return fail( 'deleted range not removed' );
+			if ( field.text !== expected ) {
+				return fail( 'text steps not applied in place' );
 			}
 			return null;
 		}
@@ -879,18 +1170,6 @@ export function verifyEffect( before, after, entry ) {
 			);
 			return lingering ? fail( 'format not removed from range' ) : null;
 		}
-		case IntentTypes.REPLACE_TEXT: {
-			const source = fieldOf( blockBefore( payload.syncId ) );
-			const field = fieldOf( blockAfter( payload.syncId ) );
-			const start = Math.min( payload.start, source.text.length );
-			const end = Math.min( payload.end, source.text.length );
-			if (
-				field.text !== spliced( source.text, start, end, payload.text )
-			) {
-				return fail( 'replacement not in place' );
-			}
-			return null;
-		}
 		case IntentTypes.REPLACE_ATTR_CONTENT: {
 			const block = blockAfter( payload.syncId );
 			const field = fieldOf( block );
@@ -913,13 +1192,23 @@ export function verifyEffect( before, after, entry ) {
  * (Prediction and idempotency are checked inline during the run; this
  * covers the end-state properties.)
  *
- * @param {IntentLogServer}             server   Server.
- * @param {ClientReplica[]}             clients  Clients (drained).
- * @param {Map<string, IntentEnvelope>} authored All authored intents by intentId.
- * @param {EngineDocument}              finalDoc Fresh replay of the full log.
+ * @param {IntentLogServer}             server    Server.
+ * @param {ClientReplica[]}             clients   Clients (drained).
+ * @param {Map<string, IntentEnvelope>} authored  All authored intents by intentId.
+ * @param {EngineDocument}              finalDoc  Fresh replay of the full log.
+ * @param {Map<string, string>}         [dropped] Edits that came to nothing
+ *                                                in their own tab before
+ *                                                they were sent, with the
+ *                                                reason.
  * @return {string[]} Violations.
  */
-export function checkOracles( server, clients, authored, finalDoc ) {
+export function checkOracles(
+	server,
+	clients,
+	authored,
+	finalDoc,
+	dropped = new Map()
+) {
 	/** @type {string[]} */
 	const violations = [];
 	const finalJson = canonicalJson( finalDoc );
@@ -946,7 +1235,11 @@ export function checkOracles( server, clients, authored, finalDoc ) {
 	for ( const [ intentId ] of authored ) {
 		const disposition = server.dispositions.get( intentId );
 		if ( ! disposition ) {
-			violations.push( `${ intentId }: no disposition (work lost)` );
+			// The tab's own answer counts: the edit had nothing left to
+			// do by the time it could be sent.
+			if ( ! dropped.has( intentId ) ) {
+				violations.push( `${ intentId }: no disposition (work lost)` );
+			}
 			continue;
 		}
 		if (

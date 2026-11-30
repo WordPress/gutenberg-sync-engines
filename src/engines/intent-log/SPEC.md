@@ -5,8 +5,10 @@ identical in JavaScript and PHP (`includes/engines/intent-log/`), checked
 against shared JSON test vectors, and changed only in both at once. It began as a prototype (branch
 `chriszarate/investigate-rtc-arch`, continued on
 `chriszarate/try-intent-log`), and this spec keeps that vocabulary. It is
-a standalone, dependency-free library: the modules run under Node with no
-build step, and the plugin bundle imports them.
+a standalone library with one dependency: the Delta library (`quill-delta`
+in JavaScript, its port `delta-php` in PHP), which only `text-ops.js` and
+its PHP twin import. The modules run under Node with no build step, and the
+plugin bundle imports them.
 
 ## Purpose
 
@@ -87,11 +89,11 @@ acceptance is a separately attributed event (dual attribution: suggested by X,
 accepted by Y). Capability checks bind to the accepter and to exactly the
 reviewed (hash-pinned) intents.
 
-## Intent vocabulary (14 types)
+## Intent vocabulary (12 types)
 
 Design principles: identity-addressed (never position-addressed); closed
 vocabulary with explicit lifecycle ops (split/merge are first-class, never
-delete+insert); invertible (destructive ops carry removed content); atomic
+delete+insert); invertible from the document before the edit; atomic
 groups via `txnId`.
 
 Map family:
@@ -120,12 +122,36 @@ Structure family:
 - `merge_blocks { survivorId, absorbedId, field, joinOffset }`
 - `transform_block { syncId, newBlockType, attrMap }` (1:1 only)
 
-Text family (offsets valid at `baseSeq`; code units):
+Text family (positions count UTF-16 code units):
 
-- `insert_text { syncId, field, offset, text }`
-- `delete_text { syncId, field, start, end, removedText }`
+- `edit_text { syncId, field, ops }`: every insert, delete and rewrite.
+  `ops` is a list of Delta steps over the field's text: keep N units,
+  insert a string, delete N units.
 - `format_text { syncId, field, start, end, format, on }`
-- `replace_text { syncId, field, start, end, removedText, text }` (atomic delete+insert)
+
+```js
+// "The quick fox": add "brown " before "fox".
+{ syncId: 'p1', field: 'content', ops: [ { retain: 10 }, { insert: 'brown ' } ] }
+
+// Select "quick" and type "fast" (a rewrite).
+{ syncId: 'p1', field: 'content', ops: [ { retain: 4 }, { insert: 'fast' }, { delete: 5 } ] }
+```
+
+The steps are in the one form the library itself writes (`isValid` in
+`text-ops.js`): no empty step, no two steps of one kind in a row, an insert
+before the delete it replaces, no keep at the end. An inserted string holds
+only whole characters. One edit can hold several changes: an edit that was
+adjusted around someone's insert in the middle of a deleted range becomes
+two deletes with a kept stretch between them.
+
+Steps that do not fit the text they meet change nothing, and the edit is
+voided: `out-of-range` when they reach past the end, `splits-character`
+when a cut falls inside one character that takes two units (an emoji). The
+PHP library throws for such a cut where JavaScript does not, so both sides
+refuse it before the library sees it (`misfit`).
+
+A rewrite removes first and inserts second, so the format ranges come out
+as they always did: text that replaces the end of a bold word is not bold.
 
 Coarse family (server-agent decomposer fallback; escalation storm by design —
 its measured cost enforces decomposer granularity):
@@ -141,9 +167,9 @@ citation). Every text-coordinate-bearing intent names its `field`
 always carries it explicitly). Consequences:
 
 - **Conflict granularity is per field.** Concurrent edits to different
-  fields of the same block never conflict — not in rebase transforms, not
-  in the frame rules (frame keys are `syncId::field`; a whole-block key
-  covers all of a block's fields, used when a merge consumes a block).
+  fields of the same block never conflict, and an edit follows a set-aside
+  edit only within one field (the keys are `syncId::field`; a whole-block
+  key covers all of a block's fields, used when a merge consumes a block).
 - **Split** divides only the split field; the block's other fields stay
   whole on the head, and the tail carries only the split field (matches
   editor split semantics). Concurrent edits to other fields ride through
@@ -159,72 +185,119 @@ always carries it explicitly). Consequences:
 Proposal-lane operations (propose/accept/reject) are NOT document intents;
 a proposal is a parked bundle of the above plus review state.
 
-## Rebase (one-sided transform)
+## Combining two edits (`adjustPair`)
 
-Because the server assigns a total order, the only required property is
-one-sided (no OT/TP2): rebasing a client's pending intents over the acked
-slice `(baseSeq, head]` and appending them yields the server's document.
+The server assigns one order to all edits. An edit that was made without
+seeing a row the server already stored has to be adjusted around that row.
+One function does that for one pair, in both directions:
 
-Same-actor rule: intents are authored sequentially per actor against local
-state that already includes that actor's earlier intents, so rebase skips
-transforming over priors from the same actor (both shifts and escalation).
-Prototype assumes one active session per actor.
+```js
+adjustPair( mine, theirs, getDoc )
+// → { mine:   my edit as it applies after theirs, or why it does not,
+//     theirs: their edit as it looks after mine }
+```
 
-**Soundness limit of the one-sided transform (frame rules).** The same-actor
-rule makes a pending intent's text offsets valid only in its author's local
-frame: base state plus the author's OWN earlier pending edits. Transforming
-such an intent over another actor's edit compares offsets across mismatched
-frames — reconciling both shifts would require a two-sided OT with TP-1
-obligations. The engine does not attempt that. Instead it tracks, per batch
-and per block, whether the author's local text frame has diverged from the
-server's, and escalates coordinates it cannot express (rules 5 and 6 below).
-Under the decided policy this is the correct trade: silently misplacing text
-is worse than asking for review. The `frame-conflict` regression test in
-`tests/js/engines/intent-log/client.test.js` pins the misplacement this
-prevents.
+Both edits were made on the same document. The server accepted `theirs`
+first.
+
+- **Two text edits in one field.** `overlaps` decides whether they go to
+  review (see the rules below). If not, the Delta library moves each around
+  the other (`adjust`). Two inserts at one place keep the order the server
+  accepted them in.
+- **A split point, a format range, a merge's join position** against a text
+  edit: moved with `movePosition`.
+- **A text edit against a split or a merge** of its block: cut at the split
+  point (`splitAt`), or moved by the join position.
+- **Blocks, settings, post fields:** the rules written out in `mineAfter`.
+
+"Their edit after mine" is never applied to a document. It only moves the
+positions of whatever the same author made after `mine`. Where their row
+cannot be expressed on my document, a stand-in with the same effect on
+positions takes its place (a block joined onto a block I removed counts as
+removed).
+
+A merge row is read with the join position the reducer really used and the
+length of the absorbed text (`pinMerge`), so text on either side of the
+join can be followed.
+
+All text position math is in `text-ops.js`. Nothing else imports the
+library.
 
 ## The batch planner (shared client/server core)
 
-`planBatch( units, log, docAt )` in `rebase.js` is a pure function that
-plans one client's batch against a log: frame checks, rebase, rule-4 unit
-settlement, and the apply phase. The server commits a plan at ingest; a
-caught-up client runs the SAME function over its verbatim log copy to
-predict dispositions and build its optimistic document. Prediction parity is
-therefore by construction, and the simulator's prediction oracle guards the
-construction (any server-only state or client-side shortcut surfaces as a
-mismatch). The PHP twin must mirror exactly this function.
+`planBatch( units, log, docAt, firstSeq )` in `rebase.js` is a pure function
+that plans one tab's batch against a log. For the batch's edits (mine) and
+the rows stored after the batch's position (theirs):
 
-Client model (`client.js`): a replica keeps `log` (observed prefix),
-`baseDoc` (acked state), and `outbox` (pending intents exactly as authored —
-the server always receives originals and re-derives transforms itself). On
-every catch-up it replans; escalated/voided pending intents drop out of the
-optimistic document but stay in the outbox so the server records their
-dispositions and files proposals.
+```
+for each of my edits, in order:
+    for each of their rows, in order:
+        adjust the pair
+        keep my adjusted edit for the next row
+        keep their adjusted row for my next edit
+```
 
-Settlement positions (`atSeq`): every non-clean outcome carries the log
-index of the entry that settled it (a proposal carries it as `atSeq`). A
-well-behaved client observes that entry, drops the effect locally, and
-re-authors on a clean frame — so phantom state only poisons intents whose
-`baseSeq` predates the settlement (rule 6), and a rule-4 unit settles at
-the EARLIEST trigger among its members (any other choice would depend on
-how entries were batched during delivery).
+Each edit of a batch was made on the document at its `baseSeq` plus the
+batch's earlier edits. So their rows are moved past each of my edits before
+my next edit meets them. Every row after the position is adjusted around,
+whoever wrote it.
 
-Phantoms persist ACROSS batches (`seedFrameState`): `planBatch` takes an
-optional starting frame state, and both servers (`serverIngestBatch`, the
-PHP engine) seed it from the actor's earlier proposals, as does the client
-replica from its own parked rows (`client.parked`). A live editor cannot
-always drop a set-aside effect mid-burst (pushing into the editor would eat
-the next keystrokes), so its later edits keep counting the set-aside text
-and keep their old `baseSeq`; seeding makes rule 6 settle them as
-dependents in every later request instead of accepting them at offsets the
-server's text does not have. The scoping is unchanged, so an intent
-authored after its author observed the clash is clean, and an applied own
-write authored after a phantom's settlement clears that phantom from the
-key (`recordFrameOutcome`): the author re-authored on a clean frame, so a
-later reader of the key is checked for rule 5 against it. A phantom
-settled below a replica's retained window can poison nothing it may still
-author and is dropped (`trimClientLog`). Security holds (the server-side
-`requires-approval` policy) are not frame phantoms and never seed.
+The server commits a plan at ingest. A tab runs the SAME function over its
+copy of the log to forecast what the server will decide for the group it
+sent. The two agree by construction, and the simulator checks the forecast
+against the decision on every send. The PHP twin must mirror exactly this
+function.
+
+Settlement positions (`atSeq`): every set-aside edit carries the log index
+of the row that settled it. A unit (edits sharing a `txnId`) settles at the
+EARLIEST trigger among its members, and its walk is undone: their rows stay
+as they were before the unit.
+
+A review item carries the edit as its author sent it. A reviewer is shown
+what the author saw.
+
+### The tab (`client.js`)
+
+A tab keeps `log` (the rows it has received), `baseDoc` (the confirmed
+document), and `outbox` (every edit the server has not answered).
+
+- **One group at a time.** `takeToSend` hands over a group of edits and
+  nothing more until every edit of that group is answered. Each edit is
+  stamped with the tab's position when it is sent.
+- **The sent group stays as sent.** The tab forecasts its outcome with
+  `planBatch` each time rows arrive, until the first answer is in.
+- **Unsent edits are adjusted when a row arrives** (`clientReceive`), in
+  place, with `adjustPair`. When their turn comes they count only on rows
+  the tab has seen and on the edits sent with them.
+- **The set-aside mark.** An unsent edit can clash with a row the tab
+  already has. The server will never see that clash, because the edit is
+  sent with a position after that row. So the tab decides it, and says so:
+
+  ```js
+  { type: 'edit_text', payload: { … }, baseSeq: 41,
+    setAside: { reason: 'position-in-deleted-range', atSeq: 41 } }
+  ```
+
+  The server stores such an edit as a review item and does not combine it
+  (`isValidSetAside` checks the mark). A tab can only use the mark to keep
+  its own edit out of the document. The same mark, with the reason
+  `dependent-on-escalated`, covers typing that continues on top of a
+  set-aside edit while the editor still shows it.
+- **An editor that is behind.** `unshown` holds the rows the editor has not
+  shown yet, each as it applies on top of what the editor shows. An edit
+  that comes from the editor is adjusted around them before it joins the
+  list (`authorShown`). The caret is moved through the same rows when they
+  are shown.
+- **An edit worked out on an older stored document** (the reverse of an
+  edit, for undo) is moved past everything since (`authorAt`). It is
+  combined with the tab's own later edits without review: undo reverses the
+  newest edit first, so those cancel out along the way.
+
+The safety check for the send rule is `followsOwnRow`: a fresh edit that
+names a position with a row by the same tab after it was sent too early,
+and the server refuses it as `stale-base`. The tab then builds its work
+again from what its editor shows. Script saves are exempt: a save is not
+made on top of the script's own earlier edits.
 
 ## Escalation rules (complete list)
 
@@ -232,48 +305,58 @@ An intent escalates to the proposal lane iff:
 
 1. `target-deleted` — its target block (or required ancestor) was deleted by
    another actor.
-2. Its text position/range intersects another actor's concurrent destructive
-   edit in the SAME block field — intersection, not adjacency
-   (`position-in-deleted-range`, `concurrent-insert-in-range`,
-   `concurrent-replace-overlap`, `range-crosses-split`, `content-replaced`
-   for the coarse family, and `merge-dropped-field` when a concurrent merge
-   dropped the field the intent addresses).
+2. Its text overlaps another actor's text edit in the SAME block field.
+   Overlap is measured on the text both started from, and touching at an
+   edge is not overlap (`overlaps` in `text-ops.js`):
+   - my insert strictly inside a range they removed
+     (`position-in-deleted-range`; also a split point inside removed text);
+   - their insert strictly inside a range I remove
+     (`concurrent-insert-in-range`);
+   - two ranges that share text, when either side also inserts, a rewrite
+     (`concurrent-replace-overlap`);
+   - a rewrite across their split (`range-crosses-split`);
+   - `content-replaced` for the coarse family, and `merge-dropped-field`
+     when a concurrent merge dropped the field the intent addresses.
+
+   | Alice | Bob | Outcome |
+   |---|---|---|
+   | Types at one end | Types at the other end | Merge |
+   | Types at the same spot | Types at the same spot | Merge, in server order |
+   | Types inside a range | Deletes that range | Review |
+   | Deletes a range | Deletes an overlapping range | Merge |
+   | Rewrites a word | Deletes a range that holds it | Review |
+   | Rewrites a word | Rewrites the same word, or a range that holds it | Review |
+   | Types inside a range | Rewrites that range | Review |
+
+   The library could merge more of these rows. Loosening the rule is a
+   change to `overlaps` and its tests, in both languages.
 3. `attr-conflict` — it is a map write whose `observedVersion` lost the
    versioned-register race on the same key to another actor.
    `property-conflict` is the entity analog: a `set_property` racing another
    actor's write to the same property name.
 4. It shares a `txnId` with an intent that escalated (settled as a unit at
    the earliest member trigger).
-5. `frame-conflict` — its text coordinates read a block FIELD that BOTH an
-   earlier own applied intent and another actor's concurrent intent have
-   written (one-sided transform cannot reconcile the frames). Includes the
-   intra-unit case where the own write is an earlier member of the same txn.
-   Field-scoped: a remote write to a different field of the same block does
-   not conflict. The clash sets aside the whole burst: the author's writes
-   to that field accepted earlier in the SAME batch escalate beside it
-   (same reason, same settling position; the planner runs again with them
-   set aside), so the document never gains the first keystroke of a word
-   whose rest went to review. Writes accepted by an earlier request stay.
-6. `dependent-on-escalated` — it depends on an earlier own intent that did
-   not apply: it reads a frame containing a phantom write, or addresses a
-   block only a phantom intent created. Scoped by `baseSeq`: intents
-   authored after the author observed the settling entry are clean. Holds
-   across batches: the planner starts from the actor's earlier proposals
-   (`seedFrameState`), so a typist's later keystrokes park beside a
-   set-aside one until their editor observes the clash.
+5. `dependent-on-escalated` — it follows one of its author's set-aside
+   edits: it reads a field that edit wrote, or needs a block that edit
+   created. It was made on text the document does not have. Decided inside
+   one batch by the server, and by the author's tab for an edit it has not
+   sent (the set-aside mark). Nothing is remembered between requests.
 
 Everything else auto-merges. Formats avoid POSITIONAL escalation (a format
-range crossing a concurrent split follows both halves; format frames may
-drift — cosmetic, recoverable), but a format over content a concurrent
-replace-class prior rewrote still escalates with that prior's reason — the
-content under the range is gone, not merely shifted. Moves never conflict
-with content edits (identity addressing). Idempotent convergence voids
-rather than escalating: deleting the same content twice (`already-deleted`),
-removing an already-removed block (`already-removed`), and merging an
-already-merged pair (`already-merged`) are clean voids, not conflicts. A
-concurrent merge into a DIFFERENT survivor, or any other identity-addressed
-intent on a merge-absorbed block, escalates (`target-deleted`): the
-absorption must never silently swallow another actor's work.
+range crossing a concurrent split follows both halves; a format made on top
+of a set-aside edit may land a little off — cosmetic, recoverable), but a
+format over content a concurrent whole-field rewrite replaced still
+escalates with that reason — the content under the range is gone, not
+merely shifted. Moves never conflict with content edits (identity
+addressing). Idempotent convergence voids rather than escalating: deleting
+the same content twice (`already-deleted`), removing an already-removed
+block (`already-removed`), and merging an already-merged pair
+(`already-merged`) are clean voids, not conflicts. A concurrent merge of a
+block into a DIFFERENT survivor, or any other identity-addressed intent on a
+merge-absorbed block, escalates (`target-deleted`): the absorption must
+never silently swallow another actor's work. A merge onto a block whose
+field someone split in the meantime joins the text onto the new block,
+where the end of that text now is.
 
 `ESCALATION_REASONS` in `rebase.js` is the closed set of reasons; the
 escalation-soundness oracle rejects anything else.
@@ -326,16 +409,22 @@ resolutions and server-emitted update types from clients remain 400s.
 Checked by the deterministic simulator after every seeded schedule
 (`node tests/tools/sweep.js` for the long-running version):
 
+The schedule models what production does: an answer that arrives late or
+never, a group sent again, rows that arrive a few at a time, an editor that
+is behind the rows its tab has received, and emoji in the text.
+
 - **Convergence**: after all outboxes drain, every client's acked AND
   optimistic documents equal a fresh replay of the server log.
-- **Prediction parity**: at every flush, the client's predicted disposition
-  for every pending intent — computed by running the shared planner over its
-  own log copy — exactly equals the server's disposition (status and
-  reason). This exercises client-side rebase as a client operation and makes
-  the convergence oracle non-tautological.
-- **Intent accounting** ("never lose work", mechanical): every submitted
+- **Prediction parity**: for every group a tab sends, the tab's forecast
+  for each edit — computed by running the shared planner over its own log
+  copy, once it holds the rows the server held when it decided — exactly
+  equals the server's disposition (status and reason). This makes the
+  convergence oracle non-tautological.
+- **Intent accounting** ("never lose work", mechanical): every authored
   intent has exactly one terminal disposition — applied, escalated (present
-  in proposal lane), or voided (recorded reason). No disposition = failure.
+  in proposal lane), or voided (recorded reason). An edit that came to
+  nothing in its own tab before it was sent (it removed text someone else
+  had removed) is voided there. No disposition = failure.
 - **Effect verification**: for every applied log entry, the documented
   effect of its (transformed) payload is visible in the document at its log
   position (`verifyEffect` in `tests/js/engines/intent-log/simulator.js`) — "applied" means
@@ -358,39 +447,39 @@ exact merge semantics for the cases a human would reason about.
 
 ## Measured escalation profile
 
-The reference sweep (60 seeds × 400 steps × 3 clients, ~17k intents) lands
-at ≈67% applied / ≈31% escalated / ≈2% voided. About half the escalations
-are `dependent-on-escalated`: the simulator keeps editing a conflicted block
-while offline, and each subsequent same-block edit rides its predecessor
-into review — one conflict parks its whole dependent chain, which is the
-policy-correct behavior ("review what isn't clean") but makes proposal-lane
-BUNDLING (grouping a chain into one reviewable proposal) a design
-requirement, not a nicety. The schedule is adversarial (3 actors
-concurrently editing 5 blocks with frequent offline windows); real-document
-escalation rates need the divergence fixtures from the benchmark plan.
+The reference sweep (60 seeds × 400 steps × 3 clients, ~20k intents) lands
+at ≈62% applied / ≈37% escalated. With the rough parts of the schedule
+left out (`calm`: answers at once, no partial deliveries, no behind editor)
+it is ≈67% / ≈32%. About half the escalations are `dependent-on-escalated`:
+the simulator keeps editing a conflicted block while offline, and each
+subsequent same-block edit rides its predecessor into review. The roots are
+a server agent that overwrites whole fields, removed blocks, and settings
+that two people change. The schedule is adversarial (3 actors concurrently
+editing 5 blocks with frequent offline windows, random positions).
+
+Typing is another matter. Two or three people typing at different places
+in ONE paragraph, with sends and answers interleaved at random: no
+keystroke goes to review, and every letter lands in place.
 
 ## Known simplifications in this prototype
 
 - Format spans are kept unnormalized (overlapping same-type spans allowed).
 - Ordering uses ordered child arrays (the log is totally ordered); the
   fractional-index representation for the map layer is deferred.
-- A `replace_text` range crossing a concurrent split still requires review.
-  Formatting and deletion carry all affected text slices in one edit.
-- Format ranges are exempt from frame rules 5/6: under a frame conflict a
-  format span may land shifted (cosmetic drift, recoverable), by design.
-- `removedText`/inversion payloads are carried but not updated by transforms
-  and undo is not implemented; effect verification derives expectations from
-  the document, not from `removedText`.
-- The client replans its full outbox against its log copy on every catch-up
-  (O(pending × slice)); production needs incremental planning or bounded
-  outboxes, without changing planner semantics.
+- A rewrite across a concurrent split still requires review. Formatting
+  and deletion carry all affected parts in one edit.
+- A format range is not sent to review for following a set-aside edit:
+  it may land shifted (cosmetic drift, recoverable), by design.
+- A few rare chains of merges and splits by several people at once still
+  leave an edit that the document cannot take (`missing-target`,
+  `out-of-range`): about one edit in ten thousand in the adversarial
+  sweep. Such an edit is voided, not misplaced.
 - Code-unit convention: PINNED as UTF-16 code units in both languages. JS
-  strings are UTF-16 natively; the PHP twin slices via UTF-16LE conversion
-  (`WP_Intent_Log_Document::text_length`/`text_slice`), and the frozen
-  vectors carry multibyte BMP content so a byte-offset implementation
-  cannot pass. Remaining edge: an offset landing INSIDE a surrogate pair
-  (astral characters) is not yet pinned cross-language; vector content
-  deliberately stays within the BMP.
+  strings are UTF-16 natively; the PHP twin counts and slices with the
+  Delta port's UTF-16 helpers, and the frozen vectors carry multibyte BMP
+  content and emoji so a byte-offset implementation cannot pass. A text
+  edit whose cut lands INSIDE a surrogate pair is refused on both sides
+  (`splits-character`), and the vectors pin that.
 
 ## Rich-text codec
 
@@ -408,7 +497,7 @@ bridge derives `split_block`/`merge_blocks` from identity + concatenation
 signals and `format_text` from span diffs — the engine's split/merge and
 format semantics are reachable from real typing.
 
-## Text slices across splits (protocol 2)
+## Text slices across splits
 
 This adapts the [text instance concept described by Notion](https://www.notion.com/blog/how-notion-handles-concurrent-editing-with-crdts)
 to our server-ordered, bounded-history model.
@@ -423,15 +512,16 @@ For the supported history window, persistent instance metadata adds no needed
 position information: the log already supplies it. We therefore keep the
 document format unchanged. Longer offline recovery would need a new design.
 
-Accepted `format_text` and `delete_text` rows may carry `textSlices`, an array
-of full payloads in the same coordinate frame. The outer payload retains the
-range from before its first division into slices; only the slices drive replay.
-There is one envelope, ID, attribution, disposition,
-and cancellation. Clients cannot submit this server-generated field. Replay
-and prediction expand the slices; ranges in the same field apply from right
-to left, so deleting one does not shift a later range. A conflict in any slice
-holds back the original edit. Slices already deleted by a concurrent deletion
-can disappear; a removed block or replaced field remains a conflict.
+Accepted `format_text` and `edit_text` rows may carry `textSlices`, an array
+of full payloads, one part per block and field. The outer payload stays as
+it was before the edit was first divided; only the parts drive replay.
+There is one envelope, ID, attribution, disposition, and cancellation.
+Clients cannot submit this server-generated field. Each part touches its
+own field, so the order of the parts does not change the result. When a
+later merge brings two parts of a text edit into one field, they become
+one part again. A conflict in any part holds back the whole edit. Parts
+already deleted by a concurrent deletion can disappear; a removed block or
+replaced field remains a conflict.
 
 Formatting reaches both halves. Deletion preserves the split and retains the
 existing concurrent-insertion conflict rule. Replacement across a split still

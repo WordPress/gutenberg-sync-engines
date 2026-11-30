@@ -9,7 +9,8 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 
 	/**
 	 * The intent-log engine's document model and deterministic reducer — the
-	 * PHP twin of `src/engines/intent-log/document.js` and `reducer.js`.
+	 * PHP twin of `src/engines/intent-log/document.js`, `reducer.js` and
+	 * `text-slices.js`. Text steps are applied by WP_Intent_Log_Text_Ops.
 	 *
 	 * A document is `array( 'root' => block[] )`; a block is an associative
 	 * array with syncId, blockType, attrs, attrVersions, fields (name =>
@@ -30,10 +31,14 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 	 */
 	class WP_Intent_Log_Document {
 		/**
-		 * Expand one accepted text edit in right-to-left application order.
+		 * The parts of one edit that a split divided, as plain edits, in
+		 * stored order. Each part touches its own block and field, so the
+		 * order does not change the result.
 		 *
-		 * @param array $intent Accepted intent.
-		 * @return array Plain intents sharing the envelope.
+		 * @since 7.2.0
+		 *
+		 * @param array $intent Accepted or predicted intent.
+		 * @return array Plain intents sharing the original envelope.
 		 */
 		public static function text_slice_intents( array $intent ): array {
 			if ( ! isset( $intent['textSlices'] ) ) {
@@ -41,25 +46,58 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 			}
 			$slices = $intent['textSlices'];
 			unset( $intent['textSlices'] );
-			$groups = array();
-			foreach ( $slices as $payload ) {
-				// Length-prefixing keeps arbitrary field names distinct.
-				$key              = strlen( $payload['syncId'] ) . ':' . $payload['syncId'] . $payload['field'];
-				$part             = $intent;
-				$part['payload']  = $payload;
-				$groups[ $key ][] = $part;
-			}
 			$result = array();
-			foreach ( $groups as $group ) {
-				usort(
-					$group,
-					static function ( $a, $b ) {
-						return $b['payload']['start'] <=> $a['payload']['start'];
-					}
-				);
-				$result = array_merge( $result, $group );
+			foreach ( $slices as $payload ) {
+				$part            = $intent;
+				$part['payload'] = $payload;
+				$result[]        = $part;
 			}
 			return $result;
+		}
+
+		/**
+		 * One edit made of several parts. The payload stays as it was, so a
+		 * reviewer still sees what the author selected.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $intent Original intent.
+		 * @param array $slices The parts.
+		 * @return array One edit with several effects.
+		 */
+		public static function with_text_slices( array $intent, array $slices ): array {
+			$payloads = array();
+			foreach ( $slices as $slice ) {
+				foreach ( self::text_slice_intents( $slice ) as $part ) {
+					$payloads[] = $part['payload'];
+				}
+			}
+			$intent['textSlices'] = $payloads;
+			return $intent;
+		}
+
+		/**
+		 * An edit from the parts left of it: the part itself when there is
+		 * one, one edit with several parts when there are more, null when
+		 * none is left.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $intent Original intent.
+		 * @param array $parts  The parts, each a plain intent.
+		 * @return array|null The edit.
+		 */
+		public static function from_parts( array $intent, array $parts ): ?array {
+			$parts = array_values( $parts );
+			if ( 0 === count( $parts ) ) {
+				return null;
+			}
+			if ( 1 === count( $parts ) ) {
+				unset( $intent['textSlices'] );
+				$intent['payload'] = $parts[0]['payload'];
+				return $intent;
+			}
+			return self::with_text_slices( $intent, $parts );
 		}
 
 		/**
@@ -123,12 +161,15 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		}
 
 		/**
-		 * Length of field text in UTF-16 CODE UNITS — the engine's pinned
+		 * Length of field text in UTF-16 CODE UNITS, the engine's pinned
 		 * text coordinate space. JavaScript strings are UTF-16 natively;
-		 * every offset in every text intent counts code units, so the PHP
+		 * every position in every text intent counts code units, so the PHP
 		 * twin must too (PHP's byte-based strlen/substr desynchronize on the
 		 * first multibyte character). Astral characters count as 2, matching
 		 * JS surrogate pairs.
+		 *
+		 * The counting is done by WP_Intent_Log_Text_Ops, which needs no
+		 * optional PHP extension.
 		 *
 		 * @since 7.2.0
 		 *
@@ -136,10 +177,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * @return int Length in UTF-16 code units.
 		 */
 		public static function text_length( string $text ): int {
-			if ( '' === $text ) {
-				return 0;
-			}
-			return (int) ( strlen( mb_convert_encoding( $text, 'UTF-16LE', 'UTF-8' ) ) / 2 );
+			return WP_Intent_Log_Text_Ops::text_length( $text );
 		}
 
 		/**
@@ -153,17 +191,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * @return string UTF-8 slice.
 		 */
 		public static function text_slice( string $text, int $start, ?int $end = null ): string {
-			if ( '' === $text ) {
-				return '';
-			}
-			$utf16  = mb_convert_encoding( $text, 'UTF-16LE', 'UTF-8' );
-			$length = (int) ( strlen( $utf16 ) / 2 );
-			$end    = null === $end ? $length : $end;
-			$sliced = substr( $utf16, $start * 2, max( 0, ( $end - $start ) * 2 ) );
-			if ( false === $sliced || '' === $sliced ) {
-				return '';
-			}
-			return mb_convert_encoding( $sliced, 'UTF-8', 'UTF-16LE' );
+			return WP_Intent_Log_Text_Ops::text_slice( $text, $start, $end );
 		}
 
 		/**
@@ -413,91 +441,11 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		}
 
 		/**
-		 * Shifts format spans for a text insertion.
-		 *
-		 * @since 7.2.0
-		 *
-		 * @param array $formats Spans (by reference).
-		 * @param int   $offset  Insert offset.
-		 * @param int   $length  Inserted length.
-		 */
-		private static function shift_formats_for_insert( array &$formats, int $offset, int $length ): void {
-			foreach ( $formats as &$span ) {
-				if ( $offset <= $span['start'] ) {
-					$span['start'] += $length;
-					$span['end']   += $length;
-				} elseif ( $offset < $span['end'] ) {
-					$span['end'] += $length;
-				}
-			}
-			unset( $span );
-		}
-
-		/**
-		 * Shifts format spans for a text deletion, dropping emptied spans.
-		 *
-		 * @since 7.2.0
-		 *
-		 * @param array $formats Spans.
-		 * @param int   $start   Deletion start.
-		 * @param int   $end     Deletion end.
-		 * @return array Adjusted spans.
-		 */
-		private static function shift_formats_for_delete( array $formats, int $start, int $end ): array {
-			$removed = $end - $start;
-			$adjust  = static function ( int $position ) use ( $start, $end, $removed ): int {
-				if ( $position <= $start ) {
-					return $position;
-				}
-				if ( $position >= $end ) {
-					return $position - $removed;
-				}
-				return $start;
-			};
-			$result  = array();
-			foreach ( $formats as $span ) {
-				$span['start'] = $adjust( $span['start'] );
-				$span['end']   = $adjust( $span['end'] );
-				if ( $span['end'] > $span['start'] ) {
-					$result[] = $span;
-				}
-			}
-
-			return $result;
-		}
-
-		/**
-		 * Applies a text deletion to a field.
-		 *
-		 * @since 7.2.0
-		 *
-		 * @param array $field Field (by reference).
-		 * @param int   $start Start offset.
-		 * @param int   $end   End offset.
-		 */
-		private static function apply_text_delete( array &$field, int $start, int $end ): void {
-			$field['text']    = self::text_slice( $field['text'], 0, $start ) . self::text_slice( $field['text'], $end );
-			$field['formats'] = self::shift_formats_for_delete( $field['formats'], $start, $end );
-		}
-
-		/**
-		 * Applies a text insertion to a field.
-		 *
-		 * @since 7.2.0
-		 *
-		 * @param array  $field  Field (by reference).
-		 * @param int    $offset Insert offset.
-		 * @param string $text   Text to insert.
-		 */
-		private static function apply_text_insert( array &$field, int $offset, string $text ): void {
-			$field['text'] = self::text_slice( $field['text'], 0, $offset ) . $text . self::text_slice( $field['text'], $offset );
-			self::shift_formats_for_insert( $field['formats'], $offset, self::text_length( $text ) );
-		}
-
-		/**
 		 * Applies one intent to a document. Never throws: missing targets
-		 * void and out-of-range offsets clamp, so replaying a log cannot
-		 * crash a replica. Mirrors applyIntent() in the JS twin exactly.
+		 * void, text steps that do not fit the text void ('out-of-range',
+		 * 'splits-character'), and out-of-range split and format positions
+		 * clamp, so replaying a log cannot crash a replica. Mirrors
+		 * applyIntent() in the JS twin exactly.
 		 *
 		 * @since 7.2.0
 		 *
@@ -732,30 +680,20 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					$block['blockType'] = $payload['newBlockType'];
 					return $applied( $next );
 
-				case 'insert_text':
-					$path = self::find_path( $next['root'], $payload['syncId'] );
-					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
-					}
-					$block  =& self::block_at( $next, $path );
-					$field  =& self::ensure_field( $block, $payload['field'] );
-					$offset = min( $payload['offset'], self::text_length( $field['text'] ) );
-					self::apply_text_insert( $field, $offset, $payload['text'] );
-					return $applied( $next );
-
-				case 'delete_text':
+				case 'edit_text':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
 						return $voided( $next, 'missing-target' );
 					}
 					$block =& self::block_at( $next, $path );
-					$field =& self::ensure_field( $block, $payload['field'] );
-					$start = min( $payload['start'], self::text_length( $field['text'] ) );
-					$end   = min( $payload['end'], self::text_length( $field['text'] ) );
-					if ( $end <= $start ) {
-						return $voided( $next, 'empty-after-clamp' );
+					// Steps that do not fit the text change nothing, not
+					// even the list of fields.
+					$field   = $block['fields'][ $payload['field'] ] ?? self::make_field();
+					$problem = WP_Intent_Log_Text_Ops::apply( $field, $payload['ops'] );
+					if ( null !== $problem ) {
+						return $voided( $next, $problem );
 					}
-					self::apply_text_delete( $field, $start, $end );
+					$block['fields'][ $payload['field'] ] = $field;
 					return $applied( $next );
 
 				case 'format_text':
@@ -796,21 +734,6 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 						}
 					}
 					$field['formats'] = $next_formats;
-					return $applied( $next );
-
-				case 'replace_text':
-					$path = self::find_path( $next['root'], $payload['syncId'] );
-					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
-					}
-					$block =& self::block_at( $next, $path );
-					$field =& self::ensure_field( $block, $payload['field'] );
-					$start = min( $payload['start'], self::text_length( $field['text'] ) );
-					$end   = min( $payload['end'], self::text_length( $field['text'] ) );
-					if ( $end > $start ) {
-						self::apply_text_delete( $field, $start, $end );
-					}
-					self::apply_text_insert( $field, $start, $payload['text'] );
 					return $applied( $next );
 
 				case 'replace_attr_content':

@@ -26,6 +26,7 @@ import {
 	createClient,
 	flushClient,
 } from '../../../../src/engines/intent-log/client.js';
+import { textOps } from './simulator.js';
 
 const envelope = ( actorId, baseSeq, extra = {} ) => ( {
 	actorId,
@@ -136,8 +137,12 @@ describe( 'entity properties', () => {
 		] );
 		const [ d2 ] = serverIngestBatch( server, [
 			createIntent(
-				IntentTypes.INSERT_TEXT,
-				{ syncId: 'b1', field: 'content', offset: 5, text: ' world' },
+				IntentTypes.EDIT_TEXT,
+				{
+					syncId: 'b1',
+					field: 'content',
+					ops: textOps( 5, 0, ' world' ),
+				},
 				envelope( 'b', 0 )
 			),
 		] );

@@ -32,6 +32,7 @@ import {
 import {
 	makeGenesisDoc,
 	runSimulation,
+	textOps,
 } from '../js/engines/intent-log/simulator.js';
 import {
 	createIntent,
@@ -128,11 +129,10 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	} );
 
 	// Boundary insert at the exact END of multibyte text (offset 10).
-	ingest( 'alice', IntentTypes.INSERT_TEXT, {
+	ingest( 'alice', IntentTypes.EDIT_TEXT, {
 		syncId: p1,
 		field: 'content',
-		offset: 10,
-		text: ' 结束',
+		ops: textOps( 10, 0, ' 结束' ),
 	} );
 
 	// Stale delete ending exactly where the concurrent end-insert landed:
@@ -140,13 +140,11 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	const staleBase = server.log.length - 1;
 	ingest(
 		'bob',
-		IntentTypes.DELETE_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: p1,
 			field: 'content',
-			start: 8,
-			end: 10,
-			removedText: 'ño',
+			ops: textOps( 8, 2, '' ),
 		},
 		{ baseSeq: staleBase }
 	);
@@ -163,14 +161,11 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	// Stale replace CROSSING the split point → range-crosses-split.
 	ingest(
 		'dan',
-		IntentTypes.REPLACE_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: p1,
 			field: 'content',
-			start: 2,
-			end: 6,
-			removedText: 'fé你好',
-			text: 'X',
+			ops: textOps( 2, 4, 'X' ),
 		},
 		{ baseSeq: preSplitBase }
 	);
@@ -179,12 +174,11 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	// multibyte offset arithmetic.
 	ingest(
 		'erin',
-		IntentTypes.INSERT_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: p1,
 			field: 'content',
-			offset: 6,
-			text: ' 插入',
+			ops: textOps( 6, 0, ' 插入' ),
 		},
 		{ baseSeq: preSplitBase }
 	);
@@ -192,21 +186,18 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	// position-in-deleted-range: henry deletes head [1,3); stale ivy
 	// inserts at 2 (strictly inside).
 	const preHeadDelete = server.log.length;
-	ingest( 'henry', IntentTypes.DELETE_TEXT, {
+	ingest( 'henry', IntentTypes.EDIT_TEXT, {
 		syncId: p1,
 		field: 'content',
-		start: 1,
-		end: 3,
-		removedText: 'af',
+		ops: textOps( 1, 2, '' ),
 	} );
 	ingest(
 		'ivy',
-		IntentTypes.INSERT_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: p1,
 			field: 'content',
-			offset: 2,
-			text: 'x',
+			ops: textOps( 2, 0, 'x' ),
 		},
 		{ baseSeq: preHeadDelete }
 	);
@@ -214,37 +205,29 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	// already-deleted void: stale delete fully inside henry's deletion.
 	ingest(
 		'grace',
-		IntentTypes.DELETE_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: p1,
 			field: 'content',
-			start: 1,
-			end: 2,
-			removedText: 'a',
+			ops: textOps( 1, 1, '' ),
 		},
 		{ baseSeq: preHeadDelete }
 	);
 
 	// concurrent-replace-overlap on the multibyte tail.
 	const preTailReplace = server.log.length;
-	ingest( 'jack', IntentTypes.REPLACE_TEXT, {
+	ingest( 'jack', IntentTypes.EDIT_TEXT, {
 		syncId: 'carol-tail',
 		field: 'content',
-		start: 0,
-		end: 2,
-		removedText: '你好',
-		text: 'HI',
+		ops: textOps( 0, 2, 'HI' ),
 	} );
 	ingest(
 		'kate',
-		IntentTypes.REPLACE_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: 'carol-tail',
 			field: 'content',
-			start: 1,
-			end: 3,
-			removedText: '好 ',
-			text: 'Y',
+			ops: textOps( 1, 2, 'Y' ),
 		},
 		{ baseSeq: preTailReplace }
 	);
@@ -252,21 +235,18 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	// concurrent-insert-in-range: liam inserts inside the range mia
 	// (stale) deletes.
 	const preTailInsert = server.log.length;
-	ingest( 'liam', IntentTypes.INSERT_TEXT, {
+	ingest( 'liam', IntentTypes.EDIT_TEXT, {
 		syncId: 'carol-tail',
 		field: 'content',
-		offset: 1,
-		text: 'Z',
+		ops: textOps( 1, 0, 'Z' ),
 	} );
 	ingest(
 		'mia',
-		IntentTypes.DELETE_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: 'carol-tail',
 			field: 'content',
-			start: 0,
-			end: 2,
-			removedText: 'HI',
+			ops: textOps( 0, 2, '' ),
 		},
 		{ baseSeq: preTailInsert }
 	);
@@ -323,12 +303,11 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	// Intra-batch duplicate intentId: settles ONCE; the log grows by one.
 	ingest(
 		'sam',
-		IntentTypes.INSERT_TEXT,
+		IntentTypes.EDIT_TEXT,
 		{
 			syncId: p1,
 			field: 'content',
-			offset: 0,
-			text: 'S',
+			ops: textOps( 0, 0, 'S' ),
 		},
 		{ duplicate: true }
 	);
@@ -397,21 +376,19 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 	}
 	if ( mode === 'conflict' ) {
 		send(
-			'insert_text',
-			{ syncId: 'slice-tail', offset: 1, text: 'PEER' },
+			'edit_text',
+			{ syncId: 'slice-tail', ops: textOps( 1, 0, 'PEER' ) },
 			'carol'
 		);
 	}
 	const deleting = [ 'delete', 'join', 'conflict' ].includes( mode );
 	const edit = send(
-		deleting ? 'delete_text' : 'format_text',
+		deleting ? 'edit_text' : 'format_text',
 		{
 			syncId: id,
-			start: 1,
-			end: 6,
 			...( deleting
-				? { removedText: 't was' }
-				: { format: 'bold', on: true } ),
+				? { ops: textOps( 1, 5, '' ) }
+				: { start: 1, end: 6, format: 'bold', on: true } ),
 		},
 		'bob',
 		base
@@ -420,8 +397,8 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 	// A later edit based before the compound deletion must see every slice.
 	if ( mode === 'delete' ) {
 		send(
-			'insert_text',
-			{ syncId: 'slice-tail-2', offset: 3, text: '!' },
+			'edit_text',
+			{ syncId: 'slice-tail-2', ops: textOps( 3, 0, '!' ) },
 			'carol',
 			base + 2
 		);
@@ -445,52 +422,16 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 	} );
 }
 
-/*
- * Hand-authored cross-request case: a typist whose editor keeps showing a
- * set-aside letter. The browser cannot drop the letter mid-burst, so every
- * later keystroke in the paragraph still counts it in its offset and keeps
- * the old baseSeq. The server seeds each batch's frame state from the
- * actor's earlier proposals (seedFrameState), so those keystrokes park as
- * dependents (rule 6 across requests) instead of landing misplaced. A
- * keystroke authored after the typist observed the clash is clean.
+/**
+ * @param {string} name     Case name.
+ * @param {Object} genesis  The genesis revision descriptor.
+ * @param {Array}  recorder The recorded batches.
+ * @param {Object} server   The server after them.
  */
-{
-	const revision = { postId: 10, revisionId: 100 };
-	const recorder = [];
-	const server = createServer( makeGenesisDoc( revision ) );
-	server.recorder = recorder;
-	const p1 = genesisSyncId( revision, [ 0 ] );
-	let counters = 0;
-	const key = ( actorId, text, offset, baseSeq ) =>
-		createIntent(
-			IntentTypes.INSERT_TEXT,
-			{ syncId: p1, field: 'content', offset, text },
-			{ actorId, baseSeq, intentId: `${ actorId }#${ counters++ }` }
-		);
-	// "kilo" at the start, one batch per key: log 0..3, all accepted.
-	for ( const [ i, ch ] of [ ...'kilo' ].entries() ) {
-		serverIngestBatch( server, [ key( 'typist', ch, i, i ) ] );
-	}
-	// A peer appends a space at the end of the 31-character genesis
-	// paragraph: log 4.
-	serverIngestBatch( server, [ key( 'peer', ' ', 31, 0 ) ] );
-	// The typist has not seen it: "l" clashes (rule 5) and takes the " "
-	// accepted just before it in the same batch along to review.
-	serverIngestBatch( server, [
-		key( 'typist', ' ', 4, 4 ),
-		key( 'typist', 'l', 5, 4 ),
-	] );
-	// Later keystrokes, separate batches, same frame: dependents.
-	serverIngestBatch( server, [ key( 'typist', 'i', 6, 4 ) ] );
-	serverIngestBatch( server, [
-		key( 'typist', 'm', 7, 4 ),
-		key( 'typist', 'a', 8, 4 ),
-	] );
-	// Authored after observing the clash: clean.
-	serverIngestBatch( server, [ key( 'typist', 'x', 5, server.log.length ) ] );
+function pushCase( name, genesis, recorder, server ) {
 	CASES.push( {
-		name: 'set-aside letter remembered across requests (rule 6 seeded)',
-		genesis: revision,
+		name,
+		genesis,
 		batches: recorder,
 		expected: {
 			dispositions: Object.fromEntries( server.dispositions ),
@@ -505,6 +446,313 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 			),
 		},
 	} );
+}
+
+/*
+ * Hand-authored: typing at two ends of one paragraph. A peer adds a word
+ * in the middle while a typist types at the end, and the typist's letters
+ * were all made before the peer's edit arrived. The letters arrive in one
+ * request, and again one per request: both ways every letter is placed
+ * after the peer's word and none goes to review.
+ */
+for ( const perRequest of [ false, true ] ) {
+	const revision = { postId: 10, revisionId: 100 };
+	const recorder = [];
+	const server = createServer( makeGenesisDoc( revision ) );
+	server.recorder = recorder;
+	const p1 = genesisSyncId( revision, [ 0 ] );
+	const key = ( actorId, index, text, offset, baseSeq ) =>
+		createIntent(
+			IntentTypes.EDIT_TEXT,
+			{ syncId: p1, field: 'content', ops: textOps( offset, 0, text ) },
+			{ actorId, baseSeq, intentId: `${ actorId }#${ index }` }
+		);
+	// "It was a dark and stormy night." The peer adds "very " before
+	// "dark": log 0.
+	serverIngestBatch( server, [ key( 'peer', 0, 'very ', 9, 0 ) ] );
+	const letters = [ ...' Rain' ];
+	if ( perRequest ) {
+		/*
+		 * One letter per request, as the WebSocket transport sends them.
+		 * The tab sends one group and waits for the answer, so each
+		 * letter is stamped with the position after the one before.
+		 * The first has not seen the peer's edit.
+		 */
+		letters.forEach( ( ch, i ) => {
+			const baseSeq = i === 0 ? 0 : server.log.length;
+			const offset = i === 0 ? 31 : 36 + i;
+			serverIngestBatch( server, [
+				key( 'typist', i, ch, offset, baseSeq ),
+			] );
+		} );
+	} else {
+		// One request: every letter counts on the ones before it.
+		serverIngestBatch(
+			server,
+			letters.map( ( ch, i ) => key( 'typist', i, ch, 31 + i, 0 ) )
+		);
+	}
+	pushCase(
+		`typing at two ends of one paragraph, ${
+			perRequest ? 'one letter per request' : 'one request'
+		}`,
+		revision,
+		recorder,
+		server
+	);
+}
+
+/*
+ * Hand-authored: the set-aside mark. A tab had typed "X" inside a word
+ * and had not sent it when a peer's deletion of that word arrived. The
+ * server will never see that clash, so the tab marks the edit. The server
+ * stores it as a review item without combining it. A letter typed on top
+ * of it, while the editor still showed it, carries the mark of an edit
+ * that follows a set-aside one. A mark that names the tab's own row, a row
+ * that does not exist, or an unknown reason is refused.
+ */
+{
+	const revision = { postId: 10, revisionId: 100 };
+	const recorder = [];
+	const server = createServer( makeGenesisDoc( revision ) );
+	server.recorder = recorder;
+	const p1 = genesisSyncId( revision, [ 0 ] );
+	const edit = ( actorId, index, ops, baseSeq, setAside ) => {
+		const intent = createIntent(
+			IntentTypes.EDIT_TEXT,
+			{ syncId: p1, field: 'content', ops },
+			{ actorId, baseSeq, intentId: `${ actorId }#${ index }` }
+		);
+		return setAside ? { ...intent, setAside } : intent;
+	};
+	// The typist's first letter is accepted: log 0.
+	serverIngestBatch( server, [
+		edit( 'typist', 0, textOps( 0, 0, 'A' ), 0 ),
+	] );
+	// The peer deletes "dark" (now at 10..14): log 1.
+	serverIngestBatch( server, [ edit( 'peer', 0, textOps( 10, 4, '' ), 1 ) ] );
+	serverIngestBatch( server, [
+		// Typed inside "dark" before the deletion arrived: marked.
+		edit( 'typist', 1, textOps( 12, 0, 'X' ), 1, {
+			reason: 'position-in-deleted-range',
+			atSeq: 1,
+		} ),
+		// Typed on top of it while the editor still showed it.
+		edit( 'typist', 2, textOps( 13, 0, 'Y' ), 1, {
+			reason: 'dependent-on-escalated',
+			atSeq: 1,
+		} ),
+		// Typed after the editor showed the document without them.
+		edit( 'typist', 3, textOps( 0, 0, 'B' ), 2 ),
+	] );
+	// Refused marks: the tab's own row, a row that is not there, a
+	// reason that is not one, and a mark with an extra field.
+	serverIngestBatch( server, [
+		edit( 'typist', 4, textOps( 1, 0, 'C' ), 0, {
+			reason: 'position-in-deleted-range',
+			atSeq: 0,
+		} ),
+		edit( 'typist', 5, textOps( 1, 0, 'D' ), 0, {
+			reason: 'position-in-deleted-range',
+			atSeq: 99,
+		} ),
+		edit( 'typist', 6, textOps( 1, 0, 'E' ), 0, {
+			reason: 'because',
+			atSeq: 1,
+		} ),
+		edit( 'typist', 7, textOps( 1, 0, 'F' ), 0, {
+			reason: 'position-in-deleted-range',
+			atSeq: 1,
+			extra: true,
+		} ),
+	] );
+	pushCase(
+		'set-aside marks: taken, and refused when malformed',
+		revision,
+		recorder,
+		server
+	);
+}
+
+/*
+ * Hand-authored: a tab that sends an edit before the answer to its
+ * earlier one is in. Its second edit names a position with its own row
+ * after it, so the edit would count that row twice. It is refused as
+ * `stale-base`.
+ */
+{
+	const revision = { postId: 10, revisionId: 100 };
+	const recorder = [];
+	const server = createServer( makeGenesisDoc( revision ) );
+	server.recorder = recorder;
+	const p1 = genesisSyncId( revision, [ 0 ] );
+	const key = ( index, text, offset, baseSeq ) =>
+		createIntent(
+			IntentTypes.EDIT_TEXT,
+			{ syncId: p1, field: 'content', ops: textOps( offset, 0, text ) },
+			{ actorId: 'hasty', baseSeq, intentId: `hasty#${ index }` }
+		);
+	serverIngestBatch( server, [ key( 0, 'a', 0, 0 ) ] );
+	serverIngestBatch( server, [ key( 1, 'b', 1, 0 ) ] );
+	serverIngestBatch( server, [ key( 2, 'c', 1, 1 ) ] );
+	pushCase(
+		'an edit sent before the answer to the one before is refused',
+		revision,
+		recorder,
+		server
+	);
+}
+
+/*
+ * Hand-authored: two merges and a split around the same blocks, the block
+ * cases whose join positions the planner carries along.
+ */
+{
+	const revision = { postId: 10, revisionId: 100 };
+	const recorder = [];
+	const server = createServer( makeGenesisDoc( revision ) );
+	server.recorder = recorder;
+	const p1 = genesisSyncId( revision, [ 0 ] );
+	const p4 = genesisSyncId( revision, [ 3 ] );
+	let counters = 0;
+	const make = ( actorId, type, payload, baseSeq ) =>
+		createIntent( type, payload, {
+			actorId,
+			baseSeq,
+			intentId: `${ actorId }#${ counters++ }`,
+		} );
+	// Two fresh blocks after the first paragraph, with text: log 0..3.
+	serverIngestBatch( server, [
+		make(
+			'setup',
+			IntentTypes.INSERT_BLOCK,
+			{
+				block: { syncId: 'block-b', blockType: 'core/paragraph' },
+				parentId: null,
+				afterSiblingId: p1,
+			},
+			0
+		),
+		make(
+			'setup',
+			IntentTypes.EDIT_TEXT,
+			{
+				syncId: 'block-b',
+				field: 'content',
+				ops: textOps( 0, 0, 'Second 🎉.' ),
+			},
+			0
+		),
+		make(
+			'setup',
+			IntentTypes.INSERT_BLOCK,
+			{
+				block: { syncId: 'block-c', blockType: 'core/paragraph' },
+				parentId: null,
+				afterSiblingId: 'block-b',
+			},
+			0
+		),
+		make(
+			'setup',
+			IntentTypes.EDIT_TEXT,
+			{
+				syncId: 'block-c',
+				field: 'content',
+				ops: textOps( 0, 0, 'Third.' ),
+			},
+			0
+		),
+	] );
+	const base = server.log.length;
+	// The peer splits the first paragraph after "It was", then joins
+	// block-b onto what was left of it: log 4, 5.
+	serverIngestBatch( server, [
+		make(
+			'peer',
+			IntentTypes.SPLIT_BLOCK,
+			{
+				syncId: p1,
+				field: 'content',
+				offset: 6,
+				newSyncId: 'peer-tail',
+			},
+			base
+		),
+		make(
+			'peer',
+			IntentTypes.MERGE_BLOCKS,
+			{
+				survivorId: 'peer-tail',
+				absorbedId: 'block-b',
+				field: 'content',
+				joinOffset: 25,
+			},
+			base
+		),
+	] );
+	// Made before any of that: a word at the end of the first paragraph,
+	// a word inside block-b, a merge of block-c onto the first paragraph,
+	// and a word typed into the text that merge joined on.
+	serverIngestBatch( server, [
+		make(
+			'author',
+			IntentTypes.EDIT_TEXT,
+			{
+				syncId: p1,
+				field: 'content',
+				ops: textOps( 31, 0, ' Indeed.' ),
+			},
+			base
+		),
+		make(
+			'author',
+			IntentTypes.EDIT_TEXT,
+			{
+				syncId: 'block-b',
+				field: 'content',
+				ops: textOps( 7, 0, 'big ' ),
+			},
+			base
+		),
+		make(
+			'author',
+			IntentTypes.MERGE_BLOCKS,
+			{
+				survivorId: p1,
+				absorbedId: 'block-c',
+				field: 'content',
+				joinOffset: 39,
+			},
+			base
+		),
+		make(
+			'author',
+			IntentTypes.EDIT_TEXT,
+			{
+				syncId: p1,
+				field: 'content',
+				ops: textOps( 44, 0, '!' ),
+			},
+			base
+		),
+		make(
+			'author',
+			IntentTypes.EDIT_TEXT,
+			{
+				syncId: p4,
+				field: 'content',
+				ops: textOps( 0, 5, 'That' ),
+			},
+			base
+		),
+	] );
+	pushCase(
+		'a split and two merges around text typed at the same time',
+		revision,
+		recorder,
+		server
+	);
 }
 
 process.stdout.write(

@@ -11,7 +11,9 @@
  *   correctly attributed);
  * - determinism: the head document equals a fresh replay of the log;
  * - prediction parity: B's client predicted the server's disposition
- *   exactly;
+ *   exactly, whether B's tab had A's row when it sent its edit (the tab
+ *   adjusts the edit, or sets it aside with a mark) or had not (the server
+ *   adjusts it, and the tab forecasts that);
  * - convergence: B's optimistic and acked replicas equal the head;
  * - verifiable effects: every applied entry's documented effect is visible
  *   at its log position.
@@ -37,13 +39,18 @@ import {
 	ESCALATION_REASONS,
 	createServer,
 	serverDocAt,
+	serverIngestBatch,
 } from '../../../../src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
+	catchUp,
 	createClient,
 	flushClient,
+	predictedDisposition,
+	takeAnswers,
+	takeToSend,
 } from '../../../../src/engines/intent-log/client.js';
-import { verifyEffect } from './simulator.js';
+import { textOps, verifyEffect } from './simulator.js';
 
 const baseDoc = () =>
 	createDocument( [
@@ -72,29 +79,29 @@ const baseDoc = () =>
  * the intent so the two sides never collide on creation-minted ids.
  */
 const FACTORIES = {
-	'insert_text head': () => [
-		IntentTypes.INSERT_TEXT,
-		{ syncId: 'p1', offset: 0, text: 'NEW ' },
+	'edit_text insert head': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p1', ops: textOps( 0, 0, 'NEW ' ) },
 	],
-	'insert_text mid': () => [
-		IntentTypes.INSERT_TEXT,
-		{ syncId: 'p1', offset: 5, text: '+++' },
+	'edit_text insert mid': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p1', ops: textOps( 5, 0, '+++' ) },
 	],
-	'insert_text nested': () => [
-		IntentTypes.INSERT_TEXT,
-		{ syncId: 'p2', offset: 2, text: '~' },
+	'edit_text insert nested': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p2', ops: textOps( 2, 0, '~' ) },
 	],
-	'delete_text left': () => [
-		IntentTypes.DELETE_TEXT,
-		{ syncId: 'p1', start: 0, end: 5, removedText: 'Hello' },
+	'edit_text delete left': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p1', ops: textOps( 0, 5, '' ) },
 	],
-	'delete_text overlap': () => [
-		IntentTypes.DELETE_TEXT,
-		{ syncId: 'p1', start: 3, end: 8, removedText: 'lo wo' },
+	'edit_text delete overlap': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p1', ops: textOps( 3, 5, '' ) },
 	],
-	'replace_text mid': () => [
-		IntentTypes.REPLACE_TEXT,
-		{ syncId: 'p1', start: 4, end: 7, removedText: 'o w', text: 'OW' },
+	'edit_text rewrite mid': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p1', ops: textOps( 4, 3, 'OW' ) },
 	],
 	'format_text span': () => [
 		IntentTypes.FORMAT_TEXT,
@@ -157,13 +164,13 @@ const FACTORIES = {
 		IntentTypes.SPLIT_BLOCK,
 		{ syncId: 'p2', offset: 3, newSyncId: `${ actor }-nsplit` },
 	],
-	'insert_text citation': () => [
-		IntentTypes.INSERT_TEXT,
-		{ syncId: 'p3', field: 'citation', offset: 0, text: 'Dr. ' },
+	'edit_text insert citation': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p3', field: 'citation', ops: textOps( 0, 0, 'Dr. ' ) },
 	],
-	'delete_text p3 content': () => [
-		IntentTypes.DELETE_TEXT,
-		{ syncId: 'p3', field: 'content', start: 0, end: 2, removedText: 'Ta' },
+	'edit_text delete p3 content': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p3', field: 'content', ops: textOps( 0, 2, '' ) },
 	],
 	'replace_attr citation': () => [
 		IntentTypes.REPLACE_ATTR_CONTENT,
@@ -178,7 +185,25 @@ const FACTORIES = {
 
 const TERMINAL = new Set( [ 'applied', 'voided', 'escalated' ] );
 
-function runPair( nameA, nameB ) {
+// The share of ordered pairs whose second edit may go to review. Measured:
+// 46 of the 529 pairs (8.7 percent).
+const REVIEW_BOUND = 0.12;
+
+/**
+ * Runs one ordered pair. A's edit is accepted first.
+ *
+ * `sendFirst` says when B's tab sends its edit. False: after A's row has
+ * arrived, so the tab itself adjusts the edit around the row, sets it
+ * aside with a mark, or drops it. True: before, so the server does that
+ * and the tab forecasts the decision from the row when it arrives.
+ *
+ * @param {string}  nameA       First factory.
+ * @param {string}  nameB       Second factory.
+ * @param {boolean} [sendFirst] Whether B sends before A's row arrives.
+ * @return {Object} The server, both clients, and both reports. A report
+ *                  row of B's edit that its own tab dropped has `dropped`.
+ */
+function runPair( nameA, nameB, sendFirst = false ) {
 	const server = createServer( baseDoc() );
 	const clientA = createClient( 'alice', baseDoc() );
 	const clientB = createClient( 'bob', baseDoc() );
@@ -202,8 +227,36 @@ function runPair( nameA, nameB ) {
 		} )
 	);
 
-	const reportA = flushClient( server, clientA );
-	const reportB = flushClient( server, clientB );
+	let reportB;
+	let reportA;
+	if ( sendFirst ) {
+		const batch = takeToSend( clientB );
+		reportA = flushClient( server, clientA );
+		// A's row arrives, and B's tab forecasts the server's decision.
+		catchUp( server, clientB );
+		reportB = batch.map( ( intent ) => ( {
+			intentId: intent.intentId,
+			predicted: predictedDisposition( clientB, intent.intentId ),
+		} ) );
+		const dispositions = serverIngestBatch( server, batch );
+		reportB.forEach( ( row, index ) => {
+			row.actual = dispositions[ index ];
+		} );
+		takeAnswers( server, clientB );
+	} else {
+		reportA = flushClient( server, clientA );
+		reportB = flushClient( server, clientB );
+	}
+	// An edit with nothing left to do never leaves B's tab.
+	for ( const { intent, reason } of clientB.dropped ) {
+		const disposition = { status: 'voided', reason };
+		reportB.push( {
+			intentId: intent.intentId,
+			predicted: disposition,
+			actual: disposition,
+			dropped: true,
+		} );
+	}
 	flushClient( server, clientA );
 	return { server, clientA, clientB, reportA, reportB };
 }
@@ -290,6 +343,16 @@ function assertInvariants(
 		);
 		assert.equal( problem, null, `${ label }: ${ problem }` );
 	}
+
+	// Nothing is left unanswered in either tab.
+	for ( const client of [ clientA, clientB ] ) {
+		assert.equal(
+			client.outbox.length,
+			0,
+			`${ label }: ${ client.actorId } has unanswered edits`
+		);
+		assert.equal( client.sent, null, `${ label }: group not answered` );
+	}
 }
 
 const names = Object.keys( FACTORIES );
@@ -301,6 +364,7 @@ test( `merge matrix: ${ names.length }×${ names.length } ordered pairs uphold e
 			const label = `[${ nameA }] then [${ nameB }]`;
 			const result = runPair( nameA, nameB );
 			assertInvariants( label, result );
+			assert.equal( result.reportB.length, 1, label );
 			const status = result.reportB[ 0 ].actual.status;
 			if ( status === 'escalated' ) {
 				escalated++;
@@ -316,7 +380,7 @@ test( `merge matrix: ${ names.length }×${ names.length } ordered pairs uphold e
 	// scenarios.test.js; this guards against a regression that flips broad
 	// classes of merges into escalations or silent voids.)
 	assert.ok(
-		escalated < total * 0.35,
+		escalated < total * REVIEW_BOUND,
 		`escalation rate too high: ${ escalated }/${ total }`
 	);
 	assert.ok(
@@ -325,17 +389,58 @@ test( `merge matrix: ${ names.length }×${ names.length } ordered pairs uphold e
 	);
 } );
 
+test( 'merge matrix: the tab and the server decide every pair the same way', () => {
+	for ( const nameA of names ) {
+		for ( const nameB of names ) {
+			const label = `[${ nameA }] then [${ nameB }], sent first`;
+			// B sends before A's row arrives: the server decides.
+			const byServer = runPair( nameA, nameB, true );
+			assertInvariants( label, byServer );
+			// B has A's row when it sends: its own tab decides.
+			const byTab = runPair( nameA, nameB );
+			assert.equal( byServer.reportB.length, 1, label );
+			assert.deepEqual(
+				byServer.reportB[ 0 ].actual,
+				byTab.reportB[ 0 ].actual,
+				`${ label }: the tab and the server disagree`
+			);
+			assert.equal(
+				canonicalJson(
+					serverDocAt( byServer.server, byServer.server.log.length )
+				),
+				canonicalJson(
+					serverDocAt( byTab.server, byTab.server.log.length )
+				),
+				`${ label }: the two ways give different documents`
+			);
+			assert.deepEqual(
+				byServer.server.proposals.map( ( proposal ) => [
+					proposal.intent.intentId,
+					proposal.reason,
+					proposal.atSeq,
+				] ),
+				byTab.server.proposals.map( ( proposal ) => [
+					proposal.intent.intentId,
+					proposal.reason,
+					proposal.atSeq,
+				] ),
+				`${ label }: the two ways give different review items`
+			);
+		}
+	}
+} );
+
 test( 'merge matrix: three-way — every pair with a coarse agent rewrite interleaved', () => {
 	for ( const nameB of names ) {
-		const label = `[agent rewrite] between [insert_text head] and [${ nameB }]`;
+		const label = `[agent rewrite] between [edit_text insert p3] and [${ nameB }]`;
 		const server = createServer( baseDoc() );
 		const clientA = createClient( 'alice', baseDoc() );
 		const clientB = createClient( 'bob', baseDoc() );
 		authorIntent(
 			clientA,
 			createIntent(
-				IntentTypes.INSERT_TEXT,
-				{ syncId: 'p3', offset: 0, text: 'A: ' },
+				IntentTypes.EDIT_TEXT,
+				{ syncId: 'p3', ops: textOps( 0, 0, 'A: ' ) },
 				{ actorId: 'alice', baseSeq: 0, intentId: 'alice#0' }
 			)
 		);
@@ -351,10 +456,7 @@ test( 'merge matrix: three-way — every pair with a coarse agent rewrite interl
 		const reportA = flushClient( server, clientA );
 		// A server-side agent rewrites p1 through the same ingest path.
 		const agent = createClient( 'agent', baseDoc() );
-		agent.log.push( ...server.log );
-		agent.cursor = server.log.length;
-		agent.baseDoc = serverDocAt( server, server.log.length );
-		agent.doc = agent.baseDoc;
+		catchUp( server, agent );
 		authorIntent(
 			agent,
 			createIntent(

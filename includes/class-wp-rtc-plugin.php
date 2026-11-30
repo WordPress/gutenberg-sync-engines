@@ -121,7 +121,27 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			require_once WP_RTC_PATH . 'includes/shared/class-wp-rtc-block-identity.php';
 			require_once WP_RTC_PATH . 'includes/shared/class-wp-rtc-post-genesis-props.php';
 
+			/*
+			 * The Delta library the intent-log engine does its text math
+			 * with (a copy, pinned in delta-php-pin.json). Another plugin
+			 * may ship the same library under the same namespace, and
+			 * loading it twice is a fatal error. So the first copy loaded
+			 * wins.
+			 */
+			if ( ! class_exists( 'Automattic\\Delta\\Delta' ) ) {
+				$delta = WP_RTC_PATH . 'includes/lib/delta-php/';
+				require_once $delta . 'EncodingException.php';
+				require_once $delta . 'Utf16.php';
+				require_once $delta . 'Util.php';
+				require_once $delta . 'AttributeMap.php';
+				require_once $delta . 'Op.php';
+				require_once $delta . 'OpIterator.php';
+				require_once $delta . 'EmbedHandler.php';
+				require_once $delta . 'Delta.php';
+			}
+
 			$engines = WP_RTC_PATH . 'includes/engines/';
+			require_once $engines . 'intent-log/class-wp-intent-log-text-ops.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-document.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-planner.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-rich-text.php';
