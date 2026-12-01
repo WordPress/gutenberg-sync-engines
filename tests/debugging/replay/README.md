@@ -60,7 +60,7 @@ plus four **additive** top-level keys the community format does not carry
 plugin's engine validates updates against server state (the community
 harness's relay endpoint did not), so replay recreates the starting
 document from `base_content` before sending frames; without it, intents
-that target pre-existing blocks void or escalate instead of applying.
+that target pre-existing blocks void or hold instead of applying.
 
 Sanitization (mirroring the community `capture-sanitize`) keeps only
 post-room frames, normalizes the room to `postType/post:0` and `after` to
@@ -83,14 +83,14 @@ update payloads and `base_content` by construction. Sanitization removes
 - **Engine fence.** A fixture replays meaningfully only under the engine
   that captured it — the wire vocabulary, room lineage stamp, and
   update-type validation are engine-specific. The tool aborts on a
-  mismatch (`--force` overrides; expect voids/409s, which is itself a way
+  mismatch (`--force` overrides; expect discards/409s, which is itself a way
   to observe the rejection path).
 - **Awareness.** Captured awareness states replay verbatim; sanitized
   (empty) awareness replays as `null` — a synthetic state without a real
   user object crashes the collaborator-avatar UI of any editor window open
   on the target post.
-- **Reporting.** The tool prints status-code and disposition histograms
-  (applied/escalated/voided by reason) plus client-side latency
+- **Reporting.** The tool prints status-code and verdict histograms
+  (applied/held/discarded by reason) plus client-side latency
   percentiles, and — when the target site has the diagnostics request log
   (below) — the server-side per-request report. `--json=out.json` writes
   per-frame results.
@@ -115,7 +115,7 @@ report` or the community-compatible `rtc-test/v1` REST routes
 ## Limitations
 
 - **Responses are not asserted.** Replay reports how the engine settled
-  each frame (dispositions), but does not diff replayed responses against
+  each frame (verdicts), but does not diff replayed responses against
   captured ones — cursors, seqs, and genesis differ across rooms by
   construction. Use the engine benchmark's oracles for convergence claims.
 - **Auth is single-user.** All lanes replay under one logged-in user

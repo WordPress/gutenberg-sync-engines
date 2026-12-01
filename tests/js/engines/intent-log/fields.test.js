@@ -6,7 +6,7 @@
  *   and an edit never follows a set-aside edit of another field;
  * - concurrent edits to the SAME field conflict exactly as before;
  * - split moves only the split field to the tail; merge joins only the
- *   merged field and escalates concurrent edits to the fields it drops.
+ *   merged field and holds concurrent edits to the fields it drops.
  */
 
 import assert from 'node:assert/strict';
@@ -29,7 +29,7 @@ import {
 	authorIntent,
 	createClient,
 	flushClient,
-	predictedDisposition,
+	predictedVerdict,
 } from '../../../../src/engines/intent-log/client.js';
 import { textOps } from './simulator.js';
 
@@ -55,24 +55,24 @@ const baseDoc = () =>
 	] );
 
 const makeActor =
-	( actorId, counter = { n: 0 } ) =>
+	( authorTabId, counter = { n: 0 } ) =>
 	( type, payload, extra = {} ) =>
 		createIntent( type, payload, {
-			actorId,
+			authorTabId,
 			baseSeq: 0,
-			intentId: `${ actorId }#${ counter.n++ }`,
+			intentId: `${ authorTabId }#${ counter.n++ }`,
 			...extra,
 		} );
 
 const headDoc = ( server ) => serverDocAt( server, server.log.length );
 
-function makeActorClient( actorId ) {
-	const client = createClient( actorId, baseDoc() );
+function makeActorClient( authorTabId ) {
+	const client = createClient( authorTabId, baseDoc() );
 	const author = ( type, payload, extra = {} ) => {
 		const intent = createIntent( type, payload, {
-			actorId,
+			authorTabId,
 			baseSeq: client.cursor,
-			intentId: `${ actorId }#${ client.nextIntent++ }`,
+			intentId: `${ authorTabId }#${ client.nextIntent++ }`,
 			...extra,
 		} );
 		authorIntent( client, intent );
@@ -85,13 +85,13 @@ test( 'intents default to the content field; explicit fields are preserved', () 
 	const plain = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: 'q1', ops: textOps( 0, 0, 'x' ) },
-		{ actorId: 'a', baseSeq: 0 }
+		{ authorTabId: 'a', baseSeq: 0 }
 	);
 	assert.equal( plain.payload.field, 'content' );
 	const cited = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: 'q1', field: 'citation', ops: textOps( 0, 0, 'x' ) },
-		{ actorId: 'a', baseSeq: 0 }
+		{ authorTabId: 'a', baseSeq: 0 }
 	);
 	assert.equal( cited.payload.field, 'citation' );
 } );
@@ -107,20 +107,20 @@ test( 'concurrent destructive edits to different fields of one block both apply'
 	] );
 	// bob's citation edit was authored against the same base and overlaps
 	// the same OFFSETS — but a different field, so no conflict.
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
 			ops: textOps( 0, 11, 'W. Shakespeare' ),
 		} ),
 	] );
-	assert.deepEqual( disposition, { status: 'applied' } );
+	assert.deepEqual( verdict, { status: 'applied' } );
 	const block = getBlock( headDoc( server ), 'q1' );
 	assert.equal( block.fields.content.text, 'To exist or not to be' );
 	assert.equal( block.fields.citation.text, 'W. Shakespeare' );
 } );
 
-test( 'same-field concurrent overlap still escalates (granularity did not overshoot)', () => {
+test( 'same-field concurrent overlap still holds (granularity did not overshoot)', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.EDIT_TEXT, {
@@ -129,15 +129,15 @@ test( 'same-field concurrent overlap still escalates (granularity did not oversh
 			ops: textOps( 0, 11, 'Bacon' ),
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
 			ops: textOps( 0, 11, 'Marlowe' ),
 		} ),
 	] );
-	assert.deepEqual( disposition, {
-		status: 'escalated',
+	assert.deepEqual( verdict, {
+		status: 'held',
 		reason: 'concurrent-replace-overlap',
 	} );
 } );
@@ -149,7 +149,7 @@ test( 'coarse rewrite of one field leaves concurrent edits to the other field cl
 			syncId: 'q1',
 			field: 'content',
 			newText: 'Rewritten by agent.',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	] );
 	const bob = makeActor( 'bob' );
@@ -166,7 +166,7 @@ test( 'coarse rewrite of one field leaves concurrent edits to the other field cl
 		} ),
 	] );
 	assert.deepEqual( sameField, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'content-replaced',
 	} );
 	assert.deepEqual( otherField, { status: 'applied' } );
@@ -207,21 +207,21 @@ test( 'a citation edit rides through a concurrent content split untouched', () =
 	] );
 	// Offset 8 would cross the split point in content coordinates; in the
 	// citation's frame it is untouched by the split.
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
 			ops: textOps( 11, 0, ' (1600)' ),
 		} ),
 	] );
-	assert.deepEqual( disposition, { status: 'applied' } );
+	assert.deepEqual( verdict, { status: 'applied' } );
 	assert.equal(
 		getBlock( headDoc( server ), 'q1' ).fields.citation.text,
 		'Shakespeare (1600)'
 	);
 } );
 
-test( 'merge joins the named field and escalates concurrent edits to dropped fields', () => {
+test( 'merge joins the named field and holds concurrent edits to dropped fields', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.MERGE_BLOCKS, {
@@ -248,7 +248,7 @@ test( 'merge joins the named field and escalates concurrent edits to dropped fie
 	] );
 	assert.deepEqual( mergedField, { status: 'applied' } );
 	assert.deepEqual( droppedField, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'merge-dropped-field',
 	} );
 	const survivor = getBlock( headDoc( server ), 'q1' );
@@ -263,7 +263,7 @@ test( 'merge joins the named field and escalates concurrent edits to dropped fie
 	assert.equal( server.proposals[ 0 ].reason, 'merge-dropped-field' );
 } );
 
-test( 'a wholesale rewrite of an absorbed block field escalates rather than voiding silently', () => {
+test( 'a wholesale rewrite of an absorbed block field holds rather than voiding silently', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.MERGE_BLOCKS, {
@@ -273,16 +273,16 @@ test( 'a wholesale rewrite of an absorbed block field escalates rather than void
 			joinOffset: 18,
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'agent' )( IntentTypes.REPLACE_ATTR_CONTENT, {
 			syncId: 'q2',
 			field: 'content',
 			newText: 'Full rewrite.',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	] );
-	assert.deepEqual( disposition, {
-		status: 'escalated',
+	assert.deepEqual( verdict, {
+		status: 'held',
 		reason: 'merge-dropped-field',
 	} );
 } );
@@ -410,8 +410,8 @@ test( 'a pipelined edit follows a set-aside edit of the same field, and not one 
 	assert.deepEqual(
 		report.map( ( row ) => row.actual ),
 		[
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
-			{ status: 'escalated', reason: 'dependent-on-escalated' },
+			{ status: 'held', reason: 'position-in-deleted-range' },
+			{ status: 'held', reason: 'dependent-on-held' },
 			{ status: 'applied' },
 		]
 	);
@@ -442,7 +442,7 @@ test( 'an edit typed after a set-aside merge goes to review with it', () => {
 		field: 'content',
 		ops: textOps( 20, 0, '!' ),
 	} );
-	// alice concurrently deletes q2 — bob's merge will escalate
+	// alice concurrently deletes q2 — bob's merge will hold
 	// (target-deleted), and his follow-up insert depends on it.
 	alice.author( IntentTypes.REMOVE_BLOCK, { syncId: 'q2' } );
 	flushClient( server, alice.client );
@@ -452,12 +452,12 @@ test( 'an edit typed after a set-aside merge goes to review with it', () => {
 		assert.deepEqual( row.predicted, row.actual, row.intentId );
 	}
 	assert.deepEqual( report[ 0 ].actual, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'target-deleted',
 	} );
 	assert.deepEqual( report[ 1 ].actual, {
-		status: 'escalated',
-		reason: 'dependent-on-escalated',
+		status: 'held',
+		reason: 'dependent-on-held',
 	} );
 } );
 
@@ -485,7 +485,7 @@ test( 'a merge follows a set-aside edit of ANY field of the block it absorbs', (
 		syncId: 'q2',
 		field: 'citation',
 		newText: 'Anon.',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 	flushClient( server, alice.client );
 
@@ -494,12 +494,12 @@ test( 'a merge follows a set-aside edit of ANY field of the block it absorbs', (
 		assert.deepEqual( row.predicted, row.actual, row.intentId );
 	}
 	assert.deepEqual( report[ 0 ].actual, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'content-replaced',
 	} );
 	assert.deepEqual( report[ 1 ].actual, {
-		status: 'escalated',
-		reason: 'dependent-on-escalated',
+		status: 'held',
+		reason: 'dependent-on-held',
 	} );
 	// Nothing of bob's is in the document: q2 is still there.
 	assert.equal(
@@ -522,7 +522,7 @@ test( 'client prediction stays exact through offline multi-field divergence', ()
 		syncId: 'q1',
 		field: 'content',
 		newText: 'New content.',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 	alice.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q2',
@@ -536,7 +536,7 @@ test( 'client prediction stays exact through offline multi-field divergence', ()
 		syncId: 'q1',
 		field: 'content',
 		ops: textOps( 0, 0, 'x' ),
-	} ); // hits the rewrite → escalates
+	} ); // hits the rewrite → holds
 	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'citation',
@@ -553,7 +553,7 @@ test( 'client prediction stays exact through offline multi-field divergence', ()
 	}
 	assert.deepEqual(
 		report.map( ( row ) => row.actual.status ),
-		[ 'escalated', 'applied', 'applied' ]
+		[ 'held', 'applied', 'applied' ]
 	);
 	const doc = headDoc( server );
 	assert.equal(
@@ -562,5 +562,5 @@ test( 'client prediction stays exact through offline multi-field divergence', ()
 	);
 	assert.equal( getBlock( doc, 'q2' ).fields.citation.text, 'Lord onius' );
 	assert.equal( canonicalJson( bob.client.doc ), canonicalJson( doc ) );
-	assert.equal( predictedDisposition( bob.client, 'bob#0' ), null );
+	assert.equal( predictedVerdict( bob.client, 'bob#0' ), null );
 } );

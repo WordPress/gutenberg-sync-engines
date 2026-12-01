@@ -36,7 +36,7 @@ function edit(
 ): EngineDocument {
 	return applyIntent( doc, {
 		intentId: 'test',
-		actorId: 'test',
+		authorTabId: 'test',
 		baseSeq: 0,
 		txnId: null,
 		type,
@@ -202,7 +202,7 @@ describe( 'building editor blocks from the document', () => {
 				syncId: 'p1',
 				key: '_wrapper',
 				value: { open: '<p>', close: '</p>' },
-				observedVersion: 0,
+				seenVersion: 0,
 			} )
 		);
 
@@ -312,7 +312,7 @@ describe( 'moving the selection through the rows the editor is about to show', (
 		payload: Record< string, unknown >
 	): IntentEnvelope => ( {
 		intentId: `row-${ ++nextRow }`,
-		actorId: 'u2c22',
+		authorTabId: 'u2c22',
 		baseSeq: 0,
 		txnId: null,
 		type,
@@ -528,7 +528,7 @@ describe( 'moving the selection through the rows the editor is about to show', (
 		// One edit that a split divided: a part for each block.
 		const divided: IntentEnvelope = {
 			...textRow( [ { retain: 2 }, { delete: 4 } ] ),
-			textSlices: [
+			payloadParts: [
 				{
 					syncId: 'p1',
 					field: 'content',

@@ -24,7 +24,7 @@ class Intent_Log_Sent_Verdicts {
 	 * @return array[] The verdicts. An update with no verdict has none.
 	 */
 	public static function read( array $sent, array $room_response ): array {
-		$from_server = array_values( $room_response['dispositions'] ?? array() );
+		$from_server = array_values( $room_response['verdicts'] ?? array() );
 		$rows        = $room_response['updates'] ?? array();
 		$verdicts    = array();
 
@@ -32,7 +32,7 @@ class Intent_Log_Sent_Verdicts {
 			$data = json_decode( (string) ( $update['data'] ?? '' ), true );
 			$id   = null;
 			if ( is_array( $data ) ) {
-				$id = $data['intentId'] ?? $data['proposalId'] ?? $data['cancelId'] ?? null;
+				$id = $data['intentId'] ?? $data['heldEditId'] ?? $data['cancelId'] ?? null;
 			}
 
 			// The server's answers keep the order of the updates.
@@ -72,16 +72,16 @@ class Intent_Log_Sent_Verdicts {
 			}
 
 			$type = $row['type'] ?? null;
-			if ( WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED === $type && ( $data['intentId'] ?? null ) === $id ) {
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_DISCARDED === $type && ( $data['intentId'] ?? null ) === $id ) {
 				// A thrown-away edit can have an edit row too.
 				return array(
-					'status' => 'voided',
+					'status' => 'discarded',
 					'reason' => $data['reason'],
 				);
 			}
-			if ( WP_Intent_Log_Engine::UPDATE_TYPE_PARKED === $type && ( $data['intent']['intentId'] ?? null ) === $id ) {
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $type && ( $data['intent']['intentId'] ?? null ) === $id ) {
 				$verdict = array(
-					'status' => 'escalated',
+					'status' => 'held',
 					'reason' => $data['reason'],
 				);
 			}

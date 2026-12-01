@@ -150,18 +150,18 @@ const snapshotRow = (
 /**
  * A row for an edit the server set aside for review.
  *
- * @param intent  The edit.
- * @param actorId Its author.
- * @param reason  Why it was set aside.
+ * @param intent      The edit.
+ * @param authorTabId Its author.
+ * @param reason      Why it was set aside.
  * @return The row.
  */
-const parkedRow = (
+const heldRow = (
 	intent: Record< string, unknown >,
-	actorId: string,
+	authorTabId: string,
 	reason = 'concurrent-replace-overlap'
 ) => ( {
-	data: JSON.stringify( { intent, actorId, reason } ),
-	type: INTENT_LOG_UPDATE_TYPES.PARKED,
+	data: JSON.stringify( { intent, authorTabId, reason } ),
+	type: INTENT_LOG_UPDATE_TYPES.HELD,
 } );
 
 /**
@@ -278,8 +278,8 @@ describe( 'provider: review records and decisions', () => {
 			restoreProposal: (
 				_objectType: string,
 				_objectId: string,
-				proposalId: string
-			) => provider.restoreProposal( 'postType', 'post', 1, proposalId ),
+				heldEditId: string
+			) => provider.restoreProposal( 'postType', 'post', 1, heldEditId ),
 			// Sends one batch of operations, as core-data would.
 			edit: ( operations: EditOperation[] ) =>
 				provider.applyEditBatch( 'postType', 'post', 1, {
@@ -291,7 +291,7 @@ describe( 'provider: review records and decisions', () => {
 		return { manager, handlers, transport };
 	}
 
-	it( 'publishes parked proposals as conflict records with kind and author', async () => {
+	it( 'publishes held proposals as conflict records with kind and author', async () => {
 		const { manager, transport } = await loadManagedEntity();
 		const changed = jest.fn();
 		const unsubscribe = manager.conflicts.subscribe(
@@ -302,7 +302,7 @@ describe( 'provider: review records and decisions', () => {
 
 		transport.captured.session!.receiveUpdate( snapshotRow( [] ) );
 
-		const proposalRow = ( actorId: string, reason: string ) => ( {
+		const proposalRow = ( authorTabId: string, reason: string ) => ( {
 			data: JSON.stringify( {
 				intent: {
 					intentId: `i-${ reason }`,
@@ -310,11 +310,11 @@ describe( 'provider: review records and decisions', () => {
 					type: 'edit_text',
 					payload: typedAt( 'gone', 0, 'lost words' ),
 				},
-				actorId,
+				authorTabId,
 				reason,
 				context: { excerpt: 'Around here' },
 			} ),
-			type: INTENT_LOG_UPDATE_TYPES.PARKED,
+			type: INTENT_LOG_UPDATE_TYPES.HELD,
 		} );
 
 		transport.captured.session!.receiveUpdate(
@@ -362,7 +362,7 @@ describe( 'provider: review records and decisions', () => {
 			] )
 		);
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
 					intentId: 'p-anchored',
 					txnId: null,
@@ -390,7 +390,7 @@ describe( 'provider: review records and decisions', () => {
 
 		// Document-level intents (entity properties) target the property.
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
 					intentId: 'p-property',
 					txnId: null,
@@ -413,7 +413,7 @@ describe( 'provider: review records and decisions', () => {
 		] );
 	} );
 
-	it( 'a parked insert_block proposal targets the position after its anchor sibling', async () => {
+	it( 'a held insert_block proposal targets the position after its anchor sibling', async () => {
 		const { manager, transport } = await loadManagedEntity();
 
 		transport.captured.session!.receiveUpdate(
@@ -426,7 +426,7 @@ describe( 'provider: review records and decisions', () => {
 			] )
 		);
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
 					intentId: 'ins-1',
 					txnId: null,
@@ -485,10 +485,10 @@ describe( 'provider: review records and decisions', () => {
 
 		transport.captured.session!.receiveUpdate( snapshotRow( [] ) );
 
-		// Bootstrap replay shape: parked row immediately followed by its
-		// resolution row (a long-resolved conflict).
+		// Bootstrap replay shape: held row immediately followed by its
+		// decision row (a long-resolved conflict).
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
 					intentId: 'old-1',
 					txnId: null,
@@ -500,10 +500,10 @@ describe( 'provider: review records and decisions', () => {
 		);
 		transport.captured.session!.receiveUpdate( {
 			data: JSON.stringify( {
-				proposalId: 'old-1',
-				resolution: 'dismissed',
+				heldEditId: 'old-1',
+				decision: 'dismissed',
 			} ),
-			type: INTENT_LOG_UPDATE_TYPES.RESOLVED,
+			type: INTENT_LOG_UPDATE_TYPES.DECIDED,
 		} );
 		await settle();
 		expect(
@@ -513,7 +513,7 @@ describe( 'provider: review records and decisions', () => {
 		// A live open proposal opens a record. Dismissing it emits the
 		// wire row and empties the list.
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
 					intentId: 'live-1',
 					txnId: null,
@@ -532,12 +532,12 @@ describe( 'provider: review records and decisions', () => {
 			action: 'dismiss',
 		} );
 		const resolvedRows = transport.captured.sent.filter(
-			( update ) => INTENT_LOG_UPDATE_TYPES.RESOLVED === update.type
+			( update ) => INTENT_LOG_UPDATE_TYPES.DECIDED === update.type
 		);
 		expect( resolvedRows ).toHaveLength( 1 );
 		expect( JSON.parse( resolvedRows[ 0 ].data ) ).toEqual( {
-			proposalId: 'live-1',
-			resolution: 'dismissed',
+			heldEditId: 'live-1',
+			decision: 'dismissed',
 		} );
 		await settle();
 		expect(
@@ -557,7 +557,7 @@ describe( 'provider: review records and decisions', () => {
 		transport.captured.session!.receiveUpdate( {
 			data: JSON.stringify( {
 				intentId: 'remote-1',
-				actorId: 'u9c9',
+				authorTabId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
 				type: 'edit_text',
@@ -568,10 +568,10 @@ describe( 'provider: review records and decisions', () => {
 		// ...and another author's rewrite of the same word, made on the
 		// same document, was set aside.
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
-					intentId: 'parked-1',
-					actorId: 'u8c8',
+					intentId: 'held-1',
+					authorTabId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
 					type: 'edit_text',
@@ -587,7 +587,7 @@ describe( 'provider: review records and decisions', () => {
 			'1'
 		);
 		expect( conflict ).toMatchObject( {
-			id: 'parked-1',
+			id: 'held-1',
 			kind: 'merge',
 			authorId: 8,
 			target: { type: 'blocks', ids: [ 'p1' ], index: 0, count: 1 },
@@ -606,10 +606,10 @@ describe( 'provider: review records and decisions', () => {
 			] )
 		);
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
-					intentId: 'parked-1',
-					actorId: 'u8c8',
+					intentId: 'held-1',
+					authorTabId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
 					type: 'edit_text',
@@ -634,7 +634,7 @@ describe( 'provider: review records and decisions', () => {
 		transport.captured.session!.receiveUpdate( {
 			data: JSON.stringify( {
 				intentId: 'remote-1',
-				actorId: 'u9c9',
+				authorTabId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
 				type: 'edit_text',
@@ -691,7 +691,7 @@ describe( 'provider: review records and decisions', () => {
 		).toBe( 'resolved' );
 		expect(
 			transport.captured.sent.some(
-				( update ) => INTENT_LOG_UPDATE_TYPES.RESOLVED === update.type
+				( update ) => INTENT_LOG_UPDATE_TYPES.DECIDED === update.type
 			)
 		).toBe( true );
 	} );
@@ -706,10 +706,10 @@ describe( 'provider: review records and decisions', () => {
 			] )
 		);
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
-					intentId: 'parked-1',
-					actorId: 'u8c8',
+					intentId: 'held-1',
+					authorTabId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
 					type: 'edit_text',
@@ -727,7 +727,7 @@ describe( 'provider: review records and decisions', () => {
 		transport.captured.session!.receiveUpdate( {
 			data: JSON.stringify( {
 				intentId: 'remote-1',
-				actorId: 'u9c9',
+				authorTabId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
 				type: 'edit_text',
@@ -753,16 +753,16 @@ describe( 'provider: review records and decisions', () => {
 				{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello' },
 			] )
 		);
-		// Two parked keystrokes on the same block: one record.
+		// Two held keystrokes on the same block: one record.
 		for ( const [ intentId, offset, text ] of [
 			[ 'k1', 5, '!' ],
 			[ 'k2', 6, '?' ],
 		] as Array< [ string, number, string ] > ) {
 			transport.captured.session!.receiveUpdate(
-				parkedRow(
+				heldRow(
 					{
 						intentId,
-						actorId: 'u8c8',
+						authorTabId: 'u8c8',
 						baseSeq: 0,
 						txnId: null,
 						type: 'edit_text',
@@ -804,14 +804,14 @@ describe( 'provider: review records and decisions', () => {
 			type: update.type,
 			decoded: JSON.parse( update.data ),
 		} ) );
-		const firstResolution = sent.findIndex(
-			( row ) => INTENT_LOG_UPDATE_TYPES.RESOLVED === row.type
+		const firstDecision = sent.findIndex(
+			( row ) => INTENT_LOG_UPDATE_TYPES.DECIDED === row.type
 		);
 		const intents = sent.filter(
 			( row ) => INTENT_LOG_UPDATE_TYPES.INTENT === row.type
 		);
 		// The replacement is an ordinary edit of the SAME block, under one
-		// txn, and every intent precedes every resolution.
+		// txn, and every intent precedes every decision.
 		expect( intents.length ).toBeGreaterThan( 0 );
 		expect(
 			intents.every( ( row ) => 'p1' === row.decoded.payload.syncId )
@@ -820,12 +820,12 @@ describe( 'provider: review records and decisions', () => {
 			new Set( intents.map( ( row ) => row.decoded.txnId ) ).size
 		).toBe( 1 );
 		expect( intents[ 0 ].decoded.txnId ).toEqual( expect.any( String ) );
-		expect( firstResolution ).toBe( intents.length );
+		expect( firstDecision ).toBe( intents.length );
 		expect(
-			sent.slice( firstResolution ).map( ( row ) => row.decoded )
+			sent.slice( firstDecision ).map( ( row ) => row.decoded )
 		).toEqual( [
-			{ proposalId: 'k1', resolution: 'dismissed' },
-			{ proposalId: 'k2', resolution: 'dismissed' },
+			{ heldEditId: 'k1', decision: 'dismissed' },
+			{ heldEditId: 'k2', decision: 'dismissed' },
 		] );
 
 		// The document holds the merged text, and the record is closed.
@@ -854,10 +854,10 @@ describe( 'provider: review records and decisions', () => {
 			[ 'm2', 'p3', 5 ],
 		] as Array< [ string, string, number ] > ) {
 			transport.captured.session!.receiveUpdate(
-				parkedRow(
+				heldRow(
 					{
 						intentId,
-						actorId: 'u8c8',
+						authorTabId: 'u8c8',
 						baseSeq: 0,
 						txnId: 'txn-ends',
 						type: 'edit_text',
@@ -956,10 +956,10 @@ describe( 'provider: review records and decisions', () => {
 			[ 'm2', 'p3', 5 ],
 		] as Array< [ string, string, number ] > ) {
 			transport.captured.session!.receiveUpdate(
-				parkedRow(
+				heldRow(
 					{
 						intentId,
-						actorId: 'u8c8',
+						authorTabId: 'u8c8',
 						baseSeq: 0,
 						txnId: 'txn-ends',
 						type: 'edit_text',
@@ -1022,10 +1022,10 @@ describe( 'provider: review records and decisions', () => {
 			[ 'm2', 'p3', 5 ],
 		] as Array< [ string, string, number ] > ) {
 			transport.captured.session!.receiveUpdate(
-				parkedRow(
+				heldRow(
 					{
 						intentId,
-						actorId: 'u8c8',
+						authorTabId: 'u8c8',
 						baseSeq: 0,
 						txnId: 'txn-ends',
 						type: 'edit_text',
@@ -1075,10 +1075,10 @@ describe( 'provider: review records and decisions', () => {
 			] )
 		);
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
-					intentId: 'parked-1',
-					actorId: 'u8c8',
+					intentId: 'held-1',
+					authorTabId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
 					type: 'edit_text',
@@ -1089,7 +1089,7 @@ describe( 'provider: review records and decisions', () => {
 		);
 		await settle();
 
-		manager.conflicts.resolveConflict( 'postType/post', '1', 'parked-1', {
+		manager.conflicts.resolveConflict( 'postType/post', '1', 'held-1', {
 			action: 'accept',
 			content: '',
 		} );
@@ -1134,7 +1134,7 @@ describe( 'provider: review records and decisions', () => {
 		 */
 		const exchange = ( edits: ReturnType< typeof takeSent > ) => {
 			const proposalsBefore = server.proposals.length;
-			const dispositions = serverIngestBatch( server, edits );
+			const verdicts = serverIngestBatch( server, edits );
 
 			server.log.slice( session.getSeq() ).forEach( ( row, index ) => {
 				session.receiveUpdate( {
@@ -1151,19 +1151,19 @@ describe( 'provider: review records and decisions', () => {
 			) ) {
 				session.receiveUpdate( {
 					data: JSON.stringify( proposal ),
-					type: INTENT_LOG_UPDATE_TYPES.PARKED,
+					type: INTENT_LOG_UPDATE_TYPES.HELD,
 				} );
 			}
 
-			session.receiveDispositions?.(
-				dispositions.map( ( disposition, index ) => ( {
-					...disposition,
+			session.receiveVerdicts?.(
+				verdicts.map( ( verdict, index ) => ( {
+					...verdict,
 					intentId: edits[ index ].intentId,
 				} ) )
 			);
 
-			return dispositions.map(
-				( disposition ) => disposition.reason ?? disposition.status
+			return verdicts.map(
+				( verdict ) => verdict.reason ?? verdict.status
 			);
 		};
 
@@ -1226,13 +1226,13 @@ describe( 'provider: review records and decisions', () => {
 			serverIngestBatch( server, [
 				{
 					intentId: 'a-1',
-					actorId: 'u9c9',
+					authorTabId: 'u9c9',
 					baseSeq: 0,
 					txnId: null,
 					type: 'edit_text',
 					payload: rewriteAt( 'p1', 14, 3, 'not' ),
 				},
-			] ).map( ( disposition ) => disposition.status )
+			] ).map( ( verdict ) => verdict.status )
 		).toEqual( [ 'applied' ] );
 		expect( exchange( rewrite ) ).toEqual( [
 			'concurrent-replace-overlap',
@@ -1242,10 +1242,10 @@ describe( 'provider: review records and decisions', () => {
 		expect( split ).toMatchObject( [
 			{
 				type: 'split_block',
-				setAside: { reason: 'dependent-on-escalated' },
+				heldByTab: { reason: 'dependent-on-held' },
 			},
 		] );
-		expect( exchange( split ) ).toEqual( [ 'dependent-on-escalated' ] );
+		expect( exchange( split ) ).toEqual( [ 'dependent-on-held' ] );
 		await settle();
 
 		// B's document no longer shows the split.
@@ -1322,31 +1322,31 @@ describe( 'provider: review records and decisions', () => {
 		session.receiveUpdate( {
 			data: JSON.stringify( {
 				intentId: 'remote-title-1',
-				actorId: 'u9c9',
+				authorTabId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
 				type: 'set_property',
 				payload: {
 					name: 'title',
 					value: 'Winning title',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			} ),
 			type: INTENT_LOG_UPDATE_TYPES.INTENT,
 		} );
-		// ...and another author's title against the same base parked.
+		// ...and another author's title against the same base held.
 		session.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
 					intentId: 'p-title',
-					actorId: 'u8c8',
+					authorTabId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
 					type: 'set_property',
 					payload: {
 						name: 'title',
 						value: 'Set-aside title',
-						observedVersion: 0,
+						seenVersion: 0,
 					},
 				},
 				'u8c8',
@@ -1362,8 +1362,8 @@ describe( 'provider: review records and decisions', () => {
 				target: { type: 'property', name: 'title' },
 			} ),
 		] );
-		const observedVersion = session.getDocument()!.propVersions!.title;
-		expect( observedVersion ).toBeGreaterThan( 0 );
+		const seenVersion = session.getDocument()!.propVersions!.title;
+		expect( seenVersion ).toBeGreaterThan( 0 );
 		transport.captured.sent.length = 0;
 
 		manager.conflicts.resolveConflict( 'postType/post', '1', 'p-title', {
@@ -1385,13 +1385,13 @@ describe( 'provider: review records and decisions', () => {
 					payload: {
 						name: 'title',
 						value: 'Merged title',
-						observedVersion,
+						seenVersion,
 					},
 				} ),
 			},
 			{
-				type: INTENT_LOG_UPDATE_TYPES.RESOLVED,
-				decoded: { proposalId: 'p-title', resolution: 'dismissed' },
+				type: INTENT_LOG_UPDATE_TYPES.DECIDED,
+				decoded: { heldEditId: 'p-title', decision: 'dismissed' },
 			},
 		] );
 
@@ -1417,7 +1417,7 @@ describe( 'provider: review records and decisions', () => {
 			] )
 		);
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
 					intentId: 'lost-1',
 					txnId: null,
@@ -1446,11 +1446,11 @@ describe( 'provider: review records and decisions', () => {
 			typedAt( 'p1', 'Existing text'.length, ' recovered' )
 		);
 		const resolved = sentTypes.find(
-			( row ) => INTENT_LOG_UPDATE_TYPES.RESOLVED === row.type
+			( row ) => INTENT_LOG_UPDATE_TYPES.DECIDED === row.type
 		);
 		expect( resolved!.decoded ).toEqual( {
-			proposalId: 'lost-1',
-			resolution: 'restored',
+			heldEditId: 'lost-1',
+			decision: 'accepted',
 		} );
 		// The restored content reached the editor push path.
 		const lastBlocks = handlers.edits.at( -1 ) as {
@@ -1461,7 +1461,7 @@ describe( 'provider: review records and decisions', () => {
 		);
 	} );
 
-	it( 'restoreProposal re-inserts a parked block under fresh identity, then resolves', async () => {
+	it( 'restoreProposal re-inserts a held block under fresh identity, then resolves', async () => {
 		const { manager, transport } = await loadManagedEntity();
 		transport.captured.session!.receiveUpdate(
 			snapshotRow( [
@@ -1474,9 +1474,9 @@ describe( 'provider: review records and decisions', () => {
 		);
 		// A requires-approval park of a raw-attr block (core/html shape).
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
-					intentId: 'parked-html',
+					intentId: 'held-html',
 					txnId: null,
 					type: 'insert_block',
 					payload: {
@@ -1495,7 +1495,7 @@ describe( 'provider: review records and decisions', () => {
 		);
 		await settle();
 
-		manager.restoreProposal( 'postType/post', '1', 'parked-html' );
+		manager.restoreProposal( 'postType/post', '1', 'held-html' );
 
 		const sentTypes = transport.captured.sent.map( ( update ) => ( {
 			type: update.type,
@@ -1518,19 +1518,19 @@ describe( 'provider: review records and decisions', () => {
 		);
 		expect( authored!.decoded.payload.afterSiblingId ).toBe( 'p1' );
 		const resolved = sentTypes.find(
-			( row ) => INTENT_LOG_UPDATE_TYPES.RESOLVED === row.type
+			( row ) => INTENT_LOG_UPDATE_TYPES.DECIDED === row.type
 		);
 		expect( resolved!.decoded ).toEqual( {
-			proposalId: 'parked-html',
-			resolution: 'restored',
+			heldEditId: 'held-html',
+			decision: 'accepted',
 		} );
 	} );
 
-	it( 'restoreProposal re-authors a parked format application, then resolves', async () => {
+	it( 'restoreProposal re-authors a held format application, then resolves', async () => {
 		const { manager, transport } = await loadManagedEntity();
 		// The kses lane's shape for a custom HTML block content change: the
 		// placeholder character landed as safe plain text, and only the
-		// format carrying the markup parked.
+		// format carrying the markup held.
 		transport.captured.session!.receiveUpdate(
 			snapshotRow( [
 				{
@@ -1542,9 +1542,9 @@ describe( 'provider: review records and decisions', () => {
 		);
 		const format = 'obj|{"html":"<script>alert(0);</script>"}';
 		transport.captured.session!.receiveUpdate(
-			parkedRow(
+			heldRow(
 				{
-					intentId: 'parked-format',
+					intentId: 'held-format',
 					txnId: null,
 					type: 'format_text',
 					payload: {
@@ -1562,7 +1562,7 @@ describe( 'provider: review records and decisions', () => {
 		);
 		await settle();
 
-		manager.restoreProposal( 'postType/post', '1', 'parked-format' );
+		manager.restoreProposal( 'postType/post', '1', 'held-format' );
 
 		// The format re-applies over the surviving placeholder as an
 		// ORDINARY intent (carrying the restorer's capability), and the
@@ -1586,11 +1586,11 @@ describe( 'provider: review records and decisions', () => {
 			on: true,
 		} );
 		const resolved = sentTypes.find(
-			( row ) => INTENT_LOG_UPDATE_TYPES.RESOLVED === row.type
+			( row ) => INTENT_LOG_UPDATE_TYPES.DECIDED === row.type
 		);
 		expect( resolved!.decoded ).toEqual( {
-			proposalId: 'parked-format',
-			resolution: 'restored',
+			heldEditId: 'held-format',
+			decision: 'accepted',
 		} );
 	} );
 } );

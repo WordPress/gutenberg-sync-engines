@@ -14,10 +14,10 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 	 *
 	 * The plan_batch() method is THE shared deterministic core: a pure function of
 	 * (units, log, doc-at) that decides, for one client's batch, which
-	 * intents apply (with transformed payloads), which escalate to the
+	 * intents apply (with transformed payloads), which hold to the
 	 * proposal lane, and which void. The server commits a plan at ingest; a
 	 * caught-up JS client runs the same planner over its log copy to predict
-	 * dispositions — so this implementation must match the JS one exactly.
+	 * verdicts — so this implementation must match the JS one exactly.
 	 *
 	 * Two edits made at the same time are adjusted around each other by one
 	 * function, adjust_pair(). The server walks a batch of one tab's edits
@@ -36,12 +36,12 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 	 */
 	class WP_Intent_Log_Planner {
 		/**
-		 * Every reason an intent can escalate.
+		 * Every reason an intent can hold.
 		 *
 		 * @since 7.2.0
 		 * @var string[]
 		 */
-		const ESCALATION_REASONS = array(
+		const HOLD_REASONS = array(
 			'target-deleted',
 			'range-crosses-split',
 			'concurrent-insert-in-range',
@@ -51,18 +51,18 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			'merge-dropped-field',
 			'attr-conflict',
 			'property-conflict',
-			'dependent-on-escalated',
+			'dependent-on-held',
 		);
 
 		/**
 		 * The reasons a tab may give when it sets aside one of its own
-		 * unsent edits (see is_valid_set_aside()): the clashes adjust_pair()
+		 * unsent edits (see is_valid_held_by_tab()): the clashes adjust_pair()
 		 * finds, and following an edit that was set aside.
 		 *
 		 * @since n.e.x.t
 		 * @var string[]
 		 */
-		const SET_ASIDE_MARK_REASONS = self::ESCALATION_REASONS;
+		const HELD_BY_TAB_REASONS = self::HOLD_REASONS;
 
 		/**
 		 * The text family: a text edit (every insert, delete and rewrite,
@@ -169,9 +169,9 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @return string[] Frame keys.
 		 */
 		public static function frame_read_targets( array $intent ): array {
-			if ( isset( $intent['textSlices'] ) ) {
+			if ( isset( $intent['payloadParts'] ) ) {
 				$targets = array();
-				foreach ( WP_Intent_Log_Document::text_slice_intents( $intent ) as $part ) {
+				foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
 					$targets = array_merge( $targets, self::frame_read_targets( $part ) );
 				}
 				return $targets;
@@ -201,9 +201,9 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @return string[] Frame keys.
 		 */
 		public static function frame_write_targets( array $intent ): array {
-			if ( isset( $intent['textSlices'] ) ) {
+			if ( isset( $intent['payloadParts'] ) ) {
 				$targets = array();
-				foreach ( WP_Intent_Log_Document::text_slice_intents( $intent ) as $part ) {
+				foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
 					$targets = array_merge( $targets, self::frame_write_targets( $part ) );
 				}
 				return $targets;
@@ -313,20 +313,20 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 
 			$schemas = array(
 				'set_attr'             => array(
-					'syncId'          => $is_sync_id,
-					'key'             => $is_nonempty_string,
-					'value'           => $is_any,
-					'observedVersion' => $is_nn_int,
+					'syncId'      => $is_sync_id,
+					'key'         => $is_nonempty_string,
+					'value'       => $is_any,
+					'seenVersion' => $is_nn_int,
 				),
 				'remove_attr'          => array(
-					'syncId'          => $is_sync_id,
-					'key'             => $is_nonempty_string,
-					'observedVersion' => $is_nn_int,
+					'syncId'      => $is_sync_id,
+					'key'         => $is_nonempty_string,
+					'seenVersion' => $is_nn_int,
 				),
 				'set_property'         => array(
-					'name'            => $is_nonempty_string,
-					'value'           => $is_any,
-					'observedVersion' => $is_nn_int,
+					'name'        => $is_nonempty_string,
+					'value'       => $is_any,
+					'seenVersion' => $is_nn_int,
 				),
 				'insert_block'         => array(
 					'block'          => $is_block,
@@ -371,10 +371,10 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					'on'     => 'is_bool',
 				),
 				'replace_attr_content' => array(
-					'syncId'          => $is_sync_id,
-					'field'           => $is_nonempty_string,
-					'newText'         => $is_text,
-					'observedVersion' => $is_nn_int,
+					'syncId'      => $is_sync_id,
+					'field'       => $is_nonempty_string,
+					'newText'     => $is_text,
+					'seenVersion' => $is_nn_int,
 				),
 			);
 
@@ -408,9 +408,9 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @return string[] Required block ids.
 		 */
 		private static function required_targets( array $intent ): array {
-			if ( isset( $intent['textSlices'] ) ) {
+			if ( isset( $intent['payloadParts'] ) ) {
 				$targets = array();
-				foreach ( WP_Intent_Log_Document::text_slice_intents( $intent ) as $part ) {
+				foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
 					$targets = array_merge( $targets, self::required_targets( $part ) );
 				}
 				return $targets;
@@ -470,11 +470,11 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 *
 		 * @param array  $intent The edit.
 		 * @param string $reason Escalation reason.
-		 * @return array array( 'outcome' => 'escalate', 'intent', 'reason' ).
+		 * @return array array( 'outcome' => 'hold', 'intent', 'reason' ).
 		 */
-		private static function escalate( array $intent, string $reason ): array {
+		private static function hold( array $intent, string $reason ): array {
 			return array(
-				'outcome' => 'escalate',
+				'outcome' => 'hold',
 				'intent'  => $intent,
 				'reason'  => $reason,
 			);
@@ -489,7 +489,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @param string $reason Void reason.
 		 * @return array array( 'outcome' => 'void', 'intent', 'reason' ).
 		 */
-		private static function void_out( array $intent, string $reason ): array {
+		private static function discard( array $intent, string $reason ): array {
 			return array(
 				'outcome' => 'void',
 				'intent'  => $intent,
@@ -738,7 +738,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @param array    $theirs  Their edit (no parts: see adjust_pair()).
 		 * @param callable $get_doc fn(): array, the document just before
 		 *                          theirs applied (for subtree checks).
-		 * @return array array( 'outcome' => 'clean'|'escalate'|'void', 'intent' => array, 'reason' => ?string ).
+		 * @return array array( 'outcome' => 'clean'|'hold'|'void', 'intent' => array, 'reason' => ?string ).
 		 */
 		private static function mine_after( array $mine, array $theirs, callable $get_doc ): array {
 			$type    = $mine['type'];
@@ -754,9 +754,9 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					foreach ( self::required_targets( $mine ) as $id ) {
 						if ( WP_Intent_Log_Document::subtree_contains( $removed, $id ) ) {
 							if ( 'remove_block' === $type && $id === $payload['syncId'] ) {
-								return self::void_out( $mine, 'already-removed' );
+								return self::discard( $mine, 'already-removed' );
 							}
-							return self::escalate( $mine, 'target-deleted' );
+							return self::hold( $mine, 'target-deleted' );
 						}
 					}
 					return self::clean( $mine );
@@ -799,12 +799,12 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 						$moved = self::split_text_edit( $mine, $cut, $other['newSyncId'], true );
 						if ( $moved['crosses'] ) {
 							// Where a rewrite across a split belongs needs review.
-							return self::escalate( $mine, 'range-crosses-split' );
+							return self::hold( $mine, 'range-crosses-split' );
 						}
 						if ( null !== $moved['intent'] ) {
 							return self::clean( $moved['intent'] );
 						}
-						return self::void_out( $mine, 'already-deleted' );
+						return self::discard( $mine, 'already-deleted' );
 					}
 					return self::clean( self::split_format_range( $mine, $cut, $other['newSyncId'] ) );
 
@@ -819,20 +819,20 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 						 * and are not silently dropped when applied: the drop
 						 * must never swallow another person's work. The one
 						 * harmless case: a concurrent merge of the SAME pair
-						 * already did what this intent wanted, so it voids.
+						 * already did what this intent wanted, so it discards.
 						 */
 						if (
 							'merge_blocks' === $type &&
 							$payload['absorbedId'] === $other['absorbedId'] &&
 							$payload['survivorId'] === $other['survivorId']
 						) {
-							return self::void_out( $mine, 'already-merged' );
+							return self::discard( $mine, 'already-merged' );
 						}
 						$absorbed_block = WP_Intent_Log_Document::get_block( $get_doc(), $other['absorbedId'] );
 						if ( null !== $absorbed_block ) {
 							foreach ( self::required_targets( $mine ) as $id ) {
 								if ( WP_Intent_Log_Document::subtree_contains( $absorbed_block, $id ) ) {
-									return self::escalate( $mine, 'target-deleted' );
+									return self::hold( $mine, 'target-deleted' );
 								}
 							}
 						}
@@ -864,7 +864,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 							if ( 'edit_text' === $type ) {
 								$reason = WP_Intent_Log_Text_Ops::overlaps( $payload['ops'], $landed );
 								if ( null !== $reason ) {
-									return self::escalate( $mine, $reason );
+									return self::hold( $mine, $reason );
 								}
 								return self::clean(
 									self::with_payload(
@@ -890,7 +890,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					// dropped. The drop must not silently swallow another
 					// person's work.
 					if ( 'replace_attr_content' === $type || $payload['field'] !== $other['field'] ) {
-						return self::escalate( $mine, 'merge-dropped-field' );
+						return self::hold( $mine, 'merge-dropped-field' );
 					}
 					// The merged field follows the content across the join.
 					$join = $other['joinOffset'];
@@ -947,7 +947,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					if ( 'edit_text' === $type ) {
 						$reason = WP_Intent_Log_Text_Ops::overlaps( $payload['ops'], $other['ops'] );
 						if ( null !== $reason ) {
-							return self::escalate( $mine, $reason );
+							return self::hold( $mine, $reason );
 						}
 						// Two inserts at one place keep the order the server
 						// accepted them in: theirs first.
@@ -955,11 +955,11 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 						if ( count( $ops ) > 0 ) {
 							return self::clean( self::with_payload( $mine, array( 'ops' => $ops ) ) );
 						}
-						return self::void_out( $mine, 'already-deleted' );
+						return self::discard( $mine, 'already-deleted' );
 					}
 					if ( 'split_block' === $type ) {
 						if ( WP_Intent_Log_Text_Ops::is_inside_removed( $other['ops'], $payload['offset'] ) ) {
-							return self::escalate( $mine, 'position-in-deleted-range' );
+							return self::hold( $mine, 'position-in-deleted-range' );
 						}
 						return self::clean(
 							self::with_payload(
@@ -972,20 +972,20 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					if ( null !== $moved ) {
 						return self::clean( $moved );
 					}
-					return self::void_out( $mine, 'already-deleted' );
+					return self::discard( $mine, 'already-deleted' );
 
 				case 'replace_attr_content':
 					// Field-scoped: a rewrite of one whole field leaves
 					// concurrent edits to the block's other fields untouched.
 					if ( self::targets_text_of( $mine, $other['syncId'], $other['field'] ) ) {
-						return self::escalate( $mine, 'content-replaced' );
+						return self::hold( $mine, 'content-replaced' );
 					}
 					if (
 						'replace_attr_content' === $type &&
 						$payload['syncId'] === $other['syncId'] &&
 						$payload['field'] === $other['field']
 					) {
-						return self::escalate( $mine, 'content-replaced' );
+						return self::hold( $mine, 'content-replaced' );
 					}
 					if ( self::joins_onto( $mine, $other['syncId'], $other['field'] ) ) {
 						return self::clean(
@@ -1007,7 +1007,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					) {
 						// Escalation rule 3: the per-key register saw a write
 						// this intent did not observe.
-						return self::escalate( $mine, 'attr-conflict' );
+						return self::hold( $mine, 'attr-conflict' );
 					}
 					return self::clean( $mine );
 
@@ -1015,7 +1015,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					if ( 'set_property' === $type && $payload['name'] === $other['name'] ) {
 						// Escalation rule 3, entity analog: the per-property
 						// register saw a write this intent did not observe.
-						return self::escalate( $mine, 'property-conflict' );
+						return self::hold( $mine, 'property-conflict' );
 					}
 					return self::clean( $mine );
 			}
@@ -1040,7 +1040,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @return array The stand-in, with their row's envelope.
 		 */
 		private static function stand_in( array $theirs, string $type, array $payload ): array {
-			unset( $theirs['absorbedLength'], $theirs['textSlices'] );
+			unset( $theirs['absorbedLength'], $theirs['payloadParts'] );
 			$theirs['type']    = $type;
 			$theirs['payload'] = $payload;
 			return $theirs;
@@ -1382,13 +1382,13 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 *                          theirs applied. Called only when a rule
 		 *                          needs it.
 		 * @return array array( 'mine' => my edit after theirs (an outcome:
-		 *               clean, escalate or void), 'theirs' => their edit
+		 *               clean, hold or void), 'theirs' => their edit
 		 *               after mine: unchanged when mine is set aside, null
 		 *               when nothing is left of it ).
 		 */
 		public static function adjust_pair( array $mine, array $theirs, callable $get_doc ): array {
-			$my_parts    = WP_Intent_Log_Document::text_slice_intents( $mine );
-			$their_parts = WP_Intent_Log_Document::text_slice_intents( $theirs );
+			$my_parts    = WP_Intent_Log_Document::payload_part_intents( $mine );
+			$their_parts = WP_Intent_Log_Document::payload_part_intents( $theirs );
 
 			// My edit after theirs: each of my parts goes around every part
 			// of theirs.
@@ -1398,7 +1398,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 				$current = $part;
 				foreach ( $their_parts as $other ) {
 					$result = self::mine_after( $current, $other, $get_doc );
-					if ( 'escalate' === $result['outcome'] ) {
+					if ( 'hold' === $result['outcome'] ) {
 						// A set-aside edit is not in the document, so theirs
 						// stays as it is.
 						$result['intent'] = $mine;
@@ -1415,7 +1415,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					$current = $result['intent'];
 				}
 				if ( null !== $current ) {
-					foreach ( WP_Intent_Log_Document::text_slice_intents( $current ) as $moved ) {
+					foreach ( WP_Intent_Log_Document::payload_part_intents( $current ) as $moved ) {
 						$kept[] = array(
 							'part' => $moved,
 							'came' => ( $moved['payload']['syncId'] ?? null ) !== ( $part['payload']['syncId'] ?? null ),
@@ -1423,7 +1423,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					}
 				}
 			}
-			if ( isset( $mine['textSlices'] ) ) {
+			if ( isset( $mine['payloadParts'] ) ) {
 				$mine_moved  = self::combine_parts( $mine, $kept, $theirs );
 				$void_reason = 'already-deleted';
 			} elseif ( 1 === count( $kept ) ) {
@@ -1445,7 +1445,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					}
 				}
 				if ( null !== $current ) {
-					foreach ( WP_Intent_Log_Document::text_slice_intents( $current ) as $moved ) {
+					foreach ( WP_Intent_Log_Document::payload_part_intents( $current ) as $moved ) {
 						$left[] = array(
 							'part' => $moved,
 							'came' => ( $moved['payload']['syncId'] ?? null ) !== ( $part['payload']['syncId'] ?? null ),
@@ -1453,7 +1453,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					}
 				}
 			}
-			if ( isset( $theirs['textSlices'] ) ) {
+			if ( isset( $theirs['payloadParts'] ) ) {
 				$theirs_moved = self::combine_parts( $theirs, $left, $mine );
 			} elseif ( 1 === count( $left ) ) {
 				$theirs_moved = $left[0]['part'];
@@ -1464,7 +1464,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			if ( null !== $mine_moved ) {
 				$mine_outcome = self::clean( $mine_moved );
 			} else {
-				$mine_outcome = self::void_out( $mine, $void_reason );
+				$mine_outcome = self::discard( $mine, $void_reason );
 			}
 			return array(
 				'mine'   => $mine_outcome,
@@ -1484,7 +1484,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @param callable $doc_at fn( int $seq ): array, the document at a
 		 *                         log position.
 		 * @return array The edit after the rows (a clean outcome), or how
-		 *               it was settled, with 'atSeq': the row that settled
+		 *               it was settled, with 'clashSeq': the row that settled
 		 *               it.
 		 */
 		public static function move_intent_past( array $intent, array $rows, callable $doc_at ): array {
@@ -1502,8 +1502,8 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					}
 				);
 				if ( 'clean' !== $pair['mine']['outcome'] ) {
-					$settled          = $pair['mine'];
-					$settled['atSeq'] = $seq;
+					$settled             = $pair['mine'];
+					$settled['clashSeq'] = $seq;
 					return $settled;
 				}
 				$current = $pair['mine']['intent'];
@@ -1548,7 +1548,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 						}
 					}
 				}
-				if ( $counts && ( null === $found || $phantom['atSeq'] > $found['atSeq'] ) ) {
+				if ( $counts && ( null === $found || $phantom['clashSeq'] > $found['clashSeq'] ) ) {
 					$found = $phantom;
 				}
 			}
@@ -1563,37 +1563,37 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @since n.e.x.t
 		 *
 		 * @param array $intent The set-aside edit.
-		 * @param int   $at_seq Log index of the row that settled it.
+		 * @param int   $clash_seq Log index of the row that settled it.
 		 * @return array array( 'intentId', 'writes' => frame keys,
-		 *               'created' => block ids, 'atSeq' ).
+		 *               'created' => block ids, 'clashSeq' ).
 		 */
-		public static function phantom_of( array $intent, int $at_seq ): array {
+		public static function phantom_of( array $intent, int $clash_seq ): array {
 			return array(
 				'intentId' => $intent['intentId'],
 				'writes'   => self::frame_write_targets( $intent ),
 				'created'  => self::created_ids( $intent ),
-				'atSeq'    => $at_seq,
+				'clashSeq' => $clash_seq,
 			);
 		}
 
 		/**
 		 * Whether a value has the shape of a set-aside mark: exactly two
-		 * members, `reason` (one of SET_ASIDE_MARK_REASONS) and `atSeq` (a
+		 * members, `reason` (one of HELD_BY_TAB_REASONS) and `clashSeq` (a
 		 * whole number, zero or more). Says nothing about the log: see
-		 * is_valid_set_aside().
+		 * is_valid_held_by_tab().
 		 *
 		 * @since n.e.x.t
 		 *
 		 * @param mixed $mark Candidate mark.
 		 * @return bool Whether it is a well-formed mark.
 		 */
-		public static function is_set_aside_mark( $mark ): bool {
+		public static function is_held_by_tab_mark( $mark ): bool {
 			return is_array( $mark ) &&
 				2 === count( $mark ) &&
 				is_string( $mark['reason'] ?? null ) &&
-				in_array( $mark['reason'], self::SET_ASIDE_MARK_REASONS, true ) &&
-				is_int( $mark['atSeq'] ?? null ) &&
-				$mark['atSeq'] >= 0;
+				in_array( $mark['reason'], self::HELD_BY_TAB_REASONS, true ) &&
+				is_int( $mark['clashSeq'] ?? null ) &&
+				$mark['clashSeq'] >= 0;
 		}
 
 		/**
@@ -1605,9 +1605,9 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * that reason only the position is checked.
 		 *
 		 *     // An unsent edit that clashed with the row at position 41.
-		 *     $intent['setAside'] = array(
+		 *     $intent['heldByTab'] = array(
 		 *         'reason' => 'position-in-deleted-range',
-		 *         'atSeq'  => 41,
+		 *         'clashSeq'  => 41,
 		 *     );
 		 *
 		 * @since n.e.x.t
@@ -1617,23 +1617,23 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * @param int   $first_seq Sequence number of the first entry in $log.
 		 * @return bool Whether the mark is usable.
 		 */
-		public static function is_valid_set_aside( array $intent, array $log, int $first_seq = 0 ): bool {
-			$mark = $intent['setAside'] ?? null;
-			if ( ! self::is_set_aside_mark( $mark ) ) {
+		public static function is_valid_held_by_tab( array $intent, array $log, int $first_seq = 0 ): bool {
+			$mark = $intent['heldByTab'] ?? null;
+			if ( ! self::is_held_by_tab_mark( $mark ) ) {
 				return false;
 			}
 			$head = $first_seq + count( $log );
-			if ( 'dependent-on-escalated' === $mark['reason'] ) {
-				return $mark['atSeq'] <= $head;
+			if ( 'dependent-on-held' === $mark['reason'] ) {
+				return $mark['clashSeq'] <= $head;
 			}
-			if ( $mark['atSeq'] < $intent['baseSeq'] || $mark['atSeq'] >= $head ) {
+			if ( $mark['clashSeq'] < $intent['baseSeq'] || $mark['clashSeq'] >= $head ) {
 				return false;
 			}
-			$index = $mark['atSeq'] - $first_seq;
+			$index = $mark['clashSeq'] - $first_seq;
 			if ( $index < 0 || ! isset( $log[ $index ] ) ) {
 				return false;
 			}
-			return $log[ $index ]['actorId'] !== $intent['actorId'];
+			return $log[ $index ]['authorTabId'] !== $intent['authorTabId'];
 		}
 
 		/**
@@ -1654,7 +1654,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		public static function follows_own_row( array $intent, array $log, int $first_seq = 0 ): bool {
 			$count = count( $log );
 			for ( $i = max( 0, $intent['baseSeq'] - $first_seq ); $i < $count; $i++ ) {
-				if ( $log[ $i ]['actorId'] === $intent['actorId'] ) {
+				if ( $log[ $i ]['authorTabId'] === $intent['authorTabId'] ) {
 					return true;
 				}
 			}
@@ -1686,9 +1686,9 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 *   does.
 		 * - An edit that follows a set-aside edit of this batch: it reads a
 		 *   field that one wrote, or needs a block that one created
-		 *   (`dependent-on-escalated`). It was made on text the document
+		 *   (`dependent-on-held`). It was made on text the document
 		 *   does not have.
-		 * - An edit the tab marked itself (`setAside`). It is not combined.
+		 * - An edit the tab marked itself (`heldByTab`). It is not combined.
 		 *
 		 * @since 7.2.0
 		 *
@@ -1704,10 +1704,10 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 *                            or after it.
 		 * @return array array( 'rows' => row[], 'headDoc' => array, 'moved'
 		 *               => array ). Each row: array( 'intent',
-		 *               'disposition', 'accepted' => ?array, 'proposal' =>
+		 *               'verdict', 'accepted' => ?array, 'proposal' =>
 		 *               ?array ). `accepted` is the adjusted intent to
 		 *               append. A proposal carries the edit as its author
-		 *               sent it and 'atSeq', the log index of the row that
+		 *               sent it and 'clashSeq', the log index of the row that
 		 *               settled it. `moved` holds the rows
 		 *               after the batch's last position, each as it looks
 		 *               after the batch: array( 'seq', 'intent' => ?array ).
@@ -1759,7 +1759,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			foreach ( $units as $unit ) {
 				$unit = array_values( $unit );
 				foreach ( $unit as $member ) {
-					if ( ! isset( $member['setAside'] ) ) {
+					if ( ! isset( $member['heldByTab'] ) ) {
 						$align_to( $member['baseSeq'] );
 						break;
 					}
@@ -1772,25 +1772,25 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 				$unit_phantoms = array();
 
 				foreach ( $unit as $intent ) {
-					if ( isset( $intent['setAside'] ) ) {
-						$outcome          = self::escalate( $intent, $intent['setAside']['reason'] );
-						$outcome['atSeq'] = $intent['setAside']['atSeq'];
-						$outcomes[]       = $outcome;
+					if ( isset( $intent['heldByTab'] ) ) {
+						$outcome             = self::hold( $intent, $intent['heldByTab']['reason'] );
+						$outcome['clashSeq'] = $intent['heldByTab']['clashSeq'];
+						$outcomes[]          = $outcome;
 						continue;
 					}
 					$align_to( $intent['baseSeq'] );
 					$candidates = array();
 					foreach ( array_merge( $phantoms, $unit_phantoms ) as $entry ) {
-						if ( $intent['baseSeq'] <= $entry['atSeq'] ) {
+						if ( $intent['baseSeq'] <= $entry['clashSeq'] ) {
 							$candidates[] = $entry;
 						}
 					}
 					$phantom = self::depends_on_phantom( $candidates, $intent );
 					if ( null !== $phantom ) {
-						$outcome          = self::escalate( $intent, 'dependent-on-escalated' );
-						$outcome['atSeq'] = $phantom['atSeq'];
-						$outcomes[]       = $outcome;
-						$unit_phantoms[]  = self::phantom_of( $intent, $phantom['atSeq'] );
+						$outcome             = self::hold( $intent, 'dependent-on-held' );
+						$outcome['clashSeq'] = $phantom['clashSeq'];
+						$outcomes[]          = $outcome;
+						$unit_phantoms[]     = self::phantom_of( $intent, $phantom['clashSeq'] );
 						continue;
 					}
 					$current = $intent;
@@ -1811,10 +1811,10 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 								return $doc_at( $seq );
 							}
 						);
-						if ( 'escalate' === $pair['mine']['outcome'] ) {
-							$settled           = $pair['mine'];
-							$settled['intent'] = $current;
-							$settled['atSeq']  = $seq;
+						if ( 'hold' === $pair['mine']['outcome'] ) {
+							$settled             = $pair['mine'];
+							$settled['intent']   = $current;
+							$settled['clashSeq'] = $seq;
 							break;
 						}
 						$next[] = array(
@@ -1824,17 +1824,17 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 						if ( 'void' === $pair['mine']['outcome'] ) {
 							// Nothing is left of my edit. The rest of their
 							// rows stay as they are.
-							$settled           = $pair['mine'];
-							$settled['intent'] = $current;
-							$settled['atSeq']  = $seq;
-							$next              = array_merge( $next, array_slice( $theirs, $i + 1 ) );
+							$settled             = $pair['mine'];
+							$settled['intent']   = $current;
+							$settled['clashSeq'] = $seq;
+							$next                = array_merge( $next, array_slice( $theirs, $i + 1 ) );
 							break;
 						}
 						$current = $pair['mine']['intent'];
 					}
-					if ( null !== $settled && 'escalate' === $settled['outcome'] ) {
+					if ( null !== $settled && 'hold' === $settled['outcome'] ) {
 						// Not in the document: their rows stay as they were.
-						$unit_phantoms[] = self::phantom_of( $intent, $settled['atSeq'] );
+						$unit_phantoms[] = self::phantom_of( $intent, $settled['clashSeq'] );
 					} else {
 						$theirs = $next;
 					}
@@ -1845,10 +1845,10 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 				// position (the first one on a tie).
 				$escalation = null;
 				foreach ( $outcomes as $outcome ) {
-					if ( 'escalate' !== $outcome['outcome'] ) {
+					if ( 'hold' !== $outcome['outcome'] ) {
 						continue;
 					}
-					if ( null === $escalation || $outcome['atSeq'] < $escalation['atSeq'] ) {
+					if ( null === $escalation || $outcome['clashSeq'] < $escalation['clashSeq'] ) {
 						$escalation = $outcome;
 					}
 				}
@@ -1858,54 +1858,54 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 				}
 
 				foreach ( $unit as $j => $intent ) {
-					$result      = $outcomes[ $j ];
-					$accepted    = null;
-					$proposal    = null;
-					$disposition = null;
+					$result   = $outcomes[ $j ];
+					$accepted = null;
+					$proposal = null;
+					$verdict  = null;
 					if ( null !== $escalation ) {
 						// The unit goes to review together, under its
 						// author's name. Each review item carries the edit
 						// as its author sent it: made on the document at its
 						// `baseSeq` plus the author's own earlier edits. A
 						// reviewer is shown what the author saw.
-						$disposition = array(
-							'status' => 'escalated',
+						$verdict  = array(
+							'status' => 'held',
 							'reason' => $escalation['reason'],
 						);
-						$proposal    = array(
-							'intent'  => $intent,
-							'actorId' => $intent['actorId'],
-							'reason'  => $escalation['reason'],
-							'atSeq'   => $escalation['atSeq'],
+						$proposal = array(
+							'intent'      => $intent,
+							'authorTabId' => $intent['authorTabId'],
+							'reason'      => $escalation['reason'],
+							'clashSeq'    => $escalation['clashSeq'],
 						);
 						// The tab decided who follows an edit it marked itself.
-						if ( ! isset( $intent['setAside'] ) ) {
-							$phantoms[] = self::phantom_of( $intent, $escalation['atSeq'] );
+						if ( ! isset( $intent['heldByTab'] ) ) {
+							$phantoms[] = self::phantom_of( $intent, $escalation['clashSeq'] );
 						}
 					} elseif ( 'void' === $result['outcome'] ) {
-						$disposition = array(
-							'status' => 'voided',
+						$verdict = array(
+							'status' => 'discarded',
 							'reason' => $result['reason'],
 						);
 					} else {
 						$applied  = WP_Intent_Log_Document::apply_intent( $head_doc, $result['intent'] );
 						$head_doc = $applied['doc'];
 						$accepted = $result['intent'];
-						if ( 'applied' === $applied['disposition']['status'] ) {
-							$disposition = array( 'status' => 'applied' );
+						if ( 'applied' === $applied['verdict']['status'] ) {
+							$verdict = array( 'status' => 'applied' );
 						} else {
-							$disposition = array(
-								'status' => 'voided',
-								'reason' => $applied['disposition']['reason'],
+							$verdict = array(
+								'status' => 'discarded',
+								'reason' => $applied['verdict']['reason'],
 							);
 						}
 					}
 
 					$rows[] = array(
-						'intent'      => $intent,
-						'disposition' => $disposition,
-						'accepted'    => $accepted,
-						'proposal'    => $proposal,
+						'intent'   => $intent,
+						'verdict'  => $verdict,
+						'accepted' => $accepted,
+						'proposal' => $proposal,
 					);
 				}
 			}
@@ -1927,10 +1927,10 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 */
 		public static function create_server( array $initial_doc ): array {
 			return array(
-				'log'          => array(),
-				'proposals'    => array(),
-				'dispositions' => array(),
-				'docCache'     => array( 0 => $initial_doc ),
+				'log'       => array(),
+				'proposals' => array(),
+				'verdicts'  => array(),
+				'docCache'  => array( 0 => $initial_doc ),
 			);
 		}
 
@@ -1965,7 +1965,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		/**
 		 * Ingests a batch of intents from one tab, mirroring
 		 * serverIngestBatch() in the JS twin: idempotent per intentId,
-		 * atomic txn units, dispositions recorded, proposals filed, accepted
+		 * atomic txn units, verdicts recorded, proposals filed, accepted
 		 * intents appended to the log.
 		 *
 		 * Two kinds of fresh edit are refused before planning. An edit
@@ -1977,7 +1977,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 *
 		 * @param array $server  Server state (by reference).
 		 * @param array $intents Intents in authoring order.
-		 * @return array Dispositions, one per input intent.
+		 * @return array Verdicts, one per input intent.
 		 */
 		public static function server_ingest_batch( array &$server, array $intents ): array {
 			// Idempotency covers duplicates WITHIN one batch too (the settled
@@ -1988,25 +1988,25 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 				$fresh = array();
 				foreach ( $unit as $intent ) {
 					$intent_id = $intent['intentId'];
-					if ( isset( $server['dispositions'][ $intent_id ] ) || isset( $seen_in_batch[ $intent_id ] ) ) {
+					if ( isset( $server['verdicts'][ $intent_id ] ) || isset( $seen_in_batch[ $intent_id ] ) ) {
 						continue;
 					}
 					$seen_in_batch[ $intent_id ] = true;
-					if ( isset( $intent['setAside'] ) ) {
-						if ( self::is_valid_set_aside( $intent, $server['log'] ) ) {
+					if ( isset( $intent['heldByTab'] ) ) {
+						if ( self::is_valid_held_by_tab( $intent, $server['log'] ) ) {
 							$fresh[] = $intent;
 							continue;
 						}
-						$server['dispositions'][ $intent_id ] = array(
-							'status' => 'voided',
+						$server['verdicts'][ $intent_id ] = array(
+							'status' => 'discarded',
 							'reason' => 'invalid-payload',
 						);
 						continue;
 					}
 					if ( self::follows_own_row( $intent, $server['log'] ) ) {
 						// The tab rebuilds its work from what its editor shows.
-						$server['dispositions'][ $intent_id ] = array(
-							'status' => 'voided',
+						$server['verdicts'][ $intent_id ] = array(
+							'status' => 'discarded',
 							'reason' => 'stale-base',
 						);
 						continue;
@@ -2024,7 +2024,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			$plan   = self::plan_batch( $units, $server['log'], $doc_at );
 
 			foreach ( $plan['rows'] as $row ) {
-				$server['dispositions'][ $row['intent']['intentId'] ] = $row['disposition'];
+				$server['verdicts'][ $row['intent']['intentId'] ] = $row['verdict'];
 				if ( null !== $row['proposal'] ) {
 					$server['proposals'][] = $row['proposal'];
 				}
@@ -2036,7 +2036,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 
 			$results = array();
 			foreach ( $intents as $intent ) {
-				$results[] = $server['dispositions'][ $intent['intentId'] ] ?? null;
+				$results[] = $server['verdicts'][ $intent['intentId'] ] ?? null;
 			}
 
 			return $results;

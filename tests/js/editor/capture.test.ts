@@ -118,19 +118,19 @@ function setup( tree: EditorBlock[] ): Setup {
 /**
  * Turns captured edits into the rows one person sends.
  *
- * @param intents The captured edits.
- * @param actorId The person.
+ * @param intents     The captured edits.
+ * @param authorTabId The person.
  * @return The rows, all made against the start of the room's history.
  */
 function rowsFrom(
 	intents: CapturedIntent[],
-	actorId: string
+	authorTabId: string
 ): IntentEnvelope[] {
 	return intents.map( ( intent, index ) =>
 		createIntent( intent.type, intent.payload, {
-			actorId,
+			authorTabId,
 			baseSeq: 0,
-			intentId: `${ actorId }#${ index }`,
+			intentId: `${ authorTabId }#${ index }`,
 		} )
 	);
 }
@@ -1029,12 +1029,12 @@ describe( 'capture: attributes', () => {
 					syncId: 'b1',
 					key: 'fontSize',
 					value: 'large',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 			{
 				type: 'remove_attr',
-				payload: { syncId: 'b1', key: 'align', observedVersion: 0 },
+				payload: { syncId: 'b1', key: 'align', seenVersion: 0 },
 			},
 		] );
 	} );
@@ -1168,7 +1168,7 @@ describe( 'capture: saved markup', () => {
 					syncId: 'b1',
 					key: 'align',
 					value: 'center',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 			{
@@ -1180,7 +1180,7 @@ describe( 'capture: saved markup', () => {
 						open: '<p class="has-text-align-center">',
 						close: '</p>',
 					},
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 		] );

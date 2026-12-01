@@ -113,7 +113,7 @@ function fakeSession(
 			listener?.( 1 );
 		},
 		receiveUpdates: jest.fn< ( updates: unknown[] ) => void >(),
-		receiveDispositions: jest.fn(),
+		receiveVerdicts: jest.fn(),
 		getLocalAwareness: () => ( {} ),
 		applyRemoteAwareness: jest.fn(),
 		destroy: jest.fn(),
@@ -641,7 +641,7 @@ describe( 'websocket manager', () => {
 				await Promise.resolve();
 				const ws = FakeWebSocket.instances[ 0 ];
 				ws.open();
-				ws.close(); // Parked at cursor 0.
+				ws.close(); // Held at cursor 0.
 				expect( mockPolling.registerRoom ).toHaveBeenCalledTimes( 1 );
 
 				// Reconnect opens, but the release is slow and the socket
@@ -716,7 +716,7 @@ describe( 'websocket manager', () => {
 			}
 		} );
 
-		it( "hands a parked room's teardown to the polling manager", async () => {
+		it( "hands a held room's teardown to the polling manager", async () => {
 			setup();
 			FakeWebSocket.failConstruction = true;
 			const session = fakeSession();

@@ -19,13 +19,10 @@ import {
 	serverIngestBatch,
 } from '../../../src/engines/intent-log/rebase.js';
 import type {
-	IntentDisposition,
+	IntentVerdict,
 	IntentEnvelope,
 } from '../../../src/engines/intent-log/engine-types';
-import type {
-	EngineDisposition,
-	EngineUpdate,
-} from '../../../src/registry/types';
+import type { EngineVerdict, EngineUpdate } from '../../../src/registry/types';
 import {
 	authorRandomIntent,
 	makeGenesisDoc,
@@ -79,15 +76,18 @@ function makeRoom() {
 		 * Takes one request. An edit the server has already is answered
 		 * with its first outcome and stores nothing.
 		 *
-		 * @param sent    The request's updates.
-		 * @param actorId Who sent the request.
+		 * @param sent        The request's updates.
+		 * @param authorTabId Who sent the request.
 		 * @return One answer per update.
 		 */
-		ingest( sent: EngineUpdate[], actorId: string ): EngineDisposition[] {
-			const intents: IntentEnvelope[] = readSentUpdates( sent, actorId );
+		ingest( sent: EngineUpdate[], authorTabId: string ): EngineVerdict[] {
+			const intents: IntentEnvelope[] = readSentUpdates(
+				sent,
+				authorTabId
+			);
 			const logBefore = server.log.length;
 			const proposalsBefore = server.proposals.length;
-			const outcomes: IntentDisposition[] = serverIngestBatch(
+			const outcomes: IntentVerdict[] = serverIngestBatch(
 				server,
 				intents
 			);
@@ -107,7 +107,7 @@ function makeRoom() {
 			) ) {
 				rows.push( {
 					data: JSON.stringify( proposal ),
-					type: INTENT_LOG_UPDATE_TYPES.PARKED,
+					type: INTENT_LOG_UPDATE_TYPES.HELD,
 				} );
 			}
 
@@ -115,7 +115,7 @@ function makeRoom() {
 				const outcome = outcomes[ index ];
 
 				if (
-					'voided' === outcome.status &&
+					'discarded' === outcome.status &&
 					! answered.has( intent.intentId )
 				) {
 					rows.push( {
@@ -123,7 +123,7 @@ function makeRoom() {
 							intentId: intent.intentId,
 							reason: outcome.reason,
 						} ),
-						type: INTENT_LOG_UPDATE_TYPES.VOIDED,
+						type: INTENT_LOG_UPDATE_TYPES.DISCARDED,
 					} );
 				}
 
@@ -139,7 +139,7 @@ type Room = ReturnType< typeof makeRoom >;
 
 /** One tab: a replica and its connection. */
 interface Tab {
-	actorId: string;
+	authorTabId: string;
 	replica: Replica;
 	/** How many of the room's rows the tab has received. */
 	rowCursor: number;
@@ -156,12 +156,12 @@ interface Tab {
 }
 
 function makeTab( index: number ): Tab {
-	const actorId = `u${ index + 1 }c${ index + 11 }`;
+	const authorTabId = `u${ index + 1 }c${ index + 11 }`;
 	const answeredHere = new Set< string >();
 
 	return {
-		actorId,
-		replica: createReplica( actorId, {
+		authorTabId,
+		replica: createReplica( authorTabId, {
 			change: () => {},
 			workWaiting: () => {},
 			acceptedRows: () => {},
@@ -210,7 +210,7 @@ function edit( tab: Tab, rng: () => number ): void {
 
 	// The simulator's generator works on the core's own client state.
 	// A throwaway copy of what the tab shows gives it that.
-	const scratch = createClient( tab.actorId, client.doc, client.cursor );
+	const scratch = createClient( tab.authorTabId, client.doc, client.cursor );
 
 	scratch.nextIntent = tab.nextIntent;
 
@@ -243,7 +243,7 @@ function answerOldest( room: Room, tab: Tab ): void {
 		return;
 	}
 
-	const answers = room.ingest( request, tab.actorId );
+	const answers = room.ingest( request, tab.authorTabId );
 
 	deliverRows( room, tab );
 	tab.replica.receiveAnswers( answers );
@@ -261,7 +261,7 @@ function loseConnection( room: Room, tab: Tab, rng: () => number ): void {
 	const arrived = Math.floor( rng() * ( tab.onTheirWay.length + 1 ) );
 
 	for ( const request of tab.onTheirWay.slice( 0, arrived ) ) {
-		room.ingest( request, tab.actorId );
+		room.ingest( request, tab.authorTabId );
 	}
 
 	tab.onTheirWay = [];
@@ -274,7 +274,7 @@ function loseConnection( room: Room, tab: Tab, rng: () => number ): void {
 /** What the schedules exercised, summed over all seeds. */
 const seen = {
 	predictionsChecked: 0,
-	setAside: 0,
+	heldByTab: 0,
 	sentAgain: 0,
 	edits: 0,
 };
@@ -337,7 +337,7 @@ function run( seed: number ): string[] {
 					client.predictions.get( JSON.parse( update.data ).intentId )
 			  )
 			: null;
-		const answers = room.ingest( updates, tab.actorId );
+		const answers = room.ingest( updates, tab.authorTabId );
 
 		tab.onTheirWay = [];
 		deliverRows( room, tab );
@@ -422,31 +422,33 @@ function run( seed: number ): string[] {
 		const client = tab.replica.getClient();
 
 		if ( ! client ) {
-			problems.push( `${ tab.actorId }: no document` );
+			problems.push( `${ tab.authorTabId }: no document` );
 			continue;
 		}
 
 		if ( 'in-step' !== tab.replica.getState() ) {
 			problems.push(
-				`${ tab.actorId }: ends ${ tab.replica.getState() }`
+				`${ tab.authorTabId }: ends ${ tab.replica.getState() }`
 			);
 		}
 
 		if ( tab.replica.getOutgoing().length > 0 ) {
-			problems.push( `${ tab.actorId }: still holds unanswered work` );
+			problems.push(
+				`${ tab.authorTabId }: still holds unanswered work`
+			);
 		}
 
 		if ( canonicalJson( client.doc ) !== serverJson ) {
-			problems.push( `${ tab.actorId }: shows another document` );
+			problems.push( `${ tab.authorTabId }: shows another document` );
 		}
 
 		if ( canonicalJson( client.baseDoc ) !== serverJson ) {
-			problems.push( `${ tab.actorId }: confirmed document differs` );
+			problems.push( `${ tab.authorTabId }: confirmed document differs` );
 		}
 
 		for ( const intentId of tab.authored ) {
 			if (
-				! server.dispositions.has( intentId ) &&
+				! server.verdicts.has( intentId ) &&
 				! tab.answeredHere.has( intentId )
 			) {
 				problems.push( `${ intentId }: nobody answered it` );
@@ -454,8 +456,8 @@ function run( seed: number ): string[] {
 		}
 	}
 
-	seen.edits += server.dispositions.size;
-	seen.setAside += server.proposals.length;
+	seen.edits += server.verdicts.size;
+	seen.heldByTab += server.proposals.length;
 
 	const stored = server.log.map( ( entry ) => entry.intentId );
 
@@ -484,7 +486,7 @@ describe( 'real replicas on the schedule a real tab follows', () => {
 
 		// The schedules really did what this test is about.
 		expect( seen.edits ).toBeGreaterThan( 2000 );
-		expect( seen.setAside ).toBeGreaterThan( 50 );
+		expect( seen.heldByTab ).toBeGreaterThan( 50 );
 		expect( seen.sentAgain ).toBeGreaterThan( 100 );
 		expect( seen.predictionsChecked ).toBeGreaterThan( 200 );
 	} );

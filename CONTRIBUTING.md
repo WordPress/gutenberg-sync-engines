@@ -43,7 +43,7 @@ Open work lives in GitHub Issues.
 - **Do not hard-wrap an issue's paragraphs.** GitHub shows every
   newline, so one paragraph is one line.
 - `agent:in progress` means someone has claimed the issue.
-  `agent:parked` means it cannot move, and a comment says what it needs.
+  `agent:held` means it cannot move, and a comment says what it needs.
 
 ## Use of AI Tools
 

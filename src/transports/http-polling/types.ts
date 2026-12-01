@@ -3,7 +3,7 @@
  */
 import type {
 	AwarenessState,
-	EngineDisposition,
+	EngineVerdict,
 	EngineUpdate,
 	LocalAwarenessState,
 } from '../../registry/types';
@@ -43,7 +43,7 @@ interface SyncEnvelopeFromServer {
 	/** Engine diagnostics, present only when the request opted in. */
 	_debug?: Record< string, unknown >;
 	awareness: AwarenessState;
-	dispositions?: EngineDisposition[];
+	verdicts?: EngineVerdict[];
 	end_cursor: number; // use as `after` in next request
 	/**
 	 * The room's generation token: changes whenever the server restarts

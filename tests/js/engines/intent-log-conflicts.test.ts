@@ -1,5 +1,5 @@
 /**
- * The intent-log conflict records: one record per parked unit, overlapping
+ * The intent-log conflict records: one record per held unit, overlapping
  * units folded, and the three sides rebuilt from the retained log. Runs the
  * real engine core (documents and the reducer). The serializer is a plain
  * stand-in, since block markup is the editor's business.
@@ -43,10 +43,10 @@ let nextId = 0;
 const intent = (
 	type: string,
 	payload: Record< string, unknown >,
-	options: { actorId?: string; baseSeq?: number; txnId?: string } = {}
+	options: { authorTabId?: string; baseSeq?: number; txnId?: string } = {}
 ): IntentEnvelope => ( {
 	intentId: `i${ ++nextId }`,
-	actorId: options.actorId ?? 'u7c1',
+	authorTabId: options.authorTabId ?? 'u7c1',
 	baseSeq: options.baseSeq ?? 0,
 	txnId: options.txnId ?? null,
 	type,
@@ -56,12 +56,12 @@ const intent = (
 /**
  * One change to a block's content, as an edit.
  *
- * @param syncId          The block.
- * @param start           Where the change is.
- * @param removed         How much text it removes.
- * @param text            The text it adds.
- * @param options         The envelope fields that differ from the usual ones.
- * @param options.actorId
+ * @param syncId              The block.
+ * @param start               Where the change is.
+ * @param removed             How much text it removes.
+ * @param text                The text it adds.
+ * @param options             The envelope fields that differ from the usual ones.
+ * @param options.authorTabId
  * @param options.baseSeq
  * @param options.txnId
  * @return The edit.
@@ -71,7 +71,7 @@ const rewrite = (
 	start: number,
 	removed: number,
 	text: string,
-	options: { actorId?: string; baseSeq?: number; txnId?: string } = {}
+	options: { authorTabId?: string; baseSeq?: number; txnId?: string } = {}
 ): IntentEnvelope =>
 	intent(
 		'edit_text',
@@ -82,11 +82,11 @@ const rewrite = (
 /**
  * Text typed into a block's content, as an edit.
  *
- * @param syncId          The block.
- * @param offset          Where the text goes.
- * @param text            The text.
- * @param options         The envelope fields that differ from the usual ones.
- * @param options.actorId
+ * @param syncId              The block.
+ * @param offset              Where the text goes.
+ * @param text                The text.
+ * @param options             The envelope fields that differ from the usual ones.
+ * @param options.authorTabId
  * @param options.baseSeq
  * @param options.txnId
  * @return The edit.
@@ -95,15 +95,15 @@ const typed = (
 	syncId: string,
 	offset: number,
 	text: string,
-	options: { actorId?: string; baseSeq?: number; txnId?: string } = {}
+	options: { authorTabId?: string; baseSeq?: number; txnId?: string } = {}
 ): IntentEnvelope => rewrite( syncId, offset, 0, text, options );
 
-const parked = (
+const held = (
 	envelope: IntentEnvelope,
 	reason = 'concurrent-replace-overlap'
 ): IntentLogProposal => ( {
 	intent: envelope,
-	actorId: envelope.actorId,
+	authorTabId: envelope.authorTabId,
 	reason,
 } );
 
@@ -194,12 +194,12 @@ function makeRoom( initialDoc: EngineDocument ) {
 					undefined !== asSent &&
 					( JSON.stringify( asSent.payload ) !==
 						JSON.stringify( accepted.payload ) ||
-						undefined !== accepted.textSlices );
+						undefined !== accepted.payloadParts );
 
 				if ( moved ) {
 					stored.push( {
 						...accepted,
-						authoredPayload: asSent.payload,
+						payloadAsSent: asSent.payload,
 					} );
 				} else {
 					stored.push( accepted );
@@ -252,12 +252,12 @@ describe( 'intent-log conflict records', () => {
 		// started from.
 		const current = applyIntent(
 			BASE,
-			rewrite( 'p1', 0, 5, 'Howdy', { actorId: 'u9c9' } )
+			rewrite( 'p1', 0, 5, 'Howdy', { authorTabId: 'u9c9' } )
 		).doc;
 		const edit = rewrite( 'p1', 0, 5, 'Hi' );
 
 		const [ record ] = buildConflictRecords(
-			[ parked( edit ) ],
+			[ held( edit ) ],
 			depsFor( current, { 0: BASE } )
 		);
 
@@ -286,7 +286,7 @@ describe( 'intent-log conflict records', () => {
 		const edit = typed( 'p1', 5, '!', { baseSeq: 3 } );
 		// No history: the proposal is older than the session.
 		const [ record ] = buildConflictRecords(
-			[ parked( edit ) ],
+			[ held( edit ) ],
 			depsFor( BASE )
 		);
 		expect( record.conflict.base ).toBeNull();
@@ -295,18 +295,18 @@ describe( 'intent-log conflict records', () => {
 		expect( record.conflict.current ).toBe( 'p1:Hello' );
 	} );
 
-	it( 'folds a burst of parked keystrokes on one block into one record', () => {
+	it( 'folds a burst of held keystrokes on one block into one record', () => {
 		const keystrokes = [ ' ', 'a', 'b' ].map( ( text, position ) =>
 			typed( 'p1', 5 + position, text )
 		);
 		// The first one clashed. The others were typed on top of it.
 		const records = buildConflictRecords(
 			keystrokes.map( ( envelope, position ) =>
-				parked(
+				held(
 					envelope,
 					0 === position
 						? 'position-in-deleted-range'
-						: 'dependent-on-escalated'
+						: 'dependent-on-held'
 				)
 			),
 			depsFor( BASE, { 0: BASE } )
@@ -326,7 +326,7 @@ describe( 'intent-log conflict records', () => {
 		const room = makeRoom( BASE );
 
 		// Someone else rewrote the first letter before the request came.
-		room.send( [ rewrite( 'p1', 0, 1, 'Ja', { actorId: 'u9c9' } ) ] );
+		room.send( [ rewrite( 'p1', 0, 1, 'Ja', { authorTabId: 'u9c9' } ) ] );
 		expect(
 			room.send( [
 				typed( 'p1', 5, ' my' ),
@@ -335,12 +335,12 @@ describe( 'intent-log conflict records', () => {
 				// record's proposed side.
 				typed( 'p2', 0, 'Y' ),
 			] )
-		).toEqual( [ 'applied', 'escalated', 'applied' ] );
+		).toEqual( [ 'applied', 'held', 'applied' ] );
 		// The log holds " my" moved past the other person's letters, with
 		// the payload as the author sent it.
 		expect( room.log[ 1 ] ).toMatchObject( {
 			payload: { ops: [ { retain: 6 }, { insert: ' my' } ] },
-			authoredPayload: { ops: [ { retain: 5 }, { insert: ' my' } ] },
+			payloadAsSent: { ops: [ { retain: 5 }, { insert: ' my' } ] },
 		} );
 
 		const [ record ] = buildConflictRecords( room.proposals, room.deps() );
@@ -369,9 +369,9 @@ describe( 'intent-log conflict records', () => {
 			] )
 		);
 
-		room.send( [ typed( 'p1', 0, 'abc ', { actorId: 'u9c9' } ) ] );
+		room.send( [ typed( 'p1', 0, 'abc ', { authorTabId: 'u9c9' } ) ] );
 		room.send( [
-			rewrite( 'p1', 14, 1, '!', { actorId: 'u9c9', baseSeq: 1 } ),
+			rewrite( 'p1', 14, 1, '!', { authorTabId: 'u9c9', baseSeq: 1 } ),
 		] );
 		expect(
 			room.send( [
@@ -379,11 +379,11 @@ describe( 'intent-log conflict records', () => {
 				rewrite( 'p1', 11, 1, '?' ),
 				typed( 'p1', 12, '1' ),
 			] )
-		).toEqual( [ 'applied', 'escalated', 'escalated' ] );
+		).toEqual( [ 'applied', 'held', 'held' ] );
 		expect( room.proposals.map( ( proposal ) => proposal.reason ) ).toEqual(
-			[ 'concurrent-replace-overlap', 'dependent-on-escalated' ]
+			[ 'concurrent-replace-overlap', 'dependent-on-held' ]
 		);
-		expect( room.log[ 2 ].authoredPayload ).toEqual( {
+		expect( room.log[ 2 ].payloadAsSent ).toEqual( {
 			syncId: 'p1',
 			field: 'content',
 			ops: [ { retain: 10 }, { insert: ' ' } ],
@@ -429,9 +429,12 @@ describe( 'intent-log conflict records', () => {
 			bob.setShownSeq( 0 );
 
 			// Someone else puts "Oh, " at the start, then rewrites "world".
-			room.send( [ typed( 'p1', 0, 'Oh, ', { actorId: 'u9c9' } ) ] );
+			room.send( [ typed( 'p1', 0, 'Oh, ', { authorTabId: 'u9c9' } ) ] );
 			room.send( [
-				rewrite( 'p1', 10, 5, 'all', { actorId: 'u9c9', baseSeq: 1 } ),
+				rewrite( 'p1', 10, 5, 'all', {
+					authorTabId: 'u9c9',
+					baseSeq: 1,
+				} ),
 			] );
 
 			// Bob has seen neither. He rewrites "world" too, and the edit
@@ -461,7 +464,7 @@ describe( 'intent-log conflict records', () => {
 			expect( takeFrom( bob ) ).toEqual( [] );
 
 			// The server sets the rewrite aside, as it was sent.
-			expect( room.send( sentFirst ) ).toEqual( [ 'escalated' ] );
+			expect( room.send( sentFirst ) ).toEqual( [ 'held' ] );
 			expect( room.proposals[ 0 ].intent ).toEqual( sentFirst[ 0 ] );
 
 			// The rows reach Bob one at a time. The first one moves the
@@ -476,7 +479,7 @@ describe( 'intent-log conflict records', () => {
 			} );
 			bob.receiveUpdate( {
 				data: JSON.stringify( room.proposals[ 0 ] ),
-				type: INTENT_LOG_UPDATE_TYPES.PARKED,
+				type: INTENT_LOG_UPDATE_TYPES.HELD,
 			} );
 
 			const sentSecond = takeFrom( bob );
@@ -485,13 +488,13 @@ describe( 'intent-log conflict records', () => {
 				{
 					baseSeq: 1,
 					payload: { ops: [ { retain: 15 }, { insert: '!' } ] },
-					setAside: { reason: 'dependent-on-escalated', atSeq: 1 },
+					heldByTab: { reason: 'dependent-on-held', clashSeq: 1 },
 				},
 			] );
-			expect( room.send( sentSecond ) ).toEqual( [ 'escalated' ] );
+			expect( room.send( sentSecond ) ).toEqual( [ 'held' ] );
 			bob.receiveUpdate( {
 				data: JSON.stringify( room.proposals[ 1 ] ),
-				type: INTENT_LOG_UPDATE_TYPES.PARKED,
+				type: INTENT_LOG_UPDATE_TYPES.HELD,
 			} );
 
 			// One record. Its members were made at positions 0 and 1.
@@ -535,16 +538,16 @@ describe( 'intent-log conflict records', () => {
 					text: 'Hello world',
 				},
 			] );
-			const peer = typed( 'p1', 0, 'Oh, ', { actorId: 'u9c9' } );
+			const peer = typed( 'p1', 0, 'Oh, ', { authorTabId: 'u9c9' } );
 			const afterPeer = applyIntent( first, peer ).doc;
 			const sent = rewrite( 'p1', 6, 5, 'there' );
 			const marked: IntentEnvelope = {
 				...typed( 'p1', 15, '!', { baseSeq: 1 } ),
-				setAside: { reason: 'dependent-on-escalated', atSeq: 1 },
+				heldByTab: { reason: 'dependent-on-held', clashSeq: 1 },
 			};
 
 			const [ record ] = buildConflictRecords(
-				[ parked( sent ), parked( marked, 'dependent-on-escalated' ) ],
+				[ held( sent ), held( marked, 'dependent-on-held' ) ],
 				depsFor( afterPeer, { 0: first, 1: afterPeer }, [ peer ] )
 			);
 
@@ -567,7 +570,7 @@ describe( 'intent-log conflict records', () => {
 			// Only the earliest position is held. The members are then
 			// applied to the current document.
 			const [ record ] = buildConflictRecords(
-				[ parked( sent ), parked( marked, 'dependent-on-escalated' ) ],
+				[ held( sent ), held( marked, 'dependent-on-held' ) ],
 				depsFor( first, { 0: first } )
 			);
 
@@ -593,7 +596,7 @@ describe( 'intent-log conflict records', () => {
 		} );
 		const current = applyIntent( doc, placeholder ).doc;
 		const [ record ] = buildConflictRecords(
-			[ parked( markup, 'requires-approval' ) ],
+			[ held( markup, 'requires-approval' ) ],
 			{
 				...depsFor( current, { 0: doc }, [ placeholder ] ),
 				serializeBlocks: ( from, ids ) =>
@@ -642,7 +645,7 @@ describe( 'intent-log conflict records', () => {
 			),
 		];
 		const records = buildConflictRecords(
-			members.map( ( envelope ) => parked( envelope ) ),
+			members.map( ( envelope ) => held( envelope ) ),
 			depsFor( BASE, { 0: BASE } )
 		);
 
@@ -661,10 +664,10 @@ describe( 'intent-log conflict records', () => {
 	it( 'keeps records apart by author, by kind, and by block', () => {
 		const records = buildConflictRecords(
 			[
-				parked( typed( 'p1', 0, 'A' ) ),
-				parked( typed( 'p1', 0, 'B', { actorId: 'u8c2' } ) ),
-				parked( typed( 'p2', 0, 'C' ) ),
-				parked(
+				held( typed( 'p1', 0, 'A' ) ),
+				held( typed( 'p1', 0, 'B', { authorTabId: 'u8c2' } ) ),
+				held( typed( 'p2', 0, 'C' ) ),
+				held(
 					intent( 'format_text', {
 						syncId: 'p1',
 						field: 'content',
@@ -693,14 +696,14 @@ describe( 'intent-log conflict records', () => {
 		] );
 	} );
 
-	it( 'targets the slot after the anchor for a parked insertion', () => {
+	it( 'targets the slot after the anchor for a held insertion', () => {
 		const insertion = intent( 'insert_block', {
 			block: { syncId: 'nb', blockType: 'core/html', text: '' },
 			parentId: null,
 			afterSiblingId: 'p1',
 		} );
 		const [ record ] = buildConflictRecords(
-			[ parked( insertion, 'requires-approval' ) ],
+			[ held( insertion, 'requires-approval' ) ],
 			depsFor( BASE, { 0: BASE } )
 		);
 		expect( record.conflict.target ).toEqual( {
@@ -740,7 +743,7 @@ describe( 'intent-log conflict records', () => {
 		const edit = typed( 'p1', 5, '!' );
 
 		const [ record ] = buildConflictRecords(
-			[ parked( edit ) ],
+			[ held( edit ) ],
 			depsFor( current, { 0: base } )
 		);
 
@@ -761,7 +764,7 @@ describe( 'intent-log conflict records', () => {
 			intent( 'remove_block', { syncId: 'p2' } )
 		).doc;
 		const [ afterIntro ] = buildConflictRecords(
-			[ parked( edit ) ],
+			[ held( edit ) ],
 			depsFor( trimmed, { 0: base } )
 		);
 		expect( afterIntro.conflict.target ).toMatchObject( {
@@ -785,7 +788,7 @@ describe( 'intent-log conflict records', () => {
 			intent( 'remove_block', { syncId: 'c1' } )
 		).doc;
 		const [ inGroup ] = buildConflictRecords(
-			[ parked( typed( 'c1', 3, '!' ) ) ],
+			[ held( typed( 'c1', 3, '!' ) ) ],
 			depsFor( emptied, { 0: grouped } )
 		);
 		expect( inGroup.conflict.target ).toEqual( {
@@ -796,7 +799,7 @@ describe( 'intent-log conflict records', () => {
 		} );
 	} );
 
-	it( 'describes a parked property write by its three values', () => {
+	it( 'describes a held property write by its three values', () => {
 		const base = createDocument( [], { title: 'Draft' } );
 		const current = createDocument( [], { title: 'Theirs' } );
 		const write = intent( 'set_property', {
@@ -804,7 +807,7 @@ describe( 'intent-log conflict records', () => {
 			value: 'Mine',
 		} );
 		const [ record ] = buildConflictRecords(
-			[ parked( write, 'property-conflict' ) ],
+			[ held( write, 'property-conflict' ) ],
 			depsFor( current, { 0: base } )
 		);
 		expect( record.conflict ).toMatchObject( {
@@ -835,7 +838,7 @@ describe( 'intent-log conflict records', () => {
 		it( 'covers the block between them on every side', () => {
 			const members = authorEdit();
 			const [ record ] = buildConflictRecords(
-				members.map( ( envelope ) => parked( envelope ) ),
+				members.map( ( envelope ) => held( envelope ) ),
 				depsFor( THREE, { 0: THREE } )
 			);
 
@@ -861,10 +864,10 @@ describe( 'intent-log conflict records', () => {
 			// rewritten the second paragraph.
 			const current = applyIntent(
 				THREE,
-				append( 'p2', 3, ' (rewritten)', { actorId: 'u9c9' } )
+				append( 'p2', 3, ' (rewritten)', { authorTabId: 'u9c9' } )
 			).doc;
 			const [ record ] = buildConflictRecords(
-				authorEdit().map( ( envelope ) => parked( envelope ) ),
+				authorEdit().map( ( envelope ) => held( envelope ) ),
 				depsFor( current, { 0: THREE } )
 			);
 
@@ -898,11 +901,11 @@ describe( 'intent-log conflict records', () => {
 						parentId: null,
 						afterSiblingId: 'p1',
 					},
-					{ actorId: 'u9c9' }
+					{ authorTabId: 'u9c9' }
 				)
 			).doc;
 			const [ record ] = buildConflictRecords(
-				authorEdit().map( ( envelope ) => parked( envelope ) ),
+				authorEdit().map( ( envelope ) => held( envelope ) ),
 				depsFor( current, { 0: base } )
 			);
 
@@ -921,10 +924,14 @@ describe( 'intent-log conflict records', () => {
 		it( 'leaves a block a collaborator removed from in between off the proposed side', () => {
 			const current = applyIntent(
 				THREE,
-				intent( 'remove_block', { syncId: 'p2' }, { actorId: 'u9c9' } )
+				intent(
+					'remove_block',
+					{ syncId: 'p2' },
+					{ authorTabId: 'u9c9' }
+				)
 			).doc;
 			const [ record ] = buildConflictRecords(
-				authorEdit().map( ( envelope ) => parked( envelope ) ),
+				authorEdit().map( ( envelope ) => held( envelope ) ),
 				depsFor( current, { 0: THREE } )
 			);
 
@@ -951,7 +958,7 @@ describe( 'intent-log conflict records', () => {
 				},
 			] );
 			const [ record ] = buildConflictRecords(
-				authorEdit().map( ( envelope ) => parked( envelope ) ),
+				authorEdit().map( ( envelope ) => held( envelope ) ),
 				depsFor( doc, { 0: doc } )
 			);
 
@@ -1020,7 +1027,7 @@ describe( 'intent-log conflict records', () => {
 		const ONE = createDocument( [
 			{ syncId: 'p1', blockType: 'core/paragraph', text: 'Text.Here.' },
 		] );
-		const splitP1 = ( options: { actorId?: string } = {} ) =>
+		const splitP1 = ( options: { authorTabId?: string } = {} ) =>
 			intent(
 				'split_block',
 				{
@@ -1036,10 +1043,10 @@ describe( 'intent-log conflict records', () => {
 			// The author typed at the start of "Text.Here." while a
 			// collaborator split it into "Text." and "Here.". The second
 			// half is part of the disagreement, so the record covers it.
-			const split = splitP1( { actorId: 'u9c9' } );
+			const split = splitP1( { authorTabId: 'u9c9' } );
 			const current = applyIntent( ONE, split ).doc;
 			const [ record ] = buildConflictRecords(
-				[ parked( typed( 'p1', 0, 'Some ' ) ) ],
+				[ held( typed( 'p1', 0, 'Some ' ) ) ],
 				depsFor( current, { 0: ONE }, [ split ] )
 			);
 
@@ -1058,7 +1065,7 @@ describe( 'intent-log conflict records', () => {
 		} );
 
 		it( 'follows a half that was split again', () => {
-			const first = splitP1( { actorId: 'u9c9' } );
+			const first = splitP1( { authorTabId: 'u9c9' } );
 			const second = intent(
 				'split_block',
 				{
@@ -1067,14 +1074,14 @@ describe( 'intent-log conflict records', () => {
 					offset: 3,
 					newSyncId: 'p1c',
 				},
-				{ actorId: 'u9c9', baseSeq: 1 }
+				{ authorTabId: 'u9c9', baseSeq: 1 }
 			);
 			const current = applyIntent(
 				applyIntent( ONE, first ).doc,
 				second
 			).doc;
 			const [ record ] = buildConflictRecords(
-				[ parked( typed( 'p1', 0, 'Some ' ) ) ],
+				[ held( typed( 'p1', 0, 'Some ' ) ) ],
 				depsFor( current, { 0: ONE }, [ first, second ] )
 			);
 
@@ -1082,13 +1089,13 @@ describe( 'intent-log conflict records', () => {
 			expect( record.spanIds ).toEqual( [ 'p1', 'p1b', 'p1c' ] );
 		} );
 
-		it( 'shows both halves of a parked split on the proposed side', () => {
+		it( 'shows both halves of a held split on the proposed side', () => {
 			// The mirror case: the collaborator's typing was accepted and
 			// the author's split was set aside.
-			const peer = typed( 'p1', 0, 'Some ', { actorId: 'u9c9' } );
+			const peer = typed( 'p1', 0, 'Some ', { authorTabId: 'u9c9' } );
 			const current = applyIntent( ONE, peer ).doc;
 			const [ record ] = buildConflictRecords(
-				[ parked( splitP1() ) ],
+				[ held( splitP1() ) ],
 				depsFor( current, { 0: ONE }, [ peer ] )
 			);
 
@@ -1106,11 +1113,11 @@ describe( 'intent-log conflict records', () => {
 			const merge = intent(
 				'merge_blocks',
 				{ survivorId: 'p1', absorbedId: 'p2', field: 'content' },
-				{ actorId: 'u9c9' }
+				{ authorTabId: 'u9c9' }
 			);
 			const current = applyIntent( BASE, merge ).doc;
 			const [ record ] = buildConflictRecords(
-				[ parked( typed( 'p1', 5, '!' ) ) ],
+				[ held( typed( 'p1', 5, '!' ) ) ],
 				depsFor( current, { 0: BASE }, [ merge ] )
 			);
 
@@ -1124,10 +1131,10 @@ describe( 'intent-log conflict records', () => {
 		it( 'leaves a split from before the base alone', () => {
 			// The split is history the author already saw: its second
 			// half is an unrelated neighbour.
-			const split = splitP1( { actorId: 'u9c9' } );
+			const split = splitP1( { authorTabId: 'u9c9' } );
 			const current = applyIntent( ONE, split ).doc;
 			const [ record ] = buildConflictRecords(
-				[ parked( typed( 'p1', 0, 'Some ', { baseSeq: 1 } ) ) ],
+				[ held( typed( 'p1', 0, 'Some ', { baseSeq: 1 } ) ) ],
 				depsFor( current, { 1: current }, [ split ] )
 			);
 

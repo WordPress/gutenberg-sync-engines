@@ -6,7 +6,7 @@
  * carries a set of (client, op, target) edits authored from the same
  * observed sequence, then delivered. Whether clients share a target in a
  * round is what produces contention: two clients typing the SAME paragraph
- * field concurrently escalate (the second loses the one-sided-transform
+ * field concurrently hold (the second loses the one-sided-transform
  * race); typing DIFFERENT paragraphs merges clean. Scenarios pick that mix,
  * so the quality metric has a controllable escalation rate to report.
  *
@@ -50,7 +50,7 @@
  * `block_id`, that ANOTHER client concurrently removes) and stays
  * decidable through the profiles' scoping rule: a text token is expected
  * in the materialized content iff its edit applied AND its target block's
- * final state is alive, both facts the dispositions already determine.
+ * final state is alive, both facts the verdicts already determine.
  *
  * The generator is engine-agnostic and deterministic: same seed, same
  * rounds. Each round's edit list is shuffled at build time with the seeded
@@ -301,7 +301,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Workload' ) ) {
 			// conflict), so contention is modelled as concurrent writes to a
 			// versioned register: two editors changing the SAME block's
 			// alignment from the same observed version. The later writer
-			// escalates (attr-conflict) — the everyday "we both restyled
+			// holds (attr-conflict) — the everyday "we both restyled
 			// this block" collision.
 			$round_list = array();
 			// Per-client roster of own inserted-and-not-yet-removed blocks
@@ -412,7 +412,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Workload' ) ) {
 						// register surface (scalar properties, taxonomy term
 						// sets, post meta). ~25% of rounds every client
 						// writes the SAME register concurrently from the same
-						// observed base (contention: intent-log escalates the
+						// observed base (contention: intent-log holds the
 						// later writers, other engines resolve by their own
 						// rules); the rest is
 						// clean parallel field sync — each client on its own
@@ -759,7 +759,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Workload' ) ) {
 					// DISTINCT per client within any round and changing every
 					// round, for the same policy-isolation reason as
 					// align_value(): identical concurrent register writes
-					// read as agreement to a three-way merge but escalate
+					// read as agreement to a three-way merge but hold
 					// under a version check, so value collisions would turn
 					// measured policy differences into artifacts. Registers
 					// are compared whole, so no delimiter is needed.
@@ -790,7 +790,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Workload' ) ) {
 		 *
 		 * Distinctness is what isolates POLICY in the cross-engine
 		 * escalation comparison: identical concurrent register writes read
-		 * as agreement to a three-way merge but escalate under
+		 * as agreement to a three-way merge but hold under
 		 * intent-log's version check regardless of value, so any accidental
 		 * value agreement between contending writers turns part of the
 		 * measured difference into an artifact of the value scheme. Clients

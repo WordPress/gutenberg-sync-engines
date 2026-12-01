@@ -37,7 +37,7 @@ import { deriveInverses } from '../engines/intent-log-undo';
 /** One edit of a step, and what the server made of it. */
 interface StepMember {
 	intentId: string;
-	status?: 'applied' | 'escalated' | 'voided';
+	status?: 'applied' | 'held' | 'discarded';
 	/** The position the accepted edit has in the room's history. */
 	seq?: number;
 	/** The edit as the server accepted it. */
@@ -475,7 +475,7 @@ export function createUndoHistory(): UndoHistory {
 				pinHistory( history );
 			} );
 
-			session.onDisposition( ( settled ) => {
+			session.onVerdict( ( settled ) => {
 				const tracked = byIntentId.get( settled.intentId );
 
 				if ( ! tracked ) {
@@ -484,17 +484,17 @@ export function createUndoHistory(): UndoHistory {
 
 				const { step, member } = tracked;
 
-				if ( 'escalated' === settled.status ) {
-					member.status = 'escalated';
-				} else if ( 'voided' === settled.status ) {
-					member.status = 'voided';
+				if ( 'held' === settled.status ) {
+					member.status = 'held';
+				} else if ( 'discarded' === settled.status ) {
+					member.status = 'discarded';
 				} else if ( undefined === member.status ) {
 					member.status = 'applied';
 				}
 
 				if ( cancelled.has( step ) ) {
 					const confirmed =
-						'voided' === settled.status &&
+						'discarded' === settled.status &&
 						'canceled' === settled.reason;
 
 					if ( ! confirmed ) {
@@ -505,7 +505,7 @@ export function createUndoHistory(): UndoHistory {
 						history.undo.push( step );
 					} else if (
 						step.members.every(
-							( other ) => 'voided' === other.status
+							( other ) => 'discarded' === other.status
 						)
 					) {
 						cancelled.delete( step );

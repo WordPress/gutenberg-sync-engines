@@ -45,12 +45,12 @@ const baseDoc = () =>
 	] );
 
 const makeActor =
-	( actorId, counter = { n: 0 } ) =>
+	( authorTabId, counter = { n: 0 } ) =>
 	( type, payload, extra = {} ) =>
 		createIntent( type, payload, {
-			actorId,
+			authorTabId,
 			baseSeq: 0,
-			intentId: `${ actorId }#${ counter.n++ }`,
+			intentId: `${ authorTabId }#${ counter.n++ }`,
 			...extra,
 		} );
 
@@ -67,14 +67,14 @@ test( 'split × split on the same block partitions into three exact pieces', () 
 	] );
 	// bob's split at 8 was authored against "Hello world"; after alice's
 	// split at 5, position 8 lives in the tail at offset 3.
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.SPLIT_BLOCK, {
 			syncId: 'p1',
 			offset: 8,
 			newSyncId: 'b-tail',
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	const doc = headDoc( server );
 	assert.equal( getBlock( doc, 'p1' ).fields.content.text, 'Hello' );
 	assert.equal( getBlock( doc, 'a-tail' ).fields.content.text, ' wo' );
@@ -93,13 +93,13 @@ test( 'split × insert at the exact split point lands at the head of the tail', 
 			newSyncId: 'a-tail',
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
 			ops: textOps( 5, 0, '*' ),
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	const doc = headDoc( server );
 	assert.equal( getBlock( doc, 'p1' ).fields.content.text, 'Hello' );
 	assert.equal( getBlock( doc, 'a-tail' ).fields.content.text, '* world' );
@@ -149,20 +149,20 @@ test( 'merge × delete inside the absorbed block follows it across the join', ()
 		} ),
 	] );
 	// bob deletes "ai" from "Tail" (offsets 1..3), authored pre-merge.
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p3',
 			ops: textOps( 1, 2, '' ),
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	assert.equal(
 		getBlock( headDoc( server ), 'p1' ).fields.content.text,
 		'Hello worldTl'
 	);
 } );
 
-test( 'merge × merge of the same pair: the second voids instead of double-appending', () => {
+test( 'merge × merge of the same pair: the second discards instead of double-appending', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.MERGE_BLOCKS, {
@@ -171,15 +171,15 @@ test( 'merge × merge of the same pair: the second voids instead of double-appen
 			joinOffset: 11,
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.MERGE_BLOCKS, {
 			survivorId: 'p1',
 			absorbedId: 'p3',
 			joinOffset: 11,
 		} ),
 	] );
-	assert.deepEqual( disposition, {
-		status: 'voided',
+	assert.deepEqual( verdict, {
+		status: 'discarded',
 		reason: 'already-merged',
 	} );
 	assert.equal(
@@ -197,14 +197,14 @@ test( 'move × move of the same block: last mover wins, no duplication', () => {
 			afterSiblingId: 'p2',
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.MOVE_BLOCK, {
 			syncId: 'p3',
 			newParentId: null,
 			afterSiblingId: null,
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	const doc = headDoc( server );
 	assert.equal( doc.root[ 0 ].syncId, 'p3' );
 	assert.equal( getBlock( doc, 'g1' ).children.length, 1 );
@@ -215,20 +215,20 @@ test( 'move × move of the same block: last mover wins, no duplication', () => {
 	);
 } );
 
-test( 'move × concurrent removal of the destination parent escalates the move', () => {
+test( 'move × concurrent removal of the destination parent holds the move', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.REMOVE_BLOCK, { syncId: 'g1' } ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.MOVE_BLOCK, {
 			syncId: 'p3',
 			newParentId: 'g1',
 			afterSiblingId: 'p2',
 		} ),
 	] );
-	assert.deepEqual( disposition, {
-		status: 'escalated',
+	assert.deepEqual( verdict, {
+		status: 'held',
 		reason: 'target-deleted',
 	} );
 	assert.ok( getBlock( headDoc( server ), 'p3' ), 'p3 still in place' );
@@ -245,14 +245,14 @@ test( 'circular concurrent moves converge without duplicating either block', () 
 			afterSiblingId: 'p2',
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.MOVE_BLOCK, {
 			syncId: 'g1',
 			newParentId: null,
 			afterSiblingId: 'p3',
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	const doc = headDoc( server );
 	assert.deepEqual(
 		doc.root.map( ( block ) => block.syncId ),
@@ -264,7 +264,7 @@ test( 'circular concurrent moves converge without duplicating either block', () 
 	);
 } );
 
-test( 'true cyclic pair (A under B, B under A) voids the loser with a recorded reason', () => {
+test( 'true cyclic pair (A under B, B under A) discards the loser with a recorded reason', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.MOVE_BLOCK, {
@@ -275,14 +275,14 @@ test( 'true cyclic pair (A under B, B under A) voids the loser with a recorded r
 	] );
 	// bob concurrently moves g1 under p1 — after alice's move applies, this
 	// would parent g1 inside its own descendant.
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.MOVE_BLOCK, {
 			syncId: 'g1',
 			newParentId: 'p1',
 			afterSiblingId: null,
 		} ),
 	] );
-	assert.deepEqual( disposition, { status: 'voided', reason: 'cycle' } );
+	assert.deepEqual( verdict, { status: 'discarded', reason: 'cycle' } );
 	// Everything still reachable exactly once.
 	const doc = headDoc( server );
 	const count = ( blocks ) =>
@@ -290,7 +290,7 @@ test( 'true cyclic pair (A under B, B under A) voids the loser with a recorded r
 	assert.equal( count( doc.root ), 4 );
 } );
 
-test( 'register race: set × remove of the same key escalates the loser both ways', () => {
+test( 'register race: set × remove of the same key holds the loser both ways', () => {
 	for ( const [ first, second ] of [
 		[ IntentTypes.SET_ATTR, IntentTypes.REMOVE_ATTR ],
 		[ IntentTypes.REMOVE_ATTR, IntentTypes.SET_ATTR ],
@@ -302,18 +302,18 @@ test( 'register race: set × remove of the same key escalates the loser both way
 						syncId: 'p1',
 						key: 'align',
 						value: 'wide',
-						observedVersion: 0,
+						seenVersion: 0,
 				  }
-				: { syncId: 'p1', key: 'align', observedVersion: 0 };
+				: { syncId: 'p1', key: 'align', seenVersion: 0 };
 		serverIngestBatch( server, [
 			makeActor( 'alice' )( first, payload( first ) ),
 		] );
-		const [ disposition ] = serverIngestBatch( server, [
+		const [ verdict ] = serverIngestBatch( server, [
 			makeActor( 'bob' )( second, payload( second ) ),
 		] );
 		assert.deepEqual(
-			disposition,
-			{ status: 'escalated', reason: 'attr-conflict' },
+			verdict,
+			{ status: 'held', reason: 'attr-conflict' },
 			`${ first } then ${ second }`
 		);
 	}
@@ -327,13 +327,13 @@ test( 'transform × transform: last writer wins by log order (no escalation)', (
 			newBlockType: 'core/heading',
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.TRANSFORM_BLOCK, {
 			syncId: 'p1',
 			newBlockType: 'core/quote',
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	assert.equal( getBlock( headDoc( server ), 'p1' ).blockType, 'core/quote' );
 } );
 
@@ -343,7 +343,7 @@ test( 'coarse rewrite parks concurrent text but leaves map writes and moves alon
 		makeActor( 'agent' )( IntentTypes.REPLACE_ATTR_CONTENT, {
 			syncId: 'p1',
 			newText: 'Rewritten by agent.',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	] );
 	const bob = makeActor( 'bob' );
@@ -356,7 +356,7 @@ test( 'coarse rewrite parks concurrent text but leaves map writes and moves alon
 			syncId: 'p1',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 		bob( IntentTypes.MOVE_BLOCK, {
 			syncId: 'p1',
@@ -365,7 +365,7 @@ test( 'coarse rewrite parks concurrent text but leaves map writes and moves alon
 		} ),
 	] );
 	assert.deepEqual( text, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'content-replaced',
 	} );
 	assert.equal( attr.status, 'applied' );
@@ -384,7 +384,7 @@ test( 'insert_block anchored to a concurrently removed sibling falls back to end
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.REMOVE_BLOCK, { syncId: 'p1' } ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.INSERT_BLOCK, {
 			block: { syncId: 'bob-new', blockType: 'core/paragraph' },
 			parentId: null,
@@ -393,7 +393,7 @@ test( 'insert_block anchored to a concurrently removed sibling falls back to end
 	] );
 	// The anchor is gone but the parent (root) survives: ordering degrades
 	// gracefully instead of losing the insert.
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	const doc = headDoc( server );
 	assert.ok( getBlock( doc, 'bob-new' ) );
 	assert.equal( doc.root.at( -1 ).syncId, 'bob-new' );
@@ -407,9 +407,9 @@ test( 'deep offline batch over a fully rewritten document: all clean work merges
 		( client ) =>
 		( type, payload, extra = {} ) => {
 			const intent = createIntent( type, payload, {
-				actorId: client.actorId,
+				authorTabId: client.authorTabId,
 				baseSeq: client.cursor,
-				intentId: `${ client.actorId }#${ client.nextIntent++ }`,
+				intentId: `${ client.authorTabId }#${ client.nextIntent++ }`,
 				...extra,
 			} );
 			authorIntent( client, intent );
@@ -437,14 +437,14 @@ test( 'deep offline batch over a fully rewritten document: all clean work merges
 		syncId: 'p2',
 		key: 'align',
 		value: 'full',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 
 	// Meanwhile alice replaces p1 wholesale and deletes inside p3.
 	authorAlice( IntentTypes.REPLACE_ATTR_CONTENT, {
 		syncId: 'p1',
 		newText: 'Alice rewrote this.',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 	authorAlice( IntentTypes.EDIT_TEXT, {
 		syncId: 'p3',
@@ -456,17 +456,17 @@ test( 'deep offline batch over a fully rewritten document: all clean work merges
 	const statuses = Object.fromEntries(
 		report.map( ( row ) => [ row.intentId, row.actual ] )
 	);
-	// p1 edit hits the rewrite → parked. Split of p3 crosses alice's delete?
+	// p1 edit hits the rewrite → held. Split of p3 crosses alice's delete?
 	// No — her delete [1,3) is inside the head half after his split at 2?
 	// His split offset 2 vs her delete [1,3): the delete straddles his
 	// split point, but HER edit is already accepted — HIS split maps
-	// through her delete: offset 2 is inside the deleted range → parked.
+	// through her delete: offset 2 is inside the deleted range → held.
 	assert.deepEqual( statuses[ 'bob#0' ], {
-		status: 'escalated',
+		status: 'held',
 		reason: 'content-replaced',
 	} );
 	assert.deepEqual( statuses[ 'bob#1' ], {
-		status: 'escalated',
+		status: 'held',
 		reason: 'position-in-deleted-range',
 	} );
 	// Fresh block and disjoint attr write merge clean.
@@ -488,7 +488,7 @@ test( 'deep offline batch over a fully rewritten document: all clean work merges
 	assert.equal( canonicalJson( bob.doc ), canonicalJson( doc ) );
 } );
 
-test( 'attribution: a transformed, escalated proposal still carries its original author through the client path', () => {
+test( 'attribution: a transformed, held proposal still carries its original author through the client path', () => {
 	const server = createServer( baseDoc() );
 	const alice = createClient( 'alice', baseDoc() );
 	const bob = createClient( 'bob', baseDoc() );
@@ -497,26 +497,26 @@ test( 'attribution: a transformed, escalated proposal still carries its original
 		createIntent(
 			IntentTypes.EDIT_TEXT,
 			{ syncId: 'p1', ops: textOps( 0, 0, 'A: ' ) },
-			{ actorId: 'alice', baseSeq: 0, intentId: 'alice#0' }
+			{ authorTabId: 'alice', baseSeq: 0, intentId: 'alice#0' }
 		)
 	);
 	authorIntent(
 		bob,
 		createIntent(
 			IntentTypes.EDIT_TEXT,
-			// Will be shifted by alice's insert, then escalate against the
+			// Will be shifted by alice's insert, then hold against the
 			// agent rewrite below.
 			{ syncId: 'p1', ops: textOps( 0, 5, '' ) },
-			{ actorId: 'bob', baseSeq: 0, intentId: 'bob#0' }
+			{ authorTabId: 'bob', baseSeq: 0, intentId: 'bob#0' }
 		)
 	);
 	flushClient( server, alice );
 	serverIngestBatch( server, [
 		createIntent(
 			IntentTypes.REPLACE_ATTR_CONTENT,
-			{ syncId: 'p1', newText: 'Agent.', observedVersion: 0 },
+			{ syncId: 'p1', newText: 'Agent.', seenVersion: 0 },
 			{
-				actorId: 'agent',
+				authorTabId: 'agent',
 				baseSeq: server.log.length,
 				intentId: 'agent#0',
 			}
@@ -525,14 +525,14 @@ test( 'attribution: a transformed, escalated proposal still carries its original
 	flushClient( server, bob );
 	assert.equal( server.proposals.length, 1 );
 	const proposal = server.proposals[ 0 ];
-	assert.equal( proposal.actorId, 'bob' );
-	assert.equal( proposal.intent.actorId, 'bob' );
+	assert.equal( proposal.authorTabId, 'bob' );
+	assert.equal( proposal.intent.authorTabId, 'bob' );
 	assert.equal( proposal.intent.intentId, 'bob#0' );
 	assert.equal( proposal.reason, 'content-replaced' );
 	// bob's tab had moved the deletion past alice's "A: " before the
 	// agent's rewrite arrived, and that is the edit it sent.
 	assert.deepEqual( proposal.intent.payload.ops, textOps( 3, 5, '' ) );
-	assert.equal( proposal.atSeq, 1 );
+	assert.equal( proposal.clashSeq, 1 );
 } );
 
 /*
@@ -553,11 +553,11 @@ test( 'REGRESSION: keystrokes typed before a peer edit arrived merge around it, 
 		] )
 	);
 	let n = 0;
-	const key = ( actorId, text, offset, baseSeq ) =>
+	const key = ( authorTabId, text, offset, baseSeq ) =>
 		createIntent(
 			IntentTypes.EDIT_TEXT,
 			{ syncId: 'p1', ops: textOps( offset, 0, text ) },
-			{ actorId, baseSeq, intentId: `${ actorId }#${ n++ }` }
+			{ authorTabId, baseSeq, intentId: `${ authorTabId }#${ n++ }` }
 		);
 	// "kilo" at the start, one request per key: log 0..3, all accepted.
 	for ( const [ i, ch ] of [ ...'kilo' ].entries() ) {
@@ -581,7 +581,9 @@ test( 'REGRESSION: keystrokes typed before a peer edit arrived merge around it, 
 	// A keystroke sent with the old position again would count the
 	// typist's own " l" twice. The server refuses it.
 	const hasty = serverIngestBatch( server, [ key( 'typist', 'i', 6, 4 ) ] );
-	assert.deepEqual( hasty, [ { status: 'voided', reason: 'stale-base' } ] );
+	assert.deepEqual( hasty, [
+		{ status: 'discarded', reason: 'stale-base' },
+	] );
 
 	// Sent after the answer, with the position after the typist's rows,
 	// the next keystrokes are clean.
@@ -617,14 +619,14 @@ test( 'REGRESSION: later keystrokes after a set-aside letter go to review with i
 		] )
 	);
 	let n = 0;
-	const key = ( actorId, text, offset, baseSeq, setAside ) => {
+	const key = ( authorTabId, text, offset, baseSeq, heldByTab ) => {
 		const intent = createIntent(
 			IntentTypes.EDIT_TEXT,
 			{ syncId: 'p1', ops: textOps( offset, 0, text ) },
-			{ actorId, baseSeq, intentId: `${ actorId }#${ n++ }` }
+			{ authorTabId, baseSeq, intentId: `${ authorTabId }#${ n++ }` }
 		);
-		if ( setAside ) {
-			return { ...intent, setAside };
+		if ( heldByTab ) {
+			return { ...intent, heldByTab };
 		}
 		return intent;
 	};
@@ -633,7 +635,7 @@ test( 'REGRESSION: later keystrokes after a set-aside letter go to review with i
 		createIntent(
 			IntentTypes.EDIT_TEXT,
 			{ syncId: 'p1', ops: textOps( 0, 10, '' ) },
-			{ actorId: 'peer', baseSeq: 0, intentId: 'peer#0' }
+			{ authorTabId: 'peer', baseSeq: 0, intentId: 'peer#0' }
 		),
 	] );
 	// The typist had typed "xy" inside "Contested" and sent it before
@@ -643,27 +645,27 @@ test( 'REGRESSION: later keystrokes after a set-aside letter go to review with i
 		key( 'typist', 'y', 5, 0 ),
 	] );
 	assert.deepEqual( first, [
-		{ status: 'escalated', reason: 'position-in-deleted-range' },
-		{ status: 'escalated', reason: 'dependent-on-escalated' },
+		{ status: 'held', reason: 'position-in-deleted-range' },
+		{ status: 'held', reason: 'dependent-on-held' },
 	] );
 	// The settling entry was the peer's deletion at log 0.
-	assert.equal( server.proposals[ 0 ].atSeq, 0 );
-	assert.equal( server.proposals[ 1 ].atSeq, 0 );
+	assert.equal( server.proposals[ 0 ].clashSeq, 0 );
+	assert.equal( server.proposals[ 1 ].clashSeq, 0 );
 
 	// The typist's editor still shows "xy", so "z" is typed at offset 6
 	// (counting them). The tab knows "x" was set aside and marks "z".
 	const second = serverIngestBatch( server, [
 		key( 'typist', 'z', 6, 0, {
-			reason: 'dependent-on-escalated',
-			atSeq: 0,
+			reason: 'dependent-on-held',
+			clashSeq: 0,
 		} ),
 	] );
 	assert.deepEqual( second, [
-		{ status: 'escalated', reason: 'dependent-on-escalated' },
+		{ status: 'held', reason: 'dependent-on-held' },
 	] );
 	// The dependents settle at the same clash as the letter they follow.
 	for ( const proposal of server.proposals ) {
-		assert.equal( proposal.atSeq, 0 );
+		assert.equal( proposal.clashSeq, 0 );
 	}
 	assert.equal( server.proposals.length, 3 );
 	assert.equal(

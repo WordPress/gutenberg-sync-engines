@@ -57,7 +57,7 @@ describe( 'post fields: editor to document', () => {
 					payload: {
 						name: 'title',
 						value: 'Hello!',
-						observedVersion: 2,
+						seenVersion: 2,
 					},
 				},
 			]
@@ -132,7 +132,7 @@ describe( 'post fields: editor to document', () => {
 				payload: {
 					name: 'categories',
 					value: [ 1, 3, 7 ],
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 		] );
@@ -166,7 +166,7 @@ describe( 'post fields: editor to document', () => {
 				payload: {
 					name: 'meta.subtitle',
 					value: 'New',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 		] );

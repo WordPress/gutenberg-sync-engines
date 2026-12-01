@@ -133,7 +133,7 @@ describe( 'a unit of edits on a transport that sends at once', () => {
 					field: 'content',
 					ops: changeOps( 6, 5, 'all' ),
 				},
-				{ actorId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
+				{ authorTabId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
 			),
 		] );
 
@@ -161,7 +161,7 @@ describe( 'a unit of edits on a transport that sends at once', () => {
 			) ) {
 				rows.push( {
 					data: JSON.stringify( proposal ),
-					type: INTENT_LOG_UPDATE_TYPES.PARKED,
+					type: INTENT_LOG_UPDATE_TYPES.HELD,
 				} );
 			}
 

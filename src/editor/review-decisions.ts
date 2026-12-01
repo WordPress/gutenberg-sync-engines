@@ -74,7 +74,7 @@ export interface ReviewDecisions extends EntityConflicts {
 	 * document, then closes it. For markup that was held for approval,
 	 * this is the approval: the new edit carries the reviewer's rights.
 	 */
-	restoreProposal: ( proposalId: string ) => void;
+	restoreProposal: ( heldEditId: string ) => void;
 }
 
 /**
@@ -433,10 +433,10 @@ export function createReviewDecisions(
 		);
 	};
 
-	const restoreProposal = ( proposalId: string ) => {
+	const restoreProposal = ( heldEditId: string ) => {
 		const proposal = session
 			.getOpenProposals()
-			.find( ( open ) => open.intent.intentId === proposalId );
+			.find( ( open ) => open.intent.intentId === heldEditId );
 
 		if ( ! proposal ) {
 			return;
@@ -492,7 +492,7 @@ export function createReviewDecisions(
 				syncId,
 				key,
 				value: payload.value,
-				observedVersion: block.attrVersions[ key ] ?? 0,
+				seenVersion: block.attrVersions[ key ] ?? 0,
 			} );
 		} else if ( 'set_property' === type && doc ) {
 			const name = textOf( payload.name ) ?? '';
@@ -500,7 +500,7 @@ export function createReviewDecisions(
 			session.author( 'set_property', {
 				name,
 				value: payload.value,
-				observedVersion: doc.propVersions?.[ name ] ?? 0,
+				seenVersion: doc.propVersions?.[ name ] ?? 0,
 			} );
 		} else if ( 'format_text' === type && block ) {
 			/*
@@ -558,7 +558,7 @@ export function createReviewDecisions(
 			} );
 		}
 
-		session.resolveProposal( proposalId, 'restored' );
+		session.resolveProposal( heldEditId, 'accepted' );
 	};
 
 	return {
@@ -608,7 +608,7 @@ export function createReviewDecisions(
 					session.author( 'set_property', {
 						name: record.property,
 						value,
-						observedVersion:
+						seenVersion:
 							session.getDocument()?.propVersions?.[
 								record.property
 							] ?? 0,

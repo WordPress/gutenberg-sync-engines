@@ -253,9 +253,9 @@ export default class CollaborationUtils {
 	}
 
 	/**
-	 * Wait for entity resolution AND for any triggered reconciliation save to
+	 * Wait for entity decision AND for any triggered reconciliation save to
 	 * settle. Use this after a page reload when a reconciliation save may be
-	 * initiated synchronously upon entity resolution.
+	 * initiated synchronously upon entity decision.
 	 *
 	 * @param page              The Playwright page to wait on.
 	 * @param [options]         Optional settings.

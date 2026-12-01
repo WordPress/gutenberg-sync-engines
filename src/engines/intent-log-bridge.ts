@@ -1274,7 +1274,7 @@ export function deriveIntents(
 						syncId,
 						key,
 						value,
-						observedVersion: oldBlock.attrVersions[ key ] ?? 0,
+						seenVersion: oldBlock.attrVersions[ key ] ?? 0,
 					},
 				} );
 			}
@@ -1288,7 +1288,7 @@ export function deriveIntents(
 					payload: {
 						syncId,
 						key,
-						observedVersion: oldBlock.attrVersions[ key ] ?? 0,
+						seenVersion: oldBlock.attrVersions[ key ] ?? 0,
 					},
 				} );
 			}
@@ -1393,7 +1393,7 @@ export function deriveIntents(
 					syncId,
 					field,
 					newText: targetField.text,
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			} );
 			for ( const span of targetField.formats ?? [] ) {
@@ -1465,7 +1465,7 @@ function applyScratch(
 ): EngineDocument {
 	return applyIntent( doc, {
 		intentId: 'scratch',
-		actorId: 'scratch',
+		authorTabId: 'scratch',
 		baseSeq: 0,
 		txnId: null,
 		type: intent.type,

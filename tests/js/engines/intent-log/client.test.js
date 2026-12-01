@@ -23,7 +23,7 @@ import {
 	clientSettle,
 	createClient,
 	flushClient,
-	predictedDisposition,
+	predictedVerdict,
 	replanClient,
 	setShown,
 	takeAnswers,
@@ -51,14 +51,14 @@ const headDoc = ( server ) => serverDocAt( server, server.log.length );
 
 const textOf = ( doc, syncId ) => getBlock( doc, syncId ).fields.content.text;
 
-function makeActorClient( actorId ) {
-	const client = createClient( actorId, baseDoc() );
+function makeActorClient( authorTabId ) {
+	const client = createClient( authorTabId, baseDoc() );
 	// An edit made at the client's position, not queued yet.
 	const make = ( type, payload, extra = {} ) =>
 		createIntent( type, payload, {
-			actorId,
+			authorTabId,
 			baseSeq: client.cursor,
-			intentId: `${ actorId }#${ client.nextIntent++ }`,
+			intentId: `${ authorTabId }#${ client.nextIntent++ }`,
 			...extra,
 		} );
 	const author = ( type, payload, extra = {} ) => {
@@ -74,7 +74,7 @@ function assertReportExact( report ) {
 		assert.deepEqual(
 			row.predicted,
 			row.actual,
-			`${ row.intentId }: prediction diverged from server disposition`
+			`${ row.intentId }: prediction diverged from server verdict`
 		);
 	}
 }
@@ -90,7 +90,7 @@ test( 'flush converges the optimistic replica with the server head', () => {
 		syncId: 'p3',
 		key: 'align',
 		value: 'wide',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 	const report = flushClient( server, client );
 	assertReportExact( report );
@@ -221,7 +221,7 @@ test( 'the same pipelined edits merge the same way when they were sent before th
 	catchUp( server, bob.client );
 	assert.equal( textOf( bob.client.doc, 'p1' ), 'AABHzello world' );
 	const predicted = batch.map( ( intent ) =>
-		predictedDisposition( bob.client, intent.intentId )
+		predictedVerdict( bob.client, intent.intentId )
 	);
 	const actual = serverIngestBatch( server, batch );
 	assert.deepEqual( predicted, actual );
@@ -278,12 +278,12 @@ test( 'an edit the tab set aside takes later typing in the same field with it: t
 	// alice's row reaches bob before he has sent the "X". The server will
 	// never see that clash, so bob's tab sets the edit aside itself.
 	catchUp( server, bob.client );
-	assert.deepEqual( bob.client.outbox[ 0 ].setAside, {
+	assert.deepEqual( bob.client.outbox[ 0 ].heldByTab, {
 		reason: 'position-in-deleted-range',
-		atSeq: 0,
+		clashSeq: 0,
 	} );
-	assert.deepEqual( predictedDisposition( bob.client, 'bob#0' ), {
-		status: 'escalated',
+	assert.deepEqual( predictedVerdict( bob.client, 'bob#0' ), {
+		status: 'held',
 		reason: 'position-in-deleted-range',
 	} );
 	assert.equal( textOf( bob.client.doc, 'p1' ), 'Hello ' );
@@ -298,12 +298,12 @@ test( 'an edit the tab set aside takes later typing in the same field with it: t
 			{ baseSeq: 0 }
 		),
 	] );
-	assert.deepEqual( marked.setAside, {
+	assert.deepEqual( marked.heldByTab, {
 		reason: 'position-in-deleted-range',
-		atSeq: 0,
+		clashSeq: 0,
 	} );
-	assert.deepEqual( predictedDisposition( bob.client, 'bob#1' ), {
-		status: 'escalated',
+	assert.deepEqual( predictedVerdict( bob.client, 'bob#1' ), {
+		status: 'held',
 		reason: 'position-in-deleted-range',
 	} );
 	assert.equal( textOf( bob.client.doc, 'p1' ), 'Hello ' );
@@ -313,14 +313,14 @@ test( 'an edit the tab set aside takes later typing in the same field with it: t
 	assert.deepEqual(
 		report.map( ( row ) => row.actual ),
 		[
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
+			{ status: 'held', reason: 'position-in-deleted-range' },
+			{ status: 'held', reason: 'position-in-deleted-range' },
 		]
 	);
 	assert.deepEqual(
 		server.proposals.map( ( proposal ) => [
 			proposal.intent.intentId,
-			proposal.atSeq,
+			proposal.clashSeq,
 		] ),
 		[
 			[ 'bob#0', 0 ],
@@ -356,8 +356,8 @@ test( 'an intent authored AFTER observing the conflicting entry is clean (baseSe
 	// it must apply cleanly.
 	catchUp( server, bob.client );
 	setShown( bob.client, bob.client.cursor );
-	assert.deepEqual( predictedDisposition( bob.client, 'bob#0' ), {
-		status: 'escalated',
+	assert.deepEqual( predictedVerdict( bob.client, 'bob#0' ), {
+		status: 'held',
 		reason: 'concurrent-replace-overlap',
 	} );
 	assert.equal(
@@ -378,7 +378,7 @@ test( 'an intent authored AFTER observing the conflicting entry is clean (baseSe
 	);
 } );
 
-test( 'escalated pending work leaves the optimistic doc but still reaches the proposal lane', () => {
+test( 'held pending work leaves the optimistic doc but still reaches the proposal lane', () => {
 	const server = createServer( baseDoc() );
 	const agentClient = makeActorClient( 'agent' );
 	const bob = makeActorClient( 'bob' );
@@ -390,12 +390,12 @@ test( 'escalated pending work leaves the optimistic doc but still reaches the pr
 	agentClient.author( IntentTypes.REPLACE_ATTR_CONTENT, {
 		syncId: 'p2',
 		newText: 'Rewritten.',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 	flushClient( server, agentClient.client );
 
 	catchUp( server, bob.client );
-	// The optimistic doc adopts the rewrite and drops the parked insert.
+	// The optimistic doc adopts the rewrite and drops the held insert.
 	assert.equal(
 		getBlock( bob.client.doc, 'p2' ).fields.content.text,
 		'Rewritten.'
@@ -403,11 +403,11 @@ test( 'escalated pending work leaves the optimistic doc but still reaches the pr
 	const report = flushClient( server, bob.client );
 	assertReportExact( report );
 	assert.deepEqual( report[ 0 ].actual, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'content-replaced',
 	} );
 	assert.equal( server.proposals.length, 1 );
-	assert.equal( server.proposals[ 0 ].actorId, 'bob' );
+	assert.equal( server.proposals[ 0 ].authorTabId, 'bob' );
 	assert.equal( server.proposals[ 0 ].intent.intentId, 'bob#0' );
 } );
 
@@ -420,7 +420,7 @@ test( 'txn unit prediction is atomic: one conflicted member parks the pair', () 
 		syncId: 'p1',
 		key: 'align',
 		value: 'wide',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 	flushClient( server, alice.client );
 
@@ -431,21 +431,15 @@ test( 'txn unit prediction is atomic: one conflicted member parks the pair', () 
 	);
 	bob.author(
 		IntentTypes.SET_ATTR,
-		{ syncId: 'p1', key: 'align', value: 'full', observedVersion: 0 },
+		{ syncId: 'p1', key: 'align', value: 'full', seenVersion: 0 },
 		{ txnId: 't1' }
 	);
 
 	catchUp( server, bob.client );
 	// Prediction knows the whole unit parks; the optimistic doc holds
 	// NEITHER member.
-	assert.equal(
-		predictedDisposition( bob.client, 'bob#0' ).status,
-		'escalated'
-	);
-	assert.equal(
-		predictedDisposition( bob.client, 'bob#1' ).status,
-		'escalated'
-	);
+	assert.equal( predictedVerdict( bob.client, 'bob#0' ).status, 'held' );
+	assert.equal( predictedVerdict( bob.client, 'bob#1' ).status, 'held' );
 	assert.equal(
 		getBlock( bob.client.doc, 'p3' ).fields.content.text,
 		'Tail'
@@ -460,7 +454,7 @@ test( 'txn unit prediction is atomic: one conflicted member parks the pair', () 
 	assert.equal( server.proposals.length, 2 );
 } );
 
-test( 'prediction covers rebase voids exactly', () => {
+test( 'prediction covers rebase discards exactly', () => {
 	const server = createServer( baseDoc() );
 	const alice = makeActorClient( 'alice' );
 	const bob = makeActorClient( 'bob' );
@@ -486,11 +480,11 @@ test( 'prediction covers rebase voids exactly', () => {
 	// either of his edits to do, and his tab knows.
 	catchUp( server, bob.client );
 	const predicted = batch.map( ( intent ) =>
-		predictedDisposition( bob.client, intent.intentId )
+		predictedVerdict( bob.client, intent.intentId )
 	);
 	assert.deepEqual( predicted, [
-		{ status: 'voided', reason: 'already-deleted' },
-		{ status: 'voided', reason: 'already-removed' },
+		{ status: 'discarded', reason: 'already-deleted' },
+		{ status: 'discarded', reason: 'already-removed' },
 	] );
 	assert.deepEqual( serverIngestBatch( server, batch ), predicted );
 	takeAnswers( server, bob.client );
@@ -533,8 +527,8 @@ test( 'an unsent edit with nothing left to do is dropped by the tab, with the re
 		]
 	);
 	assert.equal( bob.client.outbox.length, 0 );
-	assert.equal( server.dispositions.has( 'bob#0' ), false );
-	assert.equal( server.dispositions.has( 'bob#1' ), false );
+	assert.equal( server.verdicts.has( 'bob#0' ), false );
+	assert.equal( server.verdicts.has( 'bob#1' ), false );
 	assert.equal(
 		canonicalJson( bob.client.doc ),
 		canonicalJson( headDoc( server ) )
@@ -586,7 +580,7 @@ test( 'redelivering a flushed batch is idempotent, including proposals', () => {
 	alice.author( IntentTypes.REPLACE_ATTR_CONTENT, {
 		syncId: 'p1',
 		newText: 'Rewritten.',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 	flushClient( server, alice.client );
 
@@ -657,7 +651,7 @@ test( 'trimClientLog bounds the replica: history the tab no longer needs drops, 
 	assert.equal( bob.client.firstSeq, batch[ 0 ].baseSeq );
 	assert.equal( bob.client.log.length, 3 );
 	const predicted = batch.map( ( intent ) =>
-		predictedDisposition( bob.client, intent.intentId )
+		predictedVerdict( bob.client, intent.intentId )
 	);
 	assert.deepEqual( serverIngestBatch( server, batch ), predicted );
 	takeAnswers( server, bob.client );
@@ -795,7 +789,7 @@ test( 'a replica bootstrapped from a checkpoint (firstSeq > 0) plans identically
 	const pending = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: 'p1', ops: textOps( 16, 0, 'L' ) },
-		{ actorId: 'late', baseSeq: late.cursor, intentId: 'late#0' }
+		{ authorTabId: 'late', baseSeq: late.cursor, intentId: 'late#0' }
 	);
 	authorIntent( late, pending );
 	const batch = takeToSend( late );
@@ -807,7 +801,7 @@ test( 'a replica bootstrapped from a checkpoint (firstSeq > 0) plans identically
 	clientReceive( late, server.log.slice( 5 ), 5 );
 	assert.equal( late.firstSeq, 5 );
 	assert.equal( textOf( late.doc, 'p1' ), 'acaaaaHello worldL' );
-	const predicted = predictedDisposition( late, 'late#0' );
+	const predicted = predictedVerdict( late, 'late#0' );
 	const [ actual ] = serverIngestBatch( server, batch );
 	assert.deepEqual( predicted, actual );
 	assert.deepEqual( server.log.at( -1 ).payload.ops, textOps( 17, 0, 'L' ) );
@@ -915,7 +909,7 @@ test( 'withdrawIntent takes an unanswered edit back, sent or not', () => {
 	assert.equal( withdrawIntent( bob.client, second.intentId ), true );
 	assert.equal( withdrawIntent( bob.client, second.intentId ), false );
 	assert.equal( textOf( bob.client.doc, 'p3' ), 'Tail' );
-	assert.equal( predictedDisposition( bob.client, second.intentId ), null );
+	assert.equal( predictedVerdict( bob.client, second.intentId ), null );
 	assert.deepEqual(
 		bob.client.outbox.map( ( intent ) => intent.intentId ),
 		[ first.intentId ]
@@ -944,8 +938,8 @@ test( 'an edit that did not come from the editor waits in the list of what the e
 		syncId: 'p1',
 		ops: textOps( 1, 0, 'b' ),
 	} );
-	const disposition = authorIntent( bob.client, decided, false );
-	assert.deepEqual( disposition, { status: 'applied' } );
+	const verdict = authorIntent( bob.client, decided, false );
+	assert.deepEqual( verdict, { status: 'applied' } );
 	assert.equal( textOf( bob.client.doc, 'p1' ), 'abHello world' );
 	assert.deepEqual( bob.client.unshown, [ { seq: null, intent: decided } ] );
 
@@ -980,14 +974,14 @@ test( 'clientSettle: when the server keeps a sent edit out, unsent typing on top
 		syncId: 'p3',
 		ops: textOps( 0, 0, 'c' ),
 	} );
-	assert.deepEqual( predictedDisposition( bob.client, first.intentId ), {
+	assert.deepEqual( predictedVerdict( bob.client, first.intentId ), {
 		status: 'applied',
 	} );
 
 	// The forecast had the letter in the document. The server refused it.
 	assert.equal(
 		clientSettle( bob.client, first.intentId, {
-			status: 'voided',
+			status: 'discarded',
 			reason: 'invalid-payload',
 		} ),
 		true
@@ -1000,10 +994,10 @@ test( 'clientSettle: when the server keeps a sent edit out, unsent typing on top
 	assert.deepEqual(
 		bob.client.outbox.map( ( intent ) => [
 			intent.intentId,
-			intent.setAside ?? null,
+			intent.heldByTab ?? null,
 		] ),
 		[
-			[ 'bob#1', { reason: 'dependent-on-escalated', atSeq: 0 } ],
+			[ 'bob#1', { reason: 'dependent-on-held', clashSeq: 0 } ],
 			[ 'bob#2', null ],
 		]
 	);
@@ -1036,8 +1030,8 @@ test( 'a sent edit the server did not store leaves the document when a later row
 	// bob's own row arrives, then carol's. His second edit has no row
 	// between them, so it is not in the document.
 	catchUp( server, bob.client );
-	assert.deepEqual( predictedDisposition( bob.client, second.intentId ), {
-		status: 'voided',
+	assert.deepEqual( predictedVerdict( bob.client, second.intentId ), {
+		status: 'discarded',
 		reason: 'not-stored',
 	} );
 	assert.equal( textOf( bob.client.doc, 'p1' ), 'aHello world' );
@@ -1124,7 +1118,7 @@ test( 'authorAt: an edit worked out on an older stored document is moved past ev
 	// It went around bob's row and around her own unsent "?".
 	assert.deepEqual( queued.payload.ops, textOps( 15, 1, '' ) );
 	assert.equal( queued.baseSeq, 2 );
-	assert.equal( queued.setAside, undefined );
+	assert.equal( queued.heldByTab, undefined );
 	assert.equal( textOf( alice.client.doc, 'p1' ), 'Oh. Hello world?' );
 	// The editor has not shown it yet.
 	assert.deepEqual( alice.client.unshown, [ { seq: null, intent: queued } ] );
@@ -1174,16 +1168,16 @@ test( 'authorAt: an edit that clashes with a later row by someone else is set as
 		],
 		1
 	);
-	assert.deepEqual( marked.setAside, {
+	assert.deepEqual( marked.heldByTab, {
 		reason: 'position-in-deleted-range',
-		atSeq: 1,
+		clashSeq: 1,
 	} );
 	assert.equal( textOf( alice.client.doc, 'p1' ), 'Bye' );
 
 	const report = flushClient( server, alice.client );
 	assertReportExact( report );
 	assert.deepEqual( report[ 0 ].actual, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'position-in-deleted-range',
 	} );
 	assert.equal( server.proposals.length, 1 );

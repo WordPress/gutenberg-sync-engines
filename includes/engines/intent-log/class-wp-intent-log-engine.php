@@ -9,7 +9,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 	/**
 	 * The intent-log sync engine: a server-sequenced log of typed intents
-	 * with server-side rebase, per-intent dispositions, and an escalation
+	 * with server-side rebase, per-intent verdicts, and an escalation
 	 * lane — the server half of the engine whose client core lives in
 	 * `src/engines/intent-log/` and is specified in
 	 * `src/engines/intent-log/SPEC.md`.
@@ -31,23 +31,23 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 	 *   A tab sends one group of edits and waits for the answer before
 	 *   it sends the next. An edit sent too early is refused as
 	 *   `stale-base` (see drop_repeats()). A tab may mark one of its own
-	 *   edits with `setAside: { reason, atSeq }`, when the edit clashes
+	 *   edits with `heldByTab: { reason, clashSeq }`, when the edit clashes
 	 *   with a row the tab already received. The server stores a marked
 	 *   edit as a review item and does not combine it.
-	 * - `parked` (server → clients): JSON `{ intent, actorId, reason }` —
-	 *   an escalated intent parked for review (the proposal lane).
-	 * - `voided` (server → clients): JSON `{ intentId, reason }` — a voided
-	 *   disposition marker, persisted so redelivered intents settle
+	 * - `held` (server → clients): JSON `{ intent, authorTabId, reason }` —
+	 *   an held intent held for review (the proposal lane).
+	 * - `discarded` (server → clients): JSON `{ intentId, reason }` — a discarded
+	 *   verdict marker, persisted so redelivered intents settle
 	 *   identically (exactly-once semantics over at-least-once transports).
 	 *
-	 * Ingest responds with a per-intent `dispositions` array through the
-	 * transport (applied / escalated / voided), which is the client's ack.
+	 * Ingest responds with a per-intent `verdicts` array through the
+	 * transport (applied / held / discarded), which is the client's ack.
 	 *
-	 * Attribution: `actorId` is stamped server-side as
+	 * Attribution: `authorTabId` is stamped server-side as
 	 * `u{user_id}c{client_id}` — the user half is authenticated, the client
 	 * half is bound by the transport's client-id ownership check, and the
 	 * per-tab client id preserves the planner's one-session-per-actor
-	 * authoring model. Client-sent actorId values are ignored.
+	 * authoring model. Client-sent authorTabId values are ignored.
 	 *
 	 * Compaction: a checkpoint snapshot row is appended once
 	 * `wp_rtc_intent_log_checkpoint_interval` intent rows (default 500)
@@ -116,17 +116,17 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 		/**
 		 * The most parts one edit from a tab may have (see
-		 * is_usable_text_slices()). An edit gets one more part for each
+		 * is_usable_payload_parts()). An edit gets one more part for each
 		 * split of its text that it had not seen.
 		 *
 		 * @since n.e.x.t
 		 * @var int
 		 */
-		const MAX_TEXT_SLICES = 64;
+		const MAX_PAYLOAD_PARTS = 64;
 
 		/**
 		 * Update type: client-authored intent (stored transformed; when the
-		 * transform moved it, `authoredPayload` keeps the payload as sent).
+		 * transform moved it, `payloadAsSent` keeps the payload as sent).
 		 *
 		 * @since 7.2.0
 		 * @var string
@@ -142,30 +142,30 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		const UPDATE_TYPE_SNAPSHOT = 'snapshot';
 
 		/**
-		 * Update type: an escalated intent parked for review (the proposal lane).
+		 * Update type: an held intent held for review (the proposal lane).
 		 *
 		 * @since 7.2.0
 		 * @var string
 		 */
-		const UPDATE_TYPE_PARKED = 'parked';
+		const UPDATE_TYPE_HELD = 'held';
 
 		/**
-		 * Update type: persisted voided-disposition marker.
+		 * Update type: persisted discarded-verdict marker.
 		 *
 		 * @since 7.2.0
 		 * @var string
 		 */
-		const UPDATE_TYPE_VOIDED = 'voided';
+		const UPDATE_TYPE_DISCARDED = 'discarded';
 
 		/**
 		 * Update type: a proposal's terminal state (client-sendable).
-		 * `{ proposalId, resolution: restored|dismissed }`, server-stamped
-		 * with `resolvedBy` and `time`. Idempotent by proposalId.
+		 * `{ heldEditId, decision: restored|dismissed }`, server-stamped
+		 * with `decidedBy` and `time`. Idempotent by heldEditId.
 		 *
 		 * @since 7.2.0
 		 * @var string
 		 */
-		const UPDATE_TYPE_RESOLVED = 'resolved';
+		const UPDATE_TYPE_DECIDED = 'decided';
 
 		/**
 		 * Client-sent only, never stored: cancels intents that are still
@@ -174,22 +174,22 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * ANY target already settled, nothing cancels and the cancel acks
 		 * `cancel-too-late` (the client resurrects the unit from the
 		 * accepted rows). Confirmed cancellations settle each target as a
-		 * `voided`/`canceled` marker row, so redeliveries stay idempotent.
+		 * `discarded`/`canceled` marker row, so redeliveries stay idempotent.
 		 */
 		const UPDATE_TYPE_CANCEL = 'cancel';
 
 		/**
 		 * Escalation reason for intents whose payload carries markup the
 		 * authoring user may not publish (per `wp_kses_post`): the intent is
-		 * parked for review instead of applied, and only a user with
+		 * held for review instead of applied, and only a user with
 		 * `unfiltered_html` can meaningfully restore it (a restore re-authors
 		 * the content as ordinary intents under the RESTORER's capability, so
-		 * an unprivileged restore simply re-escalates).
+		 * an unprivileged restore simply re-holds).
 		 *
 		 * @since 7.2.0
 		 * @var string
 		 */
-		const ESCALATION_REQUIRES_APPROVAL = 'requires-approval';
+		const HOLD_REQUIRES_APPROVAL = 'requires-approval';
 
 		/**
 		 * Storage backend.
@@ -276,9 +276,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			return array(
 				self::UPDATE_TYPE_INTENT,
 				self::UPDATE_TYPE_SNAPSHOT,
-				self::UPDATE_TYPE_PARKED,
-				self::UPDATE_TYPE_VOIDED,
-				self::UPDATE_TYPE_RESOLVED,
+				self::UPDATE_TYPE_HELD,
+				self::UPDATE_TYPE_DISCARDED,
+				self::UPDATE_TYPE_DECIDED,
 				self::UPDATE_TYPE_CANCEL,
 			);
 		}
@@ -291,7 +291,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param int $client_id Transport client id.
 		 * @return string Actor id.
 		 */
-		public static function actor_id( int $client_id ): string {
+		public static function author_tab_id( int $client_id ): string {
 			return 'u' . get_current_user_id() . 'c' . $client_id;
 		}
 
@@ -367,11 +367,11 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *                          carry their own baseSeq).
 		 * @param array  $updates   Typed updates.
 		 * @param array  $context   Transport context.
-		 * @return array|WP_Error array( 'dispositions' => array ) or error.
+		 * @return array|WP_Error array( 'verdicts' => array ) or error.
 		 */
 		public function handle_updates( string $room, int $client_id, int $cursor, array $updates, array $context ) {
 			if ( array() === $updates ) {
-				return array( 'dispositions' => null );
+				return array( 'verdicts' => null );
 			}
 
 			/*
@@ -411,7 +411,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param array  $updates      Typed updates.
 		 * @param array  $context      Transport context.
 		 * @param float  $lock_wait_ms Time spent acquiring the ingest lock.
-		 * @return array|WP_Error array( 'dispositions' => array ) or error.
+		 * @return array|WP_Error array( 'verdicts' => array ) or error.
 		 * @throws Throwable Whatever the commit raises, after the batch
 		 *                   was thrown away.
 		 */
@@ -487,7 +487,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param array  $updates      Typed updates.
 		 * @param array  $context      Transport context (debug opt-in).
 		 * @param float  $lock_wait_ms Time spent acquiring the ingest lock.
-		 * @return array|WP_Error array( 'dispositions' => array ) or error.
+		 * @return array|WP_Error array( 'verdicts' => array ) or error.
 		 */
 		private function handle_updates_locked( string $room, int $client_id, array $updates, array $context = array(), float $lock_wait_ms = 0 ) {
 			$state = $this->load_room( $room );
@@ -495,12 +495,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return $state;
 			}
 
-			$actor_id = self::actor_id( $client_id );
-			$base_seq = (int) ( $state['base_seq'] ?? 0 );
-			$head_seq = $base_seq + count( $state['log'] );
+			$author_tab_id = self::author_tab_id( $client_id );
+			$base_seq      = (int) ( $state['base_seq'] ?? 0 );
+			$head_seq      = $base_seq + count( $state['log'] );
 
 			// 1. Read the rows. A bad row is refused here, by itself.
-			$decoded = self::decode_updates( $updates, $actor_id, $head_seq );
+			$decoded = self::decode_updates( $updates, $author_tab_id, $head_seq );
 			if ( $decoded['refused'] > 0 ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
 				do_action( 'qm/debug', "wp-rtc: {$decoded['refused']} malformed row(s) refused in {$room}" );
@@ -511,9 +511,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			// 2. Cancellations of edits that have no verdict yet.
-			$cancel_dispositions = $this->apply_cancels( $room, $client_id, $decoded['cancels'], $state );
-			if ( is_wp_error( $cancel_dispositions ) ) {
-				return $cancel_dispositions;
+			$cancel_verdicts = $this->apply_cancels( $room, $client_id, $decoded['cancels'], $state );
+			if ( is_wp_error( $cancel_verdicts ) ) {
+				return $cancel_verdicts;
 			}
 
 			// 3. Drop repeats, edits based below the stored history, edits
@@ -534,7 +534,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			// 4. Markup the author may not publish is held for approval.
 			list( $units, $requires_approval ) = self::split_by_markup_policy( $units );
 			$doc_at                            = self::document_reader( $state );
-			$stored                            = $this->park_for_approval( $room, $client_id, $requires_approval, $head_seq, $doc_at, $state );
+			$stored                            = $this->hold_for_approval( $room, $client_id, $requires_approval, $head_seq, $doc_at, $state );
 			if ( is_wp_error( $stored ) ) {
 				return $stored;
 			}
@@ -542,7 +542,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			// 5. Combine the edits with every row stored after their
 			// position. The server keeps no memory of an author's set-aside
 			// edits between requests: a tab that types on top of one marks
-			// those edits itself (`setAside`).
+			// those edits itself (`heldByTab`).
 			$plan = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
 
 			// 6. Store the result.
@@ -572,7 +572,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$this->head_seq_stash[ $room ] = $head_seq + $accepted_count;
 
 			// 8. Review decisions, after the edits.
-			$refused_decisions = $this->apply_decisions( $room, $client_id, $actor_id, $decoded['resolutions'], $state );
+			$refused_decisions = $this->apply_decisions( $room, $client_id, $author_tab_id, $decoded['decisions'], $state );
 			if ( is_wp_error( $refused_decisions ) ) {
 				return $refused_decisions;
 			}
@@ -581,11 +581,11 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 			// 9. One answer per row, in the order the rows were sent, and
 			// the ones among them that the sender's tab must be sent.
-			$dispositions = self::build_answers( $decoded['answers'], $state, $stale, $cancel_dispositions, $refused_decisions );
+			$verdicts = self::build_answers( $decoded['answers'], $state, $stale, $cancel_verdicts, $refused_decisions );
 
 			return array(
-				'dispositions' => $dispositions,
-				'for_sender'   => self::answers_for_sender( $decoded['answers'], $dispositions, $told_by_row ),
+				'verdicts'            => $verdicts,
+				'verdicts_for_sender' => self::answers_for_sender( $decoded['answers'], $verdicts, $told_by_row ),
 			);
 		}
 
@@ -621,7 +621,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$stored = $this->add_row(
 					$room,
 					$client_id,
-					self::UPDATE_TYPE_VOIDED,
+					self::UPDATE_TYPE_DISCARDED,
 					array(
 						'intentId' => $intent_id,
 						'reason'   => $verdict['reason'],
@@ -647,7 +647,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * All-or-nothing per cancel row: if ANY target already settled
 		 * (other than as canceled), nothing cancels and the cancel acks
 		 * `cancel-too-late` — the client resurrects the unit from the
-		 * accepted rows. Confirmed targets settle as voided/`canceled`
+		 * accepted rows. Confirmed targets settle as discarded/`canceled`
 		 * marker rows: idempotent against redelivery, dead against a
 		 * late-arriving copy of the intent, and same-batch copies drop
 		 * in the settled filter below.
@@ -661,7 +661,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @return array|WP_Error Cancel id => answer, or a storage error.
 		 */
 		private function apply_cancels( string $room, int $client_id, array $cancels, array &$state ) {
-			$cancel_dispositions = array();
+			$cancel_verdicts = array();
 			foreach ( $cancels as $cancel ) {
 				$targets  = array_values( array_filter( $cancel['intentIds'], 'is_string' ) );
 				$too_late = false;
@@ -673,8 +673,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					}
 				}
 				if ( $too_late ) {
-					$cancel_dispositions[ $cancel['cancelId'] ] = array(
-						'status' => 'voided',
+					$cancel_verdicts[ $cancel['cancelId'] ] = array(
+						'status' => 'discarded',
 						'reason' => 'cancel-too-late',
 					);
 					continue;
@@ -686,7 +686,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$stored = $this->add_row(
 						$room,
 						$client_id,
-						self::UPDATE_TYPE_VOIDED,
+						self::UPDATE_TYPE_DISCARDED,
 						array(
 							'intentId' => $target_id,
 							'reason'   => 'canceled',
@@ -700,16 +700,16 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						);
 					}
 					$state['settled'][ $target_id ] = array(
-						'status' => 'voided',
+						'status' => 'discarded',
 						'reason' => 'canceled',
 					);
 				}
-				$cancel_dispositions[ $cancel['cancelId'] ] = array( 'status' => 'applied' );
+				$cancel_verdicts[ $cancel['cancelId'] ] = array( 'status' => 'applied' );
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
 				do_action( 'qm/debug', 'wp-rtc: canceled ' . count( $targets ) . " queued intent(s) in {$room}" );
 			}
 
-			return $cancel_dispositions;
+			return $cancel_verdicts;
 		}
 
 		/**
@@ -729,7 +729,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *   away. It is refused as `stale-base`, and the tab works its
 		 *   edit out again from what its editor shows.
 		 * - An edit whose set-aside mark cannot be taken (see
-		 *   WP_Intent_Log_Planner::is_valid_set_aside()). It is refused as
+		 *   WP_Intent_Log_Planner::is_valid_held_by_tab()). It is refused as
 		 *   `invalid-payload`, and the refusal is stored.
 		 * - An unmarked edit that names a position with a row of its own
 		 *   sender after it. A tab sends one group, waits for the answer,
@@ -763,22 +763,22 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$seen_in_batch[ $intent_id ] = true;
 					if ( $intent['baseSeq'] < $base_seq ) {
 						$stale[ $intent_id ] = array(
-							'status' => 'voided',
+							'status' => 'discarded',
 							'reason' => 'stale-base',
 						);
 						continue;
 					}
-					if ( isset( $intent['setAside'] ) ) {
-						if ( ! WP_Intent_Log_Planner::is_valid_set_aside( $intent, $state['log'], $base_seq ) ) {
+					if ( isset( $intent['heldByTab'] ) ) {
+						if ( ! WP_Intent_Log_Planner::is_valid_held_by_tab( $intent, $state['log'], $base_seq ) ) {
 							$bad_marks[ $intent_id ] = array(
-								'status' => 'voided',
+								'status' => 'discarded',
 								'reason' => 'invalid-payload',
 							);
 							continue;
 						}
 					} elseif ( $one_at_a_time && WP_Intent_Log_Planner::follows_own_row( $intent, $state['log'], $base_seq ) ) {
 						$stale[ $intent_id ] = array(
-							'status' => 'voided',
+							'status' => 'discarded',
 							'reason' => 'stale-base',
 						);
 						continue;
@@ -887,21 +887,21 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param array    $state             Room state. Updated.
 		 * @return true|WP_Error True, or a storage error.
 		 */
-		private function park_for_approval( string $room, int $client_id, array $requires_approval, int $head_seq, callable $doc_at, array &$state ) {
+		private function hold_for_approval( string $room, int $client_id, array $requires_approval, int $head_seq, callable $doc_at, array &$state ) {
 			foreach ( $requires_approval as $unit ) {
 				foreach ( $unit as $intent ) {
 					$intent_id = $intent['intentId'];
 					$stored    = $this->add_row(
 						$room,
 						$client_id,
-						self::UPDATE_TYPE_PARKED,
+						self::UPDATE_TYPE_HELD,
 						array(
-							'intent'  => $intent,
-							'actorId' => $intent['actorId'],
-							'reason'  => self::ESCALATION_REQUIRES_APPROVAL,
-							'at'      => $head_seq,
-							'time'    => time(),
-							'context' => array(
+							'intent'      => $intent,
+							'authorTabId' => $intent['authorTabId'],
+							'reason'      => self::HOLD_REQUIRES_APPROVAL,
+							'heldAtSeq'   => $head_seq,
+							'heldAtTime'  => time(),
+							'context'     => array(
 								'excerpt' => self::proposal_excerpt( $doc_at( $head_seq ), $intent ),
 							),
 						)
@@ -914,12 +914,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						);
 					}
 					$state['proposals_open'][ $intent_id ] = array(
-						'reason'  => self::ESCALATION_REQUIRES_APPROVAL,
-						'actorId' => $intent['actorId'],
+						'reason'      => self::HOLD_REQUIRES_APPROVAL,
+						'authorTabId' => $intent['authorTabId'],
 					);
 					$state['settled'][ $intent_id ]        = array(
-						'status' => 'escalated',
-						'reason' => self::ESCALATION_REQUIRES_APPROVAL,
+						'status' => 'held',
+						'reason' => self::HOLD_REQUIRES_APPROVAL,
 					);
 				}
 			}
@@ -964,8 +964,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					 * its authored place, and the review lane rebuilds that
 					 * view from the log (see intent-log-conflicts.ts).
 					 */
-					if ( $accepted['payload'] !== $row['intent']['payload'] || isset( $accepted['textSlices'] ) ) {
-						$accepted['authoredPayload'] = $row['intent']['payload'];
+					if ( $accepted['payload'] !== $row['intent']['payload'] || isset( $accepted['payloadParts'] ) ) {
+						$accepted['payloadAsSent'] = $row['intent']['payload'];
 					}
 					$stored = $this->add_row( $room, $client_id, self::UPDATE_TYPE_INTENT, $accepted );
 				} elseif ( null !== $row['proposal'] ) {
@@ -975,31 +975,31 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					 * row carries a content excerpt of the target field for
 					 * content-centric rendering (see PROPOSAL-REVIEW.md).
 					 */
-					$proposal            = $row['proposal'];
-					$proposal['at']      = $head_seq;
-					$proposal['time']    = time();
-					$proposal['context'] = array(
+					$proposal               = $row['proposal'];
+					$proposal['heldAtSeq']  = $head_seq;
+					$proposal['heldAtTime'] = time();
+					$proposal['context']    = array(
 						'excerpt' => self::proposal_excerpt( $doc_at( $head_seq ), $row['intent'] ),
 					);
-					$stored              = $this->add_row( $room, $client_id, self::UPDATE_TYPE_PARKED, $proposal );
-					// Same-request resolutions can target it.
+					$stored                 = $this->add_row( $room, $client_id, self::UPDATE_TYPE_HELD, $proposal );
+					// Same-request decisions can target it.
 					$state['proposals_open'][ $intent_id ] = array(
-						'reason'  => $proposal['reason'],
-						'actorId' => $proposal['actorId'],
+						'reason'      => $proposal['reason'],
+						'authorTabId' => $proposal['authorTabId'],
 					);
 				} else {
 					$stored = true;
 				}
-				// Apply-time voids live in the log AND get a marker; pure
-				// rebase voids get only the marker.
-				if ( 'voided' === $row['disposition']['status'] ) {
+				// Apply-time discards live in the log AND get a marker; pure
+				// rebase discards get only the marker.
+				if ( 'discarded' === $row['verdict']['status'] ) {
 					$stored = $stored && $this->add_row(
 						$room,
 						$client_id,
-						self::UPDATE_TYPE_VOIDED,
+						self::UPDATE_TYPE_DISCARDED,
 						array(
 							'intentId' => $intent_id,
-							'reason'   => $row['disposition']['reason'],
+							'reason'   => $row['verdict']['reason'],
 						)
 					);
 				}
@@ -1010,21 +1010,21 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						array( 'status' => 500 )
 					);
 				}
-				$state['settled'][ $intent_id ] = $row['disposition'];
+				$state['settled'][ $intent_id ] = $row['verdict'];
 
 				// What a tab reads from the row alone: an edit row is an
-				// applied edit, a `parked` row one set aside, and a
-				// `voided` row with no edit row one thrown away. An edit
+				// applied edit, a `held` row one set aside, and a
+				// `discarded` row with no edit row one thrown away. An edit
 				// that was stored and thrown away at once has an edit
-				// row and a `voided` row, and its verdict is still sent.
+				// row and a `discarded` row, and its verdict is still sent.
 				if ( null !== $row['accepted'] ) {
 					$row_tells = 'applied';
 				} elseif ( null !== $row['proposal'] ) {
-					$row_tells = 'escalated';
+					$row_tells = 'held';
 				} else {
-					$row_tells = 'voided';
+					$row_tells = 'discarded';
 				}
-				if ( $row_tells === $row['disposition']['status'] ) {
+				if ( $row_tells === $row['verdict']['status'] ) {
 					$told_by_row[ $intent_id ] = true;
 				}
 			}
@@ -1052,28 +1052,28 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		private function note_commit( string $room, array $context, float $lock_wait_ms, array $state, array $plan, array $stale, array $requires_approval, int $new_head_seq, bool $checkpointed ): void {
 			$plan_counts = array(
 				'applied'   => 0,
-				'escalated' => 0,
-				'voided'    => 0,
+				'held'      => 0,
+				'discarded' => 0,
 			);
 			foreach ( $plan['rows'] as $row ) {
-				$status = $row['disposition']['status'];
+				$status = $row['verdict']['status'];
 				if ( isset( $plan_counts[ $status ] ) ) {
 					++$plan_counts[ $status ];
 				}
 			}
 			$plan_counts['stale']    = count( $stale );
 			$plan_counts['approval'] = array_sum( array_map( 'count', $requires_approval ) );
-			if ( $plan_counts['escalated'] > 0 ) {
+			if ( $plan_counts['held'] > 0 ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-rtc: {$plan_counts['escalated']} intent(s) escalated for review in {$room}" );
+				do_action( 'qm/debug', "wp-rtc: {$plan_counts['held']} intent(s) held for review in {$room}" );
 			}
 			if ( $plan_counts['approval'] > 0 ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-rtc: {$plan_counts['approval']} intent(s) parked for approval in {$room} (author lacks unfiltered_html)" );
+				do_action( 'qm/debug', "wp-rtc: {$plan_counts['approval']} intent(s) held for approval in {$room} (author lacks unfiltered_html)" );
 			}
 			if ( $plan_counts['stale'] > 0 ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-rtc: {$plan_counts['stale']} stale-base intent(s) voided in {$room} (client below retention horizon)" );
+				do_action( 'qm/debug', "wp-rtc: {$plan_counts['stale']} stale-base intent(s) discarded in {$room} (client below retention horizon)" );
 			}
 			if ( ! empty( $context['debug'] ) ) {
 				$this->debug_stash[ $room ] = array(
@@ -1089,8 +1089,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		/**
 		 * Applies the review decisions of one request.
 		 *
-		 * Resolutions, after intents: close open proposals. Idempotent by
-		 * proposalId — a redelivered, concurrent, or trimmed-and-resolved
+		 * Decisions, after intents: close open proposals. Idempotent by
+		 * heldEditId — a redelivered, concurrent, or trimmed-and-resolved
 		 * (unknown) id acks as resolved without a new row; only a
 		 * currently-open proposal appends one, and only when the sender
 		 * may decide it (see may_decide()). A refused decision leaves
@@ -1100,18 +1100,18 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * @param string $room        Room identifier.
 		 * @param int    $client_id   Client identifier.
-		 * @param string $actor_id    The sender.
-		 * @param array  $resolutions Decision rows, from decode_updates().
+		 * @param string $author_tab_id    The sender.
+		 * @param array  $decisions Decision rows, from decode_updates().
 		 * @param array  $state       Room state. Updated.
-		 * @return array|WP_Error The places (in `$resolutions`) of the
+		 * @return array|WP_Error The places (in `$decisions`) of the
 		 *                        refused decisions as keys, or a storage error.
 		 */
-		private function apply_decisions( string $room, int $client_id, string $actor_id, array $resolutions, array &$state ) {
+		private function apply_decisions( string $room, int $client_id, string $author_tab_id, array $decisions, array &$state ) {
 			$refused_decisions = array();
-			foreach ( $resolutions as $index => $resolution ) {
-				$proposal_id = $resolution['proposalId'];
-				if ( isset( $state['proposals_open'][ $proposal_id ] ) && ! isset( $state['resolved'][ $proposal_id ] ) ) {
-					if ( ! self::may_decide( $state['proposals_open'][ $proposal_id ], $resolution['resolution'] ) ) {
+			foreach ( $decisions as $index => $decision ) {
+				$held_edit_id = $decision['heldEditId'];
+				if ( isset( $state['proposals_open'][ $held_edit_id ] ) && ! isset( $state['decided'][ $held_edit_id ] ) ) {
+					if ( ! self::may_decide( $state['proposals_open'][ $held_edit_id ], $decision['decision'] ) ) {
 						$refused_decisions[ $index ] = true;
 						// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
 						do_action( 'qm/debug', "wp-rtc: refused a review decision in {$room} (the sender may not decide this item)" );
@@ -1120,12 +1120,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$stored = $this->add_row(
 						$room,
 						$client_id,
-						self::UPDATE_TYPE_RESOLVED,
+						self::UPDATE_TYPE_DECIDED,
 						array(
-							'proposalId' => $proposal_id,
-							'resolution' => $resolution['resolution'],
-							'resolvedBy' => $actor_id,
-							'time'       => time(),
+							'heldEditId'    => $held_edit_id,
+							'decision'      => $decision['decision'],
+							'decidedBy'     => $author_tab_id,
+							'decidedAtTime' => time(),
 						)
 					);
 					if ( ! $stored ) {
@@ -1135,7 +1135,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 							array( 'status' => 500 )
 						);
 					}
-					$state['resolved'][ $proposal_id ] = true;
+					$state['decided'][ $held_edit_id ] = true;
 				}
 			}
 
@@ -1150,17 +1150,17 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param array[] $answers             One entry per row, from decode_updates().
 		 * @param array   $state               Room state after the commit.
 		 * @param array   $stale               Edits refused as `stale-base`.
-		 * @param array   $cancel_dispositions Cancel id => answer.
+		 * @param array   $cancel_verdicts Cancel id => answer.
 		 * @param array   $refused_decisions   Places of the refused decisions.
 		 * @return array[] The verdicts.
 		 */
-		private static function build_answers( array $answers, array $state, array $stale, array $cancel_dispositions, array $refused_decisions ): array {
-			$dispositions = array();
+		private static function build_answers( array $answers, array $state, array $stale, array $cancel_verdicts, array $refused_decisions ): array {
+			$verdicts = array();
 			foreach ( $answers as $answer ) {
 				$id = $answer['id'];
 				switch ( $answer['kind'] ) {
 					case 'intent':
-						$dispositions[] = array_merge(
+						$verdicts[] = array_merge(
 							array( 'intentId' => $id ),
 							$state['settled'][ $id ]
 								?? $stale[ $id ]
@@ -1168,29 +1168,29 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 								?? array( 'status' => 'unknown' )
 						);
 						break;
-					case 'resolution':
+					case 'decision':
 						if ( isset( $refused_decisions[ $answer['index'] ] ) ) {
-							$dispositions[] = array(
+							$verdicts[] = array(
 								'intentId' => $id,
 								'status'   => 'refused',
 								'reason'   => 'not-allowed',
 							);
 							break;
 						}
-						$dispositions[] = array(
+						$verdicts[] = array(
 							'intentId' => $id,
-							'status'   => 'resolved',
+							'status'   => 'decided',
 						);
 						break;
 					case 'cancel':
-						$dispositions[] = array_merge( array( 'intentId' => $id ), $cancel_dispositions[ $id ] );
+						$verdicts[] = array_merge( array( 'intentId' => $id ), $cancel_verdicts[ $id ] );
 						break;
 					default:
-						$dispositions[] = $answer['verdict'];
+						$verdicts[] = $answer['verdict'];
 				}
 			}
 
-			return $dispositions;
+			return $verdicts;
 		}
 
 		/**
@@ -1208,20 +1208,20 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @since n.e.x.t
 		 *
 		 * @param array[] $answers      One entry per row, from decode_updates().
-		 * @param array[] $dispositions One verdict per row, from build_answers().
+		 * @param array[] $verdicts One verdict per row, from build_answers().
 		 * @param array   $told_by_row  Edit id => true, from store_plan().
 		 * @return array[] The verdicts to send.
 		 */
-		private static function answers_for_sender( array $answers, array $dispositions, array $told_by_row ): array {
-			$for_sender = array();
+		private static function answers_for_sender( array $answers, array $verdicts, array $told_by_row ): array {
+			$verdicts_for_sender = array();
 			foreach ( $answers as $index => $answer ) {
 				if ( 'intent' === $answer['kind'] && isset( $told_by_row[ $answer['id'] ] ) ) {
 					continue;
 				}
-				$for_sender[] = $dispositions[ $index ];
+				$verdicts_for_sender[] = $verdicts[ $index ];
 			}
 
-			return $for_sender;
+			return $verdicts_for_sender;
 		}
 
 		/**
@@ -1242,33 +1242,33 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *   The first row with an id decides for that id: `refusals`
 		 *   lists the ids whose first row was malformed, for the commit
 		 *   to store, and a later good row with such an id is not used.
-		 * - `resolution` or `cancel`: a usable review decision or
-		 *   cancellation, answered by the commit. A `resolution` carries
-		 *   its place in `resolutions` as `index`.
+		 * - `decision` or `cancel`: a usable review decision or
+		 *   cancellation, answered by the commit. A `decision` carries
+		 *   its place in `decisions` as `index`.
 		 * - `refused`: a complete refusal. A row with no readable id is
 		 *   named by `row`, its place in the request counted from 0.
 		 *
 		 * @since n.e.x.t
 		 *
 		 * @param array  $updates  Typed updates as sent.
-		 * @param string $actor_id The sender, stamped on every edit.
+		 * @param string $author_tab_id The sender, stamped on every edit.
 		 * @param int    $head_seq The newest position in the room.
-		 * @return array{intents: array[], resolutions: array[], cancels: array[], answers: array[], refusals: array<string, array>, refused: int}
+		 * @return array{intents: array[], decisions: array[], cancels: array[], answers: array[], refusals: array<string, array>, refused: int}
 		 */
-		private static function decode_updates( array $updates, string $actor_id, int $head_seq ): array {
-			$intents     = array();
-			$resolutions = array();
-			$cancels     = array();
-			$answers     = array();
-			$refusals    = array();
-			$seen        = array();
-			$refused     = 0;
+		private static function decode_updates( array $updates, string $author_tab_id, int $head_seq ): array {
+			$intents   = array();
+			$decisions = array();
+			$cancels   = array();
+			$answers   = array();
+			$refusals  = array();
+			$seen      = array();
+			$refused   = 0;
 			// The position the last edit of this request was made at.
 			$last_base_seq = null;
 
 			$refuse = static function ( int $row, ?string $id, string $reason ) use ( &$answers, &$refused ): void {
 				$verdict = array(
-					'status' => 'voided',
+					'status' => 'discarded',
 					'reason' => $reason,
 				);
 				if ( null === $id ) {
@@ -1290,17 +1290,17 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$decoded = is_string( $data ) ? json_decode( $data, true ) : null;
 				$decoded = is_array( $decoded ) ? $decoded : array();
 
-				if ( self::UPDATE_TYPE_RESOLVED === $type ) {
-					$proposal_id = self::readable_id( $decoded, 'proposalId' );
-					if ( null === $proposal_id || ! in_array( $decoded['resolution'] ?? null, array( 'restored', 'dismissed' ), true ) ) {
-						$refuse( $row, $proposal_id, 'invalid-payload' );
+				if ( self::UPDATE_TYPE_DECIDED === $type ) {
+					$held_edit_id = self::readable_id( $decoded, 'heldEditId' );
+					if ( null === $held_edit_id || ! in_array( $decoded['decision'] ?? null, array( 'accepted', 'dismissed' ), true ) ) {
+						$refuse( $row, $held_edit_id, 'invalid-payload' );
 						continue;
 					}
-					$resolutions[] = $decoded;
-					$answers[]     = array(
-						'kind'  => 'resolution',
-						'id'    => $proposal_id,
-						'index' => count( $resolutions ) - 1,
+					$decisions[] = $decoded;
+					$answers[]   = array(
+						'kind'  => 'decision',
+						'id'    => $held_edit_id,
+						'index' => count( $decisions ) - 1,
 					);
 					continue;
 				}
@@ -1347,10 +1347,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				// a tab. A set-aside mark is, when it has the right shape.
 				// Whether the row it names can be used is checked against
 				// the history, in drop_repeats().
-				$envelope_ok = ( ! array_key_exists( 'textSlices', $intent ) || self::is_usable_text_slices( $intent ) ) &&
-					! array_key_exists( 'authoredPayload', $intent ) &&
+				$envelope_ok = ( ! array_key_exists( 'payloadParts', $intent ) || self::is_usable_payload_parts( $intent ) ) &&
+					! array_key_exists( 'payloadAsSent', $intent ) &&
 					! array_key_exists( 'absorbedLength', $intent ) &&
-					( ! array_key_exists( 'setAside', $intent ) || WP_Intent_Log_Planner::is_set_aside_mark( $intent['setAside'] ) ) &&
+					( ! array_key_exists( 'heldByTab', $intent ) || WP_Intent_Log_Planner::is_held_by_tab_mark( $intent['heldByTab'] ) ) &&
 					is_int( $intent['baseSeq'] ?? null ) && $intent['baseSeq'] >= 0 &&
 					$intent['baseSeq'] <= $head_seq &&
 					is_string( $intent['type'] ?? null ) &&
@@ -1358,7 +1358,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					( null === ( $intent['txnId'] ?? null ) || is_string( $intent['txnId'] ) );
 				// Payloads reach typed planner/document code: validate the
 				// full vocabulary schema up front so a malformed intent
-				// voids cleanly instead of fataling mid-plan.
+				// discards cleanly instead of fataling mid-plan.
 				$usable = $envelope_ok;
 				// The planner checks the id and the type of an inserted
 				// block and of each child. The rest of the body is checked
@@ -1370,7 +1370,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$usable = $usable && WP_Intent_Log_Planner::is_valid_payload( $intent['type'], $intent['payload'] );
 				if ( ! $usable ) {
 					$verdict = array(
-						'status' => 'voided',
+						'status' => 'discarded',
 						'reason' => 'invalid-payload',
 					);
 					if ( ! isset( $seen[ $intent_id ] ) ) {
@@ -1400,18 +1400,18 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				// Attribution is a server-side fact: stamp, never trust.
 				// So is the position, which the commit stamps on storing.
 				unset( $intent['seq'] );
-				$intent['actorId'] = $actor_id;
-				$intent['txnId']   = $intent['txnId'] ?? null;
-				$intents[]         = $intent;
+				$intent['authorTabId'] = $author_tab_id;
+				$intent['txnId']       = $intent['txnId'] ?? null;
+				$intents[]             = $intent;
 			}
 
 			return array(
-				'intents'     => $intents,
-				'resolutions' => $resolutions,
-				'cancels'     => $cancels,
-				'answers'     => $answers,
-				'refusals'    => $refusals,
-				'refused'     => $refused,
+				'intents'   => $intents,
+				'decisions' => $decisions,
+				'cancels'   => $cancels,
+				'answers'   => $answers,
+				'refusals'  => $refusals,
+				'refused'   => $refused,
 			);
 		}
 
@@ -1420,7 +1420,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * A tab adjusts the edits it has not sent around the rows it
 		 * receives. When someone else splits the block, an edit of its
-		 * text gets one part per block (`textSlices`), and the tab sends
+		 * text gets one part per block (`payloadParts`), and the tab sends
 		 * it that way. Only a text edit or a format can have parts. Each
 		 * part must be a valid payload of the edit's own type, and the
 		 * parts of a format must carry the format the edit itself names:
@@ -1431,9 +1431,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param array $intent The decoded edit.
 		 * @return bool Whether the parts are usable.
 		 */
-		private static function is_usable_text_slices( array $intent ): bool {
+		private static function is_usable_payload_parts( array $intent ): bool {
 			$type    = $intent['type'] ?? null;
-			$parts   = $intent['textSlices'];
+			$parts   = $intent['payloadParts'];
 			$payload = $intent['payload'] ?? null;
 			if (
 				! in_array( $type, array( 'edit_text', 'format_text' ), true ) ||
@@ -1441,7 +1441,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				! is_array( $parts ) ||
 				array_values( $parts ) !== $parts ||
 				count( $parts ) < 2 ||
-				count( $parts ) > self::MAX_TEXT_SLICES
+				count( $parts ) > self::MAX_PAYLOAD_PARTS
 			) {
 				return false;
 			}
@@ -1471,12 +1471,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array  $proposal   The open item: `reason` and `actorId`.
-		 * @param string $resolution `restored` (approve) or `dismissed`.
+		 * @param array  $proposal   The open item: `reason` and `authorTabId`.
+		 * @param string $decision `restored` (approve) or `dismissed`.
 		 * @return bool Whether the decision is allowed.
 		 */
-		private static function may_decide( array $proposal, string $resolution ): bool {
-			if ( self::ESCALATION_REQUIRES_APPROVAL !== $proposal['reason'] ) {
+		private static function may_decide( array $proposal, string $decision ): bool {
+			if ( self::HOLD_REQUIRES_APPROVAL !== $proposal['reason'] ) {
 				return true;
 			}
 			if ( current_user_can( 'unfiltered_html' ) ) {
@@ -1484,9 +1484,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			// The actor id is `u{user id}c{client id}`, stamped by the server.
-			$is_author = 0 === strpos( (string) $proposal['actorId'], 'u' . get_current_user_id() . 'c' );
+			$is_author = 0 === strpos( (string) $proposal['authorTabId'], 'u' . get_current_user_id() . 'c' );
 
-			return 'dismissed' === $resolution && $is_author;
+			return 'dismissed' === $decision && $is_author;
 		}
 
 		/**
@@ -1857,13 +1857,13 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
-		 * A short plain-text excerpt of an escalated intent's target field,
+		 * A short plain-text excerpt of an held intent's target field,
 		 * for content-centric review rendering.
 		 *
 		 * @since 7.2.0
 		 *
 		 * @param array $doc    Document at settlement.
-		 * @param array $intent The escalated intent (transformed form).
+		 * @param array $intent The held intent (transformed form).
 		 * @return string Excerpt (possibly empty).
 		 */
 		private static function proposal_excerpt( array $doc, array $intent ): string {
@@ -1888,9 +1888,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * Retention invariant: rows from the previous checkpoint onward are
 		 * always kept, so any client within one full checkpoint interval of
 		 * the head resumes normally. Older clients hit the floor and receive
-		 * the retained checkpoint as a reset snapshot. Parked rows that
-		 * would fall behind the floor are re-appended first — escalated work
-		 * parked for review must survive compaction.
+		 * the retained checkpoint as a reset snapshot. Held rows that
+		 * would fall behind the floor are re-appended first — held work
+		 * held for review must survive compaction.
 		 *
 		 * Requires the storage to expose per-room metadata (the post-meta
 		 * storage does); silently skips checkpointing otherwise.
@@ -1923,7 +1923,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			 * transports deliver them as fast), and an observed frame only
 			 * advances past a peer's rows when the editor renders a push —
 			 * which waits out the typing burst. At 100, two typists crossed
-			 * the floor after ~48 keystrokes each and the burst tails voided
+			 * the floor after ~48 keystrokes each and the burst tails discarded
 			 * as stale-base (found by the real-websocket e2e lane). Intent
 			 * rows are small JSON, so a 500-row interval (≤1000 retained
 			 * rows) stays a modest, bounded tail.
@@ -1940,7 +1940,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 			$previous = $this->storage->get_room_meta( $room, 'intent_log_checkpoint' );
 
-			// UNRESOLVED escalated work parked below the future floor
+			// UNRESOLVED held work held below the future floor
 			// survives by re-appending it above the new checkpoint's
 			// predecessor; resolved pairs age out with the trim (the
 			// retention rule — see PROPOSAL-REVIEW.md).
@@ -1951,8 +1951,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$found_previous = false;
 				foreach ( $rows as $row ) {
 					$decoded = json_decode( $row['data'], true );
-					if ( is_array( $decoded ) && self::UPDATE_TYPE_RESOLVED === $row['type'] && isset( $decoded['proposalId'] ) ) {
-						$resolved_ids[ $decoded['proposalId'] ] = true;
+					if ( is_array( $decoded ) && self::UPDATE_TYPE_DECIDED === $row['type'] && isset( $decoded['heldEditId'] ) ) {
+						$resolved_ids[ $decoded['heldEditId'] ] = true;
 					}
 				}
 				foreach ( $rows as $row ) {
@@ -1969,7 +1969,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						break;
 					}
 					if (
-						self::UPDATE_TYPE_PARKED === $row['type'] &&
+						self::UPDATE_TYPE_HELD === $row['type'] &&
 						! isset( $resolved_ids[ $decoded['intent']['intentId'] ?? '' ] )
 					) {
 						$below[] = $decoded;
@@ -1977,7 +1977,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 				if ( $found_previous ) {
 					foreach ( $below as $proposal ) {
-						$this->add_row( $room, 0, self::UPDATE_TYPE_PARKED, $proposal );
+						$this->add_row( $room, 0, self::UPDATE_TYPE_HELD, $proposal );
 					}
 				}
 			}
@@ -2300,25 +2300,25 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						$log[]                           = $decoded;
 						$settled[ $decoded['intentId'] ] = array( 'status' => 'applied' );
 						break;
-					case self::UPDATE_TYPE_PARKED:
+					case self::UPDATE_TYPE_HELD:
 						$settled[ $decoded['intent']['intentId'] ]        = array(
-							'status' => 'escalated',
+							'status' => 'held',
 							'reason' => $decoded['reason'],
 						);
 						$proposals_open[ $decoded['intent']['intentId'] ] = array(
-							'reason'  => $decoded['reason'],
-							'actorId' => $decoded['actorId'] ?? '',
+							'reason'      => $decoded['reason'],
+							'authorTabId' => $decoded['authorTabId'] ?? '',
 						);
 						break;
-					case self::UPDATE_TYPE_RESOLVED:
-						unset( $proposals_open[ $decoded['proposalId'] ] );
-						$resolved[ $decoded['proposalId'] ] = true;
+					case self::UPDATE_TYPE_DECIDED:
+						unset( $proposals_open[ $decoded['heldEditId'] ] );
+						$resolved[ $decoded['heldEditId'] ] = true;
 						break;
-					case self::UPDATE_TYPE_VOIDED:
+					case self::UPDATE_TYPE_DISCARDED:
 						// Overrides an intent row's 'applied': apply-time
-						// voids are in the log but settled as voided.
+						// discards are in the log but settled as discarded.
 						$settled[ $decoded['intentId'] ] = array(
-							'status' => 'voided',
+							'status' => 'discarded',
 							'reason' => $decoded['reason'],
 						);
 						break;
@@ -2389,10 +2389,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				'log'            => $log,
 				'settled'        => $settled,
 				// Review lifecycle: open proposals (escalations minus
-				// resolutions), each with its reason and author, and
-				// resolved ids, for resolution validation.
+				// decisions), each with its reason and author, and
+				// resolved ids, for decision validation.
 				'proposals_open' => $proposals_open,
-				'resolved'       => $resolved,
+				'decided'        => $resolved,
 				// Engine seq of the oldest stored snapshot (0, or that
 				// checkpoint's seq): log[i] is engine seq base_seq + i.
 				'base_seq'       => $base_seq,

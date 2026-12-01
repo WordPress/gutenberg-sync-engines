@@ -7,24 +7,24 @@ import {
 } from '../../../../src/engines/intent-log/intents.js';
 import { textOps } from './simulator.js';
 
-const ENVELOPE = { actorId: 'dana', baseSeq: 0 };
+const ENVELOPE = { authorTabId: 'dana', baseSeq: 0 };
 
 const VALID_PAYLOADS = {
 	[ IntentTypes.SET_ATTR ]: {
 		syncId: 'b1',
 		key: 'align',
 		value: 'wide',
-		observedVersion: 0,
+		seenVersion: 0,
 	},
 	[ IntentTypes.REMOVE_ATTR ]: {
 		syncId: 'b1',
 		key: 'align',
-		observedVersion: 1,
+		seenVersion: 1,
 	},
 	[ IntentTypes.SET_PROPERTY ]: {
 		name: 'title',
 		value: 'A new title',
-		observedVersion: 0,
+		seenVersion: 0,
 	},
 	[ IntentTypes.INSERT_BLOCK ]: {
 		block: { syncId: 'b9', blockType: 'core/paragraph' },
@@ -61,7 +61,7 @@ const VALID_PAYLOADS = {
 	[ IntentTypes.REPLACE_ATTR_CONTENT ]: {
 		syncId: 'b1',
 		newText: 'entirely new',
-		observedVersion: 0,
+		seenVersion: 0,
 	},
 };
 
@@ -69,7 +69,7 @@ test( 'every vocabulary type is constructible with a valid payload', () => {
 	for ( const type of Object.values( IntentTypes ) ) {
 		const intent = createIntent( type, VALID_PAYLOADS[ type ], ENVELOPE );
 		assert.equal( intent.type, type );
-		assert.equal( intent.actorId, 'dana' );
+		assert.equal( intent.authorTabId, 'dana' );
 		assert.equal( intent.baseSeq, 0 );
 		assert.equal( intent.txnId, null );
 		assert.ok( intent.intentId.length > 0 );
@@ -199,7 +199,7 @@ test( 'nested block payloads are validated recursively', () => {
 	);
 } );
 
-test( 'envelope requires actorId and baseSeq; txnId and intentId pass through', () => {
+test( 'envelope requires authorTabId and baseSeq; txnId and intentId pass through', () => {
 	assert.throws(
 		() =>
 			createIntent(
@@ -207,21 +207,21 @@ test( 'envelope requires actorId and baseSeq; txnId and intentId pass through', 
 				{ syncId: 'b1' },
 				{ baseSeq: 0 }
 			),
-		/actorId/
+		/authorTabId/
 	);
 	assert.throws(
 		() =>
 			createIntent(
 				IntentTypes.REMOVE_BLOCK,
 				{ syncId: 'b1' },
-				{ actorId: 'dana' }
+				{ authorTabId: 'dana' }
 			),
 		/baseSeq/
 	);
 	const intent = createIntent(
 		IntentTypes.REMOVE_BLOCK,
 		{ syncId: 'b1' },
-		{ actorId: 'dana', baseSeq: 7, txnId: 't1', intentId: 'i1' }
+		{ authorTabId: 'dana', baseSeq: 7, txnId: 't1', intentId: 'i1' }
 	);
 	assert.equal( intent.txnId, 't1' );
 	assert.equal( intent.intentId, 'i1' );
@@ -231,7 +231,7 @@ test( 'intents are frozen; withPayload preserves envelope (attribution)', () => 
 	const intent = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: 'b1', ops: textOps( 2, 0, 'hi' ) },
-		{ actorId: 'dana', baseSeq: 3, intentId: 'i1' }
+		{ authorTabId: 'dana', baseSeq: 3, intentId: 'i1' }
 	);
 	assert.throws( () => {
 		intent.payload.ops = textOps( 99, 0, 'hi' );
@@ -243,7 +243,7 @@ test( 'intents are frozen; withPayload preserves envelope (attribution)', () => 
 	] );
 	assert.equal( shifted.payload.syncId, 'b1' );
 	assert.equal( shifted.payload.field, 'content' );
-	assert.equal( shifted.actorId, 'dana' );
+	assert.equal( shifted.authorTabId, 'dana' );
 	assert.equal( shifted.intentId, 'i1' );
 	assert.deepEqual( intent.payload.ops, [ { retain: 2 }, { insert: 'hi' } ] );
 } );

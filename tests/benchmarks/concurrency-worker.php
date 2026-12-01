@@ -12,7 +12,7 @@
  * INCLUDING genuine lock waits, 503 lock-timeout behavior, and MySQL
  * under concurrent writers. Quality oracles do not run here — that is
  * the deterministic single-process harness's job; this is a latency and
- * failure-mode probe (dispositions are still counted for context).
+ * failure-mode probe (verdicts are still counted for context).
  *
  * Each iteration models one poll-then-type client beat: read (advance the
  * client's observed state through the authoring profile), author one text
@@ -59,8 +59,8 @@ $wp_rtc_bench_workload = array(
 	'post_content'  => (string) get_post_field( 'post_content', $post_id ),
 	'paragraphs'    => $paragraphs,
 	'clients'       => $workers,
-	// Each parallel process only sees its OWN dispositions, so a profile
-	// must not assert its disposition model against the wire here; the
+	// Each parallel process only sees its OWN verdicts, so a profile
+	// must not assert its verdict model against the wire here; the
 	// read-driven observed state is the only truth in this mode.
 	'multi_process' => true,
 );
@@ -73,10 +73,10 @@ $latency_us       = array();
 $errors           = array();
 $void_reasons     = array();
 $non_benign_voids = 0;
-$dispositions     = array(
+$verdicts         = array(
 	'applied'   => 0,
-	'escalated' => 0,
-	'voided'    => 0,
+	'held'      => 0,
+	'discarded' => 0,
 );
 
 for ( $i = 0; $i < $requests; $i++ ) {
@@ -112,27 +112,27 @@ for ( $i = 0; $i < $requests; $i++ ) {
 		continue;
 	}
 
-	// Same guard as the single-process runner: a disposition list that does
+	// Same guard as the single-process runner: a verdict list that does
 	// not match the submitted updates one-to-one would corrupt the per-edit
 	// bookkeeping, so abort loudly instead of reporting numbers.
-	WP_RTC_Bench_Runner::assert_disposition_cardinality( $result, $updates, 'concurrency-worker ingest' );
+	WP_RTC_Bench_Runner::assert_verdict_cardinality( $result, $updates, 'concurrency-worker ingest' );
 
-	foreach ( (array) ( $result['dispositions'] ?? array() ) as $disposition ) {
-		$status = $disposition['status'] ?? 'unknown';
-		if ( isset( $dispositions[ $status ] ) ) {
-			++$dispositions[ $status ];
+	foreach ( (array) ( $result['verdicts'] ?? array() ) as $verdict ) {
+		$status = $verdict['status'] ?? 'unknown';
+		if ( isset( $verdicts[ $status ] ) ) {
+			++$verdicts[ $status ];
 		}
-		if ( 'voided' === $status ) {
-			$reason                  = (string) ( $disposition['reason'] ?? '(none)' );
+		if ( 'discarded' === $status ) {
+			$reason                  = (string) ( $verdict['reason'] ?? '(none)' );
 			$void_reasons[ $reason ] = ( $void_reasons[ $reason ] ?? 0 ) + 1;
-			// The profile knows which voids its client protocol absorbs
+			// The profile knows which discards its client protocol absorbs
 			// (idempotent redelivery, modeled resync recovery); anything
 			// else is REAL lost work and fails the run.
 			if ( ! $profile->is_benign_void( $reason ) ) {
 				++$non_benign_voids;
 			}
 		}
-		$profile->record_disposition( $worker, $edit, $disposition );
+		$profile->record_verdict( $worker, $edit, $verdict );
 	}
 }
 
@@ -145,6 +145,6 @@ echo 'BENCH_WORKER ' . wp_json_encode(
 		'errors'           => $errors,
 		'void_reasons'     => $void_reasons,
 		'non_benign_voids' => $non_benign_voids,
-		'dispositions'     => $dispositions,
+		'verdicts'         => $verdicts,
 	)
 ) . "\n";

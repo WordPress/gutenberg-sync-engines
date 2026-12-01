@@ -66,9 +66,9 @@ describe( 'a review record whose first edit clashed with an earlier row than its
 					syncId: 'p1',
 					key: 'align',
 					value: 'wide',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
-				{ actorId: 'u1c11', baseSeq: 0, intentId: 'alice-1' }
+				{ authorTabId: 'u1c11', baseSeq: 0, intentId: 'alice-1' }
 			),
 		] );
 		serverIngestBatch( server, [
@@ -79,7 +79,7 @@ describe( 'a review record whose first edit clashed with an earlier row than its
 					field: 'content',
 					ops: changeOps( 6, 5, 'all' ),
 				},
-				{ actorId: 'u1c11', baseSeq: 1, intentId: 'alice-2' }
+				{ authorTabId: 'u1c11', baseSeq: 1, intentId: 'alice-2' }
 			),
 		] );
 
@@ -92,7 +92,7 @@ describe( 'a review record whose first edit clashed with an earlier row than its
 					syncId: 'p1',
 					key: 'align',
 					value: 'full',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 		] );
@@ -112,7 +112,7 @@ describe( 'a review record whose first edit clashed with an earlier row than its
 		// first row. Bob's tab sets the rewrite aside itself when Alice's
 		// second row arrives.
 		expect( serverIngestBatch( server, alignment ) ).toMatchObject( [
-			{ status: 'escalated', reason: 'attr-conflict' },
+			{ status: 'held', reason: 'attr-conflict' },
 		] );
 		server.log.forEach( ( row, index ) => {
 			bob.receiveUpdate( {
@@ -122,7 +122,7 @@ describe( 'a review record whose first edit clashed with an earlier row than its
 		} );
 		bob.receiveUpdate( {
 			data: JSON.stringify( server.proposals[ 0 ] ),
-			type: INTENT_LOG_UPDATE_TYPES.PARKED,
+			type: INTENT_LOG_UPDATE_TYPES.HELD,
 		} );
 
 		const rewrite = takeFromBob();
@@ -130,13 +130,16 @@ describe( 'a review record whose first edit clashed with an earlier row than its
 		expect( rewrite ).toMatchObject( [
 			{
 				baseSeq: 1,
-				setAside: { reason: 'concurrent-replace-overlap', atSeq: 1 },
+				heldByTab: {
+					reason: 'concurrent-replace-overlap',
+					clashSeq: 1,
+				},
 			},
 		] );
 		serverIngestBatch( server, rewrite );
 		bob.receiveUpdate( {
 			data: JSON.stringify( server.proposals[ 1 ] ),
-			type: INTENT_LOG_UPDATE_TYPES.PARKED,
+			type: INTENT_LOG_UPDATE_TYPES.HELD,
 		} );
 
 		// One record for both edits: same person, same block.

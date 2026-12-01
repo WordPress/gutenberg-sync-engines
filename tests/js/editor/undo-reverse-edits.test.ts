@@ -116,7 +116,7 @@ describe( 'undo: the reverse of one text edit', () => {
 	 */
 	const stored = ( ops: TextOp[] ): IntentEnvelope => ( {
 		intentId: 'edit',
-		actorId: 'u1c11',
+		authorTabId: 'u1c11',
 		baseSeq: 0,
 		txnId: null,
 		type: 'edit_text',
@@ -192,7 +192,7 @@ describe( 'undo: the reverse of one text edit', () => {
 		// second: "fox" and "ju".
 		const divided: IntentEnvelope = {
 			...stored( [ { retain: 10 }, { delete: 5 } ] ),
-			textSlices: [
+			payloadParts: [
 				{
 					syncId: 'p1',
 					field: 'content',
@@ -314,7 +314,7 @@ describe( 'undo: the reverse edits', () => {
 		undo.redo();
 		const results = link.settle();
 		expect(
-			results?.filter( ( result ) => result.status === 'escalated' )
+			results?.filter( ( result ) => result.status === 'held' )
 		).toHaveLength( 2 );
 		expect( serverText( 'p1' ) ).toBe( 'Hello' );
 		expect( serverText( 'tail' ) ).toBe( ' PEERworld' );
@@ -398,7 +398,7 @@ describe( 'undo: the reverse edits', () => {
 					type: INTENT_LOG_UPDATE_TYPES.INTENT,
 				},
 			],
-			envelopes[ 0 ].actorId
+			envelopes[ 0 ].authorTabId
 		);
 
 		// Local cancel still succeeds (no ack processed yet)…
@@ -637,7 +637,7 @@ describe( 'undo: the reverse edits', () => {
 					syncId: 'p1',
 					key: 'align',
 					value: 'wide',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 			{
@@ -690,7 +690,7 @@ describe( 'undo: the reverse edits', () => {
 					syncId: 'p1',
 					key: 'align',
 					value: 'wide',
-					observedVersion: 0,
+					seenVersion: 0,
 				},
 			},
 		] );
@@ -702,7 +702,7 @@ describe( 'undo: the reverse edits', () => {
 					syncId: 'p1',
 					key: 'align',
 					value: 'full',
-					observedVersion: 1,
+					seenVersion: 1,
 				},
 			},
 		] );

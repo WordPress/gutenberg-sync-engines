@@ -7,7 +7,7 @@
  * client-computed updates of comparable size to a real Yjs update for a
  * few inserted characters. A third-party relay-style engine benchmarks
  * meaningfully out of the box; an engine with its own wire vocabulary will
- * void or reject the generic updates, and the dispositions/storage counts
+ * void or reject the generic updates, and the verdicts/storage counts
  * will show that rather than fake a result. Payload and storage bytes on
  * this profile are size-modelled, not real (see the README's Limitations).
  *
@@ -138,9 +138,9 @@ if ( ! class_exists( 'WP_RTC_Bench_Opaque_Relay_Profile' ) ) {
 		 *
 		 * @param int   $client      Authoring client index.
 		 * @param array $edit        The workload edit.
-		 * @param array $disposition Engine disposition.
+		 * @param array $verdict Engine verdict.
 		 */
-		public function record_disposition( int $client, array $edit, array $disposition ): void {
+		public function record_verdict( int $client, array $edit, array $verdict ): void {
 		}
 
 		/**
@@ -185,7 +185,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Opaque_Relay_Profile' ) ) {
 		}
 
 		/**
-		 * The relay returns no dispositions; nothing to settle.
+		 * The relay returns no verdicts; nothing to settle.
 		 *
 		 * @param int            $client Client index.
 		 * @param array|WP_Error $result handle_updates() result.

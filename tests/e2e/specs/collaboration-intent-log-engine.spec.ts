@@ -1040,7 +1040,7 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		/*
 		 * Deciding a conflict closes it for every collaborator, durably:
 		 * after a reload the decided conflicts must NOT resurface (the
-		 * resolution rows settle the bootstrap replay). A sustained typing
+		 * decision rows settle the bootstrap replay). A sustained typing
 		 * race sets many edits aside. They present as one card per author
 		 * and block, one after the other. Decide them all.
 		 */
@@ -1057,7 +1057,7 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			);
 		} ).toPass( { timeout: 60000 } );
 
-		// The resolution rows travel to the OTHER collaborator too: their
+		// The decision rows travel to the OTHER collaborator too: their
 		// cards clear.
 		await expect( async () => {
 			const otherEditor = cardEditor === editor ? editor2 : editor;
@@ -1066,7 +1066,7 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			);
 		} ).toPass( { timeout: 20000 } );
 
-		// Let the resolution rows flush to the server (the cards clear
+		// Let the decision rows flush to the server (the cards clear
 		// optimistically; durability needs the wire round trip) before
 		// testing persistence across a reload.
 		await cardPage.waitForTimeout( 4000 );
@@ -1781,11 +1781,11 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 
 			// A title has no block to show a card on, so the document
 			// sidebar lists it.
-			const setAside = 'A change to the title was set aside.';
+			const heldByTab = 'A change to the title was set aside.';
 			await expect( async () => {
 				const counts = await Promise.all( [
-					page1.getByText( setAside ).count(),
-					page2.getByText( setAside ).count(),
+					page1.getByText( heldByTab ).count(),
+					page2.getByText( heldByTab ).count(),
 				] );
 				expect( counts[ 0 ] + counts[ 1 ] ).toBeGreaterThan( 0 );
 			} ).toPass( { timeout: 15000 } );
@@ -1815,8 +1815,8 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 
 			await expect( async () => {
 				const counts = await Promise.all( [
-					page1.getByText( setAside ).count(),
-					page2.getByText( setAside ).count(),
+					page1.getByText( heldByTab ).count(),
+					page2.getByText( heldByTab ).count(),
 				] );
 				expect( counts[ 0 ] + counts[ 1 ] ).toBe( 0 );
 			} ).toPass( { timeout: 15000 } );

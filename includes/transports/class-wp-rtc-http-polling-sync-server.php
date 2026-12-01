@@ -425,7 +425,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 
 	/**
 	 * Processes ONE room request through its engine and returns the room
-	 * response array (updates + awareness + optional dispositions). This
+	 * response array (updates + awareness + optional verdicts). This
 	 * is the transport-agnostic core of a sync exchange: it decodes
 	 * nothing, delegating meaning to the engine. Both the REST transports
 	 * and the out-of-band WebSocket daemon drive rooms through here, so
@@ -491,17 +491,17 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 			$room_response['generation'] = $generation;
 		}
 
-		// Engines that produce per-update dispositions (an intent log's
-		// applied/escalated/voided outcomes) surface them; relay-style
+		// Engines that produce per-update verdicts (an intent log's
+		// applied/held/discarded outcomes) surface them; relay-style
 		// engines omit the key entirely.
 		// An engine can name the outcomes the sender must be sent
-		// (`for_sender`): the others are told by the rows of this answer.
-		if ( isset( $ingest['for_sender'] ) && is_array( $ingest['for_sender'] ) ) {
-			if ( array() !== $ingest['for_sender'] ) {
-				$room_response['dispositions'] = $ingest['for_sender'];
+		// (`verdicts_for_sender`): the others are told by the rows of this answer.
+		if ( isset( $ingest['verdicts_for_sender'] ) && is_array( $ingest['verdicts_for_sender'] ) ) {
+			if ( array() !== $ingest['verdicts_for_sender'] ) {
+				$room_response['verdicts'] = $ingest['verdicts_for_sender'];
 			}
-		} elseif ( isset( $ingest['dispositions'] ) && null !== $ingest['dispositions'] ) {
-			$room_response['dispositions'] = $ingest['dispositions'];
+		} elseif ( isset( $ingest['verdicts'] ) && null !== $ingest['verdicts'] ) {
+			$room_response['verdicts'] = $ingest['verdicts'];
 		}
 
 		return $room_response;

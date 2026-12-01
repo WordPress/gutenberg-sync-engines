@@ -9,7 +9,7 @@ import {
 	type AuthoredEdit,
 	type IntentLogProposal,
 	type ReplicaState,
-	type SettledDisposition,
+	type SettledVerdict,
 	type StaleBaseRecovery,
 } from '../replica/replica';
 import { applyServerAwarenessStates } from '../awareness/awareness-sync';
@@ -34,12 +34,12 @@ import type {
  * Wire protocol (see the server class for authority):
  * - receive `snapshot`: start the replica from a whole copy of the document;
  * - receive `intent`: an accepted edit, in the form the server stored;
- * - receive `parked`: an edit set aside for review;
- * - receive `voided`: a marker for an edit that was thrown away;
+ * - receive `held`: an edit set aside for review;
+ * - receive `discarded`: a marker for an edit that was thrown away;
  * - send `intent` rows for local edits, which are applied here at once.
  *   They go out one group at a time: the next group waits for the answer
  *   to the one before (see src/replica/replica.ts);
- * - `dispositions` in the response are the answers, delivered AFTER the
+ * - `verdicts` in the response are the answers, delivered AFTER the
  *   same response's rows (the transport guarantees this order), so the
  *   document never goes backwards inside one response.
  */
@@ -59,8 +59,8 @@ export const INTENT_LOG_ENGINE_PROTOCOL = 4;
 export { INTENT_LOG_UPDATE_TYPES };
 export type {
 	IntentLogProposal,
-	IntentLogResolution,
-	SettledDisposition,
+	IntentLogDecision,
+	SettledVerdict,
 } from '../replica/replica';
 
 export interface IntentLogSessionOptions {
@@ -89,7 +89,7 @@ const INTENT_LOG_SESSION_ORIGIN = 'intent-log-session';
  */
 export interface IntentLogSession extends EngineSessionCodec {
 	/** The server-verifiable actor id this session authors as. */
-	actorId: string;
+	authorTabId: string;
 
 	/** Takes one received row. The same as `receiveUpdates` with one row. */
 	receiveUpdate: ( update: EngineUpdate ) => void;
@@ -127,9 +127,9 @@ export interface IntentLogSession extends EngineSessionCodec {
 	 * rows the editor has not shown before it joins the list.
 	 *
 	 * An edit that clashes with one of those rows is set aside by this
-	 * tab: it is in the result, and `getPredictedSetAside` lists it. An
+	 * tab: it is in the result, and `getPredictedHeld` lists it. An
 	 * edit that came to nothing (it removed text someone else removed
-	 * already) is left out of the result, and the disposition listeners
+	 * already) is left out of the result, and the verdict listeners
 	 * are told.
 	 */
 	authorFromEditor: (
@@ -221,7 +221,7 @@ export interface IntentLogSession extends EngineSessionCodec {
 	getProposals: () => IntentLogProposal[];
 
 	/**
-	 * Escalated intents not yet resolved (arrival order): the review list.
+	 * Held intents not yet resolved (arrival order): the review list.
 	 * Server proposals reconstruct from retained rows. Conflicts found
 	 * during stale-base recovery remain in this tab only; there is no
 	 * client persistence.
@@ -229,14 +229,14 @@ export interface IntentLogSession extends EngineSessionCodec {
 	getOpenProposals: () => IntentLogProposal[];
 
 	/**
-	 * Sends a resolution for a parked proposal. `restored` callers author
+	 * Sends a decision for a held proposal. `restored` callers author
 	 * the recovered content as ordinary intents FIRST — restoration is a
 	 * normal edit; this only closes the proposal. Idempotent server-side.
 	 * A proposal found during local recovery closes in this tab only.
 	 */
 	resolveProposal: (
-		proposalId: string,
-		resolution: 'restored' | 'dismissed'
+		heldEditId: string,
+		decision: 'accepted' | 'dismissed'
 	) => void;
 
 	/** Subscribes to review-list changes (proposal arrived or resolved). */
@@ -252,7 +252,7 @@ export interface IntentLogSession extends EngineSessionCodec {
 	 * of its document then. The server's answer, which opens the review
 	 * record, comes later.
 	 */
-	getPredictedSetAside: () => IntentEnvelope[];
+	getPredictedHeld: () => IntentEnvelope[];
 
 	/**
 	 * Cancels a set of authored intents that are ALL still unacked —
@@ -300,10 +300,8 @@ export interface IntentLogSession extends EngineSessionCodec {
 	/** Subscribes to document changes (local or remote). */
 	onChange: ( listener: () => void ) => void;
 
-	/** Subscribes to settled dispositions (the server's acks). */
-	onDisposition: (
-		listener: ( settled: SettledDisposition ) => void
-	) => void;
+	/** Subscribes to settled verdicts (the server's acks). */
+	onVerdict: ( listener: ( settled: SettledVerdict ) => void ) => void;
 
 	/**
 	 * Recovers stale-base edits using the retained log's merged document.
@@ -386,16 +384,14 @@ export function createIntentLogSession(
 	options: IntentLogSessionOptions
 ): IntentLogSession {
 	const clientId = options.clientId ?? randomClientId();
-	const actorId = `u${ options.userId }c${ clientId }`;
+	const authorTabId = `u${ options.userId }c${ clientId }`;
 
 	let workWaitingListener: ( ( dataSize: number ) => void ) | null = null;
 	let localAwareness: LocalAwarenessState = {};
 	let peers: AwarenessState = {};
 	const proposalsChangeListeners = new Set< () => void >();
 	const changeListeners = new Set< () => void >();
-	const dispositionListeners = new Set<
-		( settled: SettledDisposition ) => void
-	>();
+	const verdictListeners = new Set< ( settled: SettledVerdict ) => void >();
 	const staleBaseRecoveryListeners = new Set<
 		( recovery: StaleBaseRecovery ) => void
 	>();
@@ -408,13 +404,13 @@ export function createIntentLogSession(
 		( rows: Array< { seq: number; entry: IntentEnvelope } > ) => void
 	>();
 
-	const replica = createReplica( actorId, {
+	const replica = createReplica( authorTabId, {
 		change: () => changeListeners.forEach( ( listener ) => listener() ),
 		workWaiting: ( dataSize ) => workWaitingListener?.( dataSize ),
 		acceptedRows: ( rows ) =>
 			acceptedRowListeners.forEach( ( listener ) => listener( rows ) ),
 		settled: ( settled ) =>
-			dispositionListeners.forEach( ( listener ) => listener( settled ) ),
+			verdictListeners.forEach( ( listener ) => listener( settled ) ),
 		proposal: ( proposal ) =>
 			proposalListeners.forEach( ( listener ) => listener( proposal ) ),
 		proposalsChange: () =>
@@ -427,7 +423,7 @@ export function createIntentLogSession(
 	} );
 
 	const session: IntentLogSession = {
-		actorId,
+		authorTabId,
 		clientId,
 		engineSlug: INTENT_LOG_ENGINE_SLUG,
 		engineProtocol: INTENT_LOG_ENGINE_PROTOCOL,
@@ -442,7 +438,7 @@ export function createIntentLogSession(
 			replica.receive( updates );
 		},
 
-		receiveDispositions: ( answers ) => {
+		receiveVerdicts: ( answers ) => {
 			replica.receiveAnswers( answers );
 		},
 
@@ -488,7 +484,7 @@ export function createIntentLogSession(
 			replica.destroy();
 			workWaitingListener = null;
 			changeListeners.clear();
-			dispositionListeners.clear();
+			verdictListeners.clear();
 			proposalListeners.clear();
 			resetListeners.clear();
 			discardListeners.clear();
@@ -577,14 +573,14 @@ export function createIntentLogSession(
 		getDocument: () => replica.getClient()?.doc ?? null,
 		getProposals: () => replica.getProposals(),
 		getOpenProposals: () => replica.getOpenProposals(),
-		resolveProposal: ( proposalId, resolution ) => {
-			replica.resolveProposal( proposalId, resolution );
+		resolveProposal: ( heldEditId, decision ) => {
+			replica.resolveProposal( heldEditId, decision );
 		},
 		onProposalsChange: ( listener ) => {
 			proposalsChangeListeners.add( listener );
 		},
 		getPendingCount: () => replica.getUnansweredCount(),
-		getPredictedSetAside: () => replica.getPredictedSetAside(),
+		getPredictedHeld: () => replica.getPredictedHeld(),
 		cancelPendingIntents: ( intentIds ) => replica.cancel( intentIds ),
 		getSeq: () => replica.getClient()?.cursor ?? 0,
 		getState: () => replica.getState(),
@@ -597,8 +593,8 @@ export function createIntentLogSession(
 		onChange: ( listener ) => {
 			changeListeners.add( listener );
 		},
-		onDisposition: ( listener ) => {
-			dispositionListeners.add( listener );
+		onVerdict: ( listener ) => {
+			verdictListeners.add( listener );
 		},
 		onStaleBaseRecovery: ( listener ) => {
 			staleBaseRecoveryListeners.add( listener );

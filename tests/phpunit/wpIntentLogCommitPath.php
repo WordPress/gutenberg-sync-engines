@@ -166,10 +166,10 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 			$base_seq,
 			'set_attr',
 			array(
-				'syncId'          => $block,
-				'key'             => 'align',
-				'value'           => $value,
-				'observedVersion' => 0,
+				'syncId'      => $block,
+				'key'         => 'align',
+				'value'       => $value,
+				'seenVersion' => 0,
 			)
 		);
 	}
@@ -250,11 +250,11 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		if ( is_wp_error( $answer ) ) {
 			return null;
 		}
-		foreach ( $answer['dispositions'] ?? array() as $disposition ) {
-			$answered_id = $disposition['intentId'] ?? null;
+		foreach ( $answer['verdicts'] ?? array() as $verdict ) {
+			$answered_id = $verdict['intentId'] ?? null;
 			if ( $answered_id === $id ) {
-				unset( $disposition['intentId'] );
-				return $disposition;
+				unset( $verdict['intentId'] );
+				return $verdict;
 			}
 		}
 
@@ -508,7 +508,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		$this->assertSame(
 			array(
-				'status' => 'escalated',
+				'status' => 'held',
 				'reason' => 'attr-conflict',
 			),
 			self::verdict( $answer, 'ws-1' ),
@@ -567,7 +567,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		$this->assertSame(
 			array(
-				'status' => 'escalated',
+				'status' => 'held',
 				'reason' => 'attr-conflict',
 			),
 			self::verdict( $answer, 'a-1' ),
@@ -625,8 +625,8 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$this->assertTrue( $arrived, 'The other edit arrived between the read and the commit.' );
 		$this->assertSame( array( 'session-1' ), array_slice( self::stored_edit_ids( $room ), 0, 1 ), 'The other edit was stored first.' );
 
-		$statuses = array_column( (array) WP_Intent_Log_Base_Seq_Preflight::last_dispositions(), 'status' );
-		$this->assertContains( 'escalated', $statuses, 'The clash is set aside for a person to decide.' );
+		$statuses = array_column( (array) WP_Intent_Log_Base_Seq_Preflight::last_verdicts(), 'status' );
+		$this->assertContains( 'held', $statuses, 'The clash is set aside for a person to decide.' );
 		$this->assertStringContainsString(
 			'"align":"wide"',
 			get_post( $post_id )->post_content,
@@ -785,7 +785,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		$this->assertSame(
 			array(
-				'status' => 'escalated',
+				'status' => 'held',
 				'reason' => 'attr-conflict',
 			),
 			self::verdict( $answer, 'a-1' )
@@ -930,7 +930,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$gone = self::commit( self::engine(), $room, 202, array( self::text_edit( 'late-gone', $block, 13, '?', 2 ) ) );
 		$this->assertSame(
 			array(
-				'status' => 'voided',
+				'status' => 'discarded',
 				'reason' => 'stale-base',
 			),
 			self::verdict( $gone, 'late-gone' )
@@ -972,17 +972,17 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$this->assertNotWPError( $answer );
 		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'good-1' ) );
 
-		$this->assertCount( count( $updates ), $answer['dispositions'], 'Every row sent gets a verdict.' );
+		$this->assertCount( count( $updates ), $answer['verdicts'], 'Every row sent gets a verdict.' );
 		$this->assertSame(
 			array(
 				array(
 					'row'    => 0,
-					'status' => 'voided',
+					'status' => 'discarded',
 					'reason' => 'invalid-payload',
 				),
 				array(
 					'row'    => 1,
-					'status' => 'voided',
+					'status' => 'discarded',
 					'reason' => 'invalid-payload',
 				),
 				array(
@@ -990,7 +990,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 					'status'   => 'applied',
 				),
 			),
-			$answer['dispositions'],
+			$answer['verdicts'],
 			'The answers come in the order the rows were sent.'
 		);
 	}
@@ -1004,17 +1004,17 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		return array(
 			'a bad `resolved` row'      => array(
 				array(
-					'type' => WP_Intent_Log_Engine::UPDATE_TYPE_RESOLVED,
+					'type' => WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED,
 					'data' => wp_json_encode(
 						array(
-							'proposalId' => 'p-1',
-							'resolution' => 'not-a-decision',
+							'heldEditId' => 'p-1',
+							'decision'   => 'not-a-decision',
 						)
 					),
 				),
 				array(
 					'intentId' => 'p-1',
-					'status'   => 'voided',
+					'status'   => 'discarded',
 					'reason'   => 'invalid-payload',
 				),
 			),
@@ -1025,7 +1025,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 				),
 				array(
 					'intentId' => 'c-1',
-					'status'   => 'voided',
+					'status'   => 'discarded',
 					'reason'   => 'invalid-payload',
 				),
 			),
@@ -1036,7 +1036,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 				),
 				array(
 					'row'    => 0,
-					'status' => 'voided',
+					'status' => 'discarded',
 					'reason' => 'invalid-type',
 				),
 			),
@@ -1067,7 +1067,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$this->assertNotWPError( $answer, 'The request as a whole is answered.' );
 		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'good-1' ) );
 		$this->assertSame( array( 'good-1' ), self::stored_edit_ids( $room ) );
-		$this->assertSame( $refusal, $answer['dispositions'][0] );
+		$this->assertSame( $refusal, $answer['verdicts'][0] );
 	}
 
 	/**
@@ -1095,7 +1095,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		if ( isset( $second['row'] ) ) {
 			$second['row'] = 1;
 		}
-		$this->assertSame( array( $refusal, $second ), $answer['dispositions'] );
+		$this->assertSame( array( $refusal, $second ), $answer['verdicts'] );
 		$this->assertCount( 1, ( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 ), 'Only the first document is stored.' );
 	}
 
@@ -1112,7 +1112,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$first = self::commit( self::engine(), $room, 101, array( $row ) );
 		$this->assertSame(
 			array(
-				'status' => 'voided',
+				'status' => 'discarded',
 				'reason' => 'invalid-payload',
 			),
 			self::verdict( $first, 'early-1' )
@@ -1132,7 +1132,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 					'reason'   => 'invalid-payload',
 				),
 			),
-			self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED ),
+			self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DISCARDED ),
 			'The refusal is stored once, however often the row is sent.'
 		);
 		$this->assertSame( array( 'b-1' ), self::stored_edit_ids( $room ) );
@@ -1152,10 +1152,10 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		$refusal = array(
 			'intentId' => 'twice-1',
-			'status'   => 'voided',
+			'status'   => 'discarded',
 			'reason'   => 'invalid-payload',
 		);
-		$this->assertSame( array( $refusal, $refusal ), $answer['dispositions'] );
+		$this->assertSame( array( $refusal, $refusal ), $answer['verdicts'] );
 		$this->assertSame( array(), self::stored_edit_ids( $room ) );
 
 		// The other way round, the good row decides.
@@ -1165,14 +1165,14 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 			'intentId' => 'twice-2',
 			'status'   => 'applied',
 		);
-		$this->assertSame( array( $applied, $applied ), $answer['dispositions'] );
+		$this->assertSame( array( $applied, $applied ), $answer['verdicts'] );
 		$this->assertSame( array( 'twice-2' ), self::stored_edit_ids( $room ) );
 	}
 
 	/**
 	 * A tab leaves out what the server can fill in itself. An edit with
 	 * no `baseSeq` has the one of the edit before it in the request, a
-	 * missing `txnId` is null, and the server writes `actorId` itself.
+	 * missing `txnId` is null, and the server writes `authorTabId` itself.
 	 * The first edit of a request has no edit before it, so it must state
 	 * its `baseSeq`.
 	 */
@@ -1214,15 +1214,15 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 					'status'   => 'applied',
 				),
 			),
-			$answer['dispositions']
+			$answer['verdicts']
 		);
 
 		$stored = self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT );
 		$this->assertSame( array( 'short-1', 'short-2' ), array_column( $stored, 'intentId' ) );
 		$this->assertSame( array( 0, 0 ), array_column( $stored, 'baseSeq' ), 'The second edit has the first one\'s position.' );
 		$this->assertNull( $stored[1]['txnId'] );
-		$this->assertSame( $stored[0]['actorId'], $stored[1]['actorId'] );
-		$this->assertNotSame( '', $stored[1]['actorId'] );
+		$this->assertSame( $stored[0]['authorTabId'], $stored[1]['authorTabId'] );
+		$this->assertNotSame( '', $stored[1]['authorTabId'] );
 
 		// With no edit before it, there is no position to take.
 		$answer = self::commit( self::engine(), $room, 101, array( $short( 'short-3', 0, 'c' ) ) );
@@ -1231,11 +1231,11 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 			array(
 				array(
 					'intentId' => 'short-3',
-					'status'   => 'voided',
+					'status'   => 'discarded',
 					'reason'   => 'invalid-payload',
 				),
 			),
-			$answer['dispositions']
+			$answer['verdicts']
 		);
 		$this->assertSame( array( 'short-1', 'short-2' ), self::stored_edit_ids( $room ) );
 	}
@@ -1256,7 +1256,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		$row   = self::text_edit( 'late-gone', $block, 13, '?', 2 );
 		$stale = array(
-			'status' => 'voided',
+			'status' => 'discarded',
 			'reason' => 'stale-base',
 		);
 		$this->assertSame( $stale, self::verdict( self::commit( self::engine(), $room, 202, array( $row ) ), 'late-gone' ) );
@@ -1264,7 +1264,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		self::commit( self::engine(), $room, 101, array( self::text_edit( 'typed-6', $block, 0, 'x', 6 ) ) );
 
 		$this->assertSame( $stale, self::verdict( self::commit( self::engine(), $room, 202, array( $row ) ), 'late-gone' ) );
-		$this->assertSame( array(), self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED ) );
+		$this->assertSame( array(), self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DISCARDED ) );
 	}
 
 	/*
@@ -1294,7 +1294,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		$this->assertSame(
 			array(
-				'status' => 'voided',
+				'status' => 'discarded',
 				'reason' => 'invalid-payload',
 			),
 			self::verdict( $answer, 'bad-text' )
@@ -1331,7 +1331,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		);
 		$this->assertSame(
 			array(
-				'status' => 'voided',
+				'status' => 'discarded',
 				'reason' => 'invalid-payload',
 			),
 			self::verdict( $answer, 'bad-formats' )
@@ -1355,7 +1355,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		);
 		$this->assertSame(
 			array(
-				'status' => 'voided',
+				'status' => 'discarded',
 				'reason' => 'invalid-payload',
 			),
 			self::verdict( $answer, 'bad-attrs' )
@@ -1412,7 +1412,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		$this->assertSame(
 			array(
-				'status' => 'voided',
+				'status' => 'discarded',
 				'reason' => 'invalid-payload',
 			),
 			self::verdict( $answer, 'bad-body' )
@@ -1535,8 +1535,8 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		);
 		$this->assertSame(
 			array(
-				'status' => 'escalated',
-				'reason' => WP_Intent_Log_Engine::ESCALATION_REQUIRES_APPROVAL,
+				'status' => 'held',
+				'reason' => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
 			),
 			self::verdict( $held, 'held-1' )
 		);
@@ -1545,17 +1545,17 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	/**
 	 * One review decision row.
 	 *
-	 * @param string $proposal_id The review item.
-	 * @param string $resolution  `restored` (approve) or `dismissed`.
+	 * @param string $held_edit_id The review item.
+	 * @param string $decision  `restored` (approve) or `dismissed`.
 	 * @return array Typed update.
 	 */
-	private static function decision( string $proposal_id, string $resolution ): array {
+	private static function decision( string $held_edit_id, string $decision ): array {
 		return array(
-			'type' => WP_Intent_Log_Engine::UPDATE_TYPE_RESOLVED,
+			'type' => WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED,
 			'data' => wp_json_encode(
 				array(
-					'proposalId' => $proposal_id,
-					'resolution' => $resolution,
+					'heldEditId' => $held_edit_id,
+					'decision'   => $decision,
 				)
 			),
 		);
@@ -1568,11 +1568,11 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	 */
 	public function data_decisions_on_a_held_edit(): array {
 		return array(
-			'another editor without the right approves'  => array( 'other', 'restored', false ),
+			'another editor without the right approves'  => array( 'other', 'accepted', false ),
 			'another editor without the right dismisses' => array( 'other', 'dismissed', false ),
-			'the author approves'                        => array( 'author', 'restored', false ),
+			'the author approves'                        => array( 'author', 'accepted', false ),
 			'the author dismisses'                       => array( 'author', 'dismissed', true ),
-			'someone with the right approves'            => array( 'privileged', 'restored', true ),
+			'someone with the right approves'            => array( 'privileged', 'accepted', true ),
 			'someone with the right dismisses'           => array( 'privileged', 'dismissed', true ),
 		);
 	}
@@ -1591,10 +1591,10 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	 * @dataProvider data_decisions_on_a_held_edit
 	 *
 	 * @param string $who        `author`, `other` or `privileged`.
-	 * @param string $resolution `restored` (approve) or `dismissed`.
+	 * @param string $decision `restored` (approve) or `dismissed`.
 	 * @param bool   $allowed    Whether the decision is allowed.
 	 */
-	public function test_held_edit_is_decided_only_by_a_user_who_may( string $who, string $resolution, bool $allowed ) {
+	public function test_held_edit_is_decided_only_by_a_user_who_may( string $who, string $decision, bool $allowed ) {
 		list( , $room, $block ) = $this->make_room();
 		$privileged             = self::factory()->user->create( array( 'role' => 'editor' ) );
 		$this->hold_an_edit_for_approval( $room, $block, $privileged );
@@ -1610,12 +1610,12 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		// The author decides from the tab that sent the edit, the others
 		// from their own.
-		$answer = self::commit( self::engine(), $room, 'author' === $who ? 101 : 202, array( self::decision( 'held-1', $resolution ) ) );
+		$answer = self::commit( self::engine(), $room, 'author' === $who ? 101 : 202, array( self::decision( 'held-1', $decision ) ) );
 
-		$stored = array_column( self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_RESOLVED ), 'resolution', 'proposalId' );
+		$stored = array_column( self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ), 'decision', 'heldEditId' );
 		if ( $allowed ) {
-			$this->assertSame( array( 'status' => 'resolved' ), self::verdict( $answer, 'held-1' ) );
-			$this->assertSame( array( 'held-1' => $resolution ), $stored );
+			$this->assertSame( array( 'status' => 'decided' ), self::verdict( $answer, 'held-1' ) );
+			$this->assertSame( array( 'held-1' => $decision ), $stored );
 			return;
 		}
 
@@ -1632,7 +1632,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		// A user who may decide can still close it.
 		wp_set_current_user( $privileged );
 		$later = self::commit( self::engine(), $room, 303, array( self::decision( 'held-1', 'dismissed' ) ) );
-		$this->assertSame( array( 'status' => 'resolved' ), self::verdict( $later, 'held-1' ) );
+		$this->assertSame( array( 'status' => 'decided' ), self::verdict( $later, 'held-1' ) );
 	}
 
 	/**
@@ -1653,13 +1653,13 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		self::commit( self::engine(), $room, 101, array( self::align_edit( 'a-1', $block, 'wide' ) ) );
 		$clash = self::commit( self::engine(), $room, 202, array( self::align_edit( 'b-1', $block, 'full' ) ) );
-		$this->assertSame( 'escalated', self::verdict( $clash, 'b-1' )['status'] );
+		$this->assertSame( 'held', self::verdict( $clash, 'b-1' )['status'] );
 
 		wp_set_current_user( self::$other_editor_id );
-		$answer = self::commit( self::engine(), $room, 303, array( self::decision( 'b-1', 'restored' ) ) );
+		$answer = self::commit( self::engine(), $room, 303, array( self::decision( 'b-1', 'accepted' ) ) );
 
-		$this->assertSame( array( 'status' => 'resolved' ), self::verdict( $answer, 'b-1' ) );
-		$this->assertCount( 1, self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_RESOLVED ) );
+		$this->assertSame( array( 'status' => 'decided' ), self::verdict( $answer, 'b-1' ) );
+		$this->assertCount( 1, self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ) );
 	}
 
 	/*
@@ -1942,7 +1942,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 				$room,
 				array(
 					'client_id' => 9,
-					'data'      => wp_json_encode( array_merge( $edit, array( 'actorId' => 'u9c9' ) ) ),
+					'data'      => wp_json_encode( array_merge( $edit, array( 'authorTabId' => 'u9c9' ) ) ),
 					'type'      => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
 				)
 			);
@@ -2008,30 +2008,30 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		$add(
 			WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
 			array(
-				'intentId' => 'old-applied',
-				'actorId'  => 'u9c9',
-				'baseSeq'  => 0,
-				'txnId'    => null,
-				'type'     => 'insert_text',
-				'payload'  => array(
+				'intentId'    => 'old-applied',
+				'authorTabId' => 'u9c9',
+				'baseSeq'     => 0,
+				'txnId'       => null,
+				'type'        => 'insert_text',
+				'payload'     => array(
 					'syncId' => $block,
 					'field'  => 'content',
 					'offset' => 0,
 					'text'   => 'Unsaved ',
 				),
-				'seq'      => 1,
+				'seq'         => 1,
 			)
 		);
 		$add(
-			WP_Intent_Log_Engine::UPDATE_TYPE_PARKED,
+			WP_Intent_Log_Engine::UPDATE_TYPE_HELD,
 			array(
-				'intent'  => array(
-					'intentId' => 'old-parked',
-					'actorId'  => 'u9c8',
-					'baseSeq'  => 0,
-					'txnId'    => null,
-					'type'     => 'delete_text',
-					'payload'  => array(
+				'intent'      => array(
+					'intentId'    => 'old-held',
+					'authorTabId' => 'u9c8',
+					'baseSeq'     => 0,
+					'txnId'       => null,
+					'type'        => 'delete_text',
+					'payload'     => array(
 						'syncId'      => $block,
 						'field'       => 'content',
 						'start'       => 0,
@@ -2039,18 +2039,18 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 						'removedText' => 'Hello',
 					),
 				),
-				'actorId' => 'u9c8',
-				'reason'  => 'frame-conflict',
-				'atSeq'   => 0,
-				'at'      => 1,
-				'time'    => 1,
-				'context' => array( 'excerpt' => 'Unsaved Hello world' ),
+				'authorTabId' => 'u9c8',
+				'reason'      => 'frame-conflict',
+				'clashSeq'    => 0,
+				'heldAtSeq'   => 1,
+				'heldAtTime'  => 1,
+				'context'     => array( 'excerpt' => 'Unsaved Hello world' ),
 			)
 		);
 		$add(
-			WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED,
+			WP_Intent_Log_Engine::UPDATE_TYPE_DISCARDED,
 			array(
-				'intentId' => 'old-voided',
+				'intentId' => 'old-discarded',
 				'reason'   => 'already-deleted',
 			)
 		);
@@ -2144,12 +2144,12 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 			101,
 			array(
 				self::text_edit( 'new-1', $block, 0, 'x', 0 ),
-				self::text_edit( 'old-voided', $block, 0, 'y', 0 ),
+				self::text_edit( 'old-discarded', $block, 0, 'y', 0 ),
 			)
 		);
 
 		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'new-1' ) );
-		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'old-voided' ) );
+		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $answer, 'old-discarded' ) );
 		$this->assertSame( 'Hello world', self::first_document_text( $storage, $room ) );
 		$this->assertStringContainsString( '<p>yxHello world</p>', (string) ( new WP_Intent_Log_Engine( new $storage_class() ) )->materialize( $room ) );
 

@@ -291,7 +291,7 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 			$hints   = array();
 			$payload = json_decode( $data, true );
 			if ( is_array( $payload ) ) {
-				foreach ( array( 'type', 'seq', 'version', 'baseVersion', 'reason', 'proposalId', 'intentId', 'checkpoint' ) as $field ) {
+				foreach ( array( 'type', 'seq', 'version', 'baseVersion', 'reason', 'heldEditId', 'intentId', 'checkpoint' ) as $field ) {
 					if ( isset( $payload[ $field ] ) && is_scalar( $payload[ $field ] ) ) {
 						$hints[] = "{$field}=" . ( is_bool( $payload[ $field ] ) ? 'true' : $payload[ $field ] );
 					}

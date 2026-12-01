@@ -14,19 +14,19 @@ import type { EngineUpdate } from '../../src/registry/types';
  * The content of each update, in order. An edit gets back what the tab
  * left out:
  *
- * - `actorId`: the sender.
+ * - `authorTabId`: the sender.
  * - `txnId`: null when it is missing.
  * - `baseSeq`: the one of the edit before it in the request when it is
  *   missing.
  *
- * @param updates The updates of one request.
- * @param actorId Who sent the request.
+ * @param updates     The updates of one request.
+ * @param authorTabId Who sent the request.
  * @return The content of each update.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Tests read the content as the edit or the message they expect.
 export function readSentUpdates(
 	updates: EngineUpdate[],
-	actorId: string
+	authorTabId: string
 ): any[] {
 	let previousBaseSeq: number | null = null;
 
@@ -45,7 +45,7 @@ export function readSentUpdates(
 
 		return {
 			...content,
-			actorId: content.actorId ?? actorId,
+			authorTabId: content.authorTabId ?? authorTabId,
 			txnId: content.txnId ?? null,
 		};
 	} );

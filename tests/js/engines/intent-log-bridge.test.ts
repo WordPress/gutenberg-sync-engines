@@ -199,7 +199,7 @@ describe( 'intent-log bridge', () => {
 							syncId: 'p1',
 							key: 'align',
 							value: 'full',
-							observedVersion: 3,
+							seenVersion: 3,
 						},
 					},
 					{
@@ -207,7 +207,7 @@ describe( 'intent-log bridge', () => {
 						payload: {
 							syncId: 'p1',
 							key: 'dropCap',
-							observedVersion: 0,
+							seenVersion: 0,
 						},
 					},
 				] )
@@ -459,10 +459,10 @@ describe( 'intent-log bridge', () => {
 			expect( sent ).toHaveLength( derived.intents.length );
 
 			// Wire round trip: server plans, both sessions receive rows.
-			const dispositions = serverIngestBatch( server, sent );
-			expect(
-				dispositions.every( ( d ) => 'applied' === d.status )
-			).toBe( true );
+			const verdicts = serverIngestBatch( server, sent );
+			expect( verdicts.every( ( d ) => 'applied' === d.status ) ).toBe(
+				true
+			);
 			for ( const entry of server.log ) {
 				const row = {
 					data: JSON.stringify( entry ),

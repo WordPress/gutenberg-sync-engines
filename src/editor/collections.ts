@@ -102,7 +102,7 @@ export function createCollectionRooms(
 		room.session.author( 'set_property', {
 			name: room.ownProperty,
 			value: room.saves,
-			observedVersion:
+			seenVersion:
 				room.session.getDocument()?.propVersions?.[
 					room.ownProperty
 				] ?? 0,

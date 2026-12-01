@@ -538,13 +538,13 @@ describe( 'polling-manager', () => {
 			);
 		} );
 
-		it( 'delivers dispositions to the session AFTER the same response’s updates', async () => {
+		it( 'delivers verdicts to the session AFTER the same response’s updates', async () => {
 			const update = { data: 'e30=', type: 'intent' };
-			const dispositions = [
+			const verdicts = [
 				{ intentId: 'i-1', status: 'applied' },
 				{
 					intentId: 'i-2',
-					status: 'escalated',
+					status: 'held',
 					reason: 'attr-conflict',
 				},
 			];
@@ -555,14 +555,14 @@ describe( 'polling-manager', () => {
 						end_cursor: 1,
 						awareness: {},
 						updates: [ update ],
-						dispositions,
+						verdicts,
 					},
 				],
 			} );
 
 			const session = {
 				...createMockSession( 1 ),
-				receiveDispositions: jest.fn(),
+				receiveVerdicts: jest.fn(),
 			};
 			pollingManager.registerRoom( {
 				room: 'test-room',
@@ -574,18 +574,16 @@ describe( 'polling-manager', () => {
 			await jest.advanceTimersByTimeAsync( 0 );
 
 			expect( session.receiveUpdates ).toHaveBeenCalledWith( [ update ] );
-			expect( session.receiveDispositions ).toHaveBeenCalledWith(
-				dispositions
-			);
+			expect( session.receiveVerdicts ).toHaveBeenCalledWith( verdicts );
 			// Rows settle the state they supersede before the ack arrives.
 			expect(
 				session.receiveUpdates.mock.invocationCallOrder[ 0 ]
 			).toBeLessThan(
-				session.receiveDispositions.mock.invocationCallOrder[ 0 ]
+				session.receiveVerdicts.mock.invocationCallOrder[ 0 ]
 			);
 		} );
 
-		it( 'a session without receiveDispositions ignores them safely', async () => {
+		it( 'a session without receiveVerdicts ignores them safely', async () => {
 			mockPostSyncUpdate.mockResolvedValue( {
 				rooms: [
 					{
@@ -593,9 +591,7 @@ describe( 'polling-manager', () => {
 						end_cursor: 1,
 						awareness: {},
 						updates: [],
-						dispositions: [
-							{ intentId: 'i-1', status: 'applied' },
-						],
+						verdicts: [ { intentId: 'i-1', status: 'applied' } ],
 					},
 				],
 			} );
@@ -1196,7 +1192,7 @@ describe( 'polling-manager', () => {
 			const intent = session.author( 'set_property', {
 				name: 'title',
 				value: 'typed offline',
-				observedVersion: 0,
+				seenVersion: 0,
 			} );
 
 			// Network error on the poll carrying it (1000ms cadence with
@@ -2281,7 +2277,7 @@ describe( 'polling-manager', () => {
 								{
 									data: JSON.stringify( {
 										intentId: 'r-1',
-										actorId: 'u9c9',
+										authorTabId: 'u9c9',
 										baseSeq: 0,
 										txnId: null,
 										type: 'remove_block',

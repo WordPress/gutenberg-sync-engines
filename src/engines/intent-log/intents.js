@@ -22,10 +22,10 @@ import { isValid as isValidOps } from './text-ops.js';
  * Envelope fields supplied by the author; intentId and txnId are optional.
  *
  * @typedef {Object} IntentEnvelopeFields
- * @property {string} actorId    Authoring actor.
- * @property {number} baseSeq    Log position observed when authoring.
- * @property {string} [txnId]    Atomic group id.
- * @property {string} [intentId] Idempotency key; minted if omitted.
+ * @property {string} authorTabId Authoring actor.
+ * @property {number} baseSeq     Log position observed when authoring.
+ * @property {string} [txnId]     Atomic group id.
+ * @property {string} [intentId]  Idempotency key; minted if omitted.
  */
 
 export const IntentTypes = {
@@ -90,17 +90,17 @@ const PAYLOAD_SCHEMAS = {
 		syncId: isString,
 		key: isString,
 		value: isAny,
-		observedVersion: isNonNegativeInt,
+		seenVersion: isNonNegativeInt,
 	},
 	[ IntentTypes.REMOVE_ATTR ]: {
 		syncId: isString,
 		key: isString,
-		observedVersion: isNonNegativeInt,
+		seenVersion: isNonNegativeInt,
 	},
 	[ IntentTypes.SET_PROPERTY ]: {
 		name: isString,
 		value: isAny,
-		observedVersion: isNonNegativeInt,
+		seenVersion: isNonNegativeInt,
 	},
 	[ IntentTypes.INSERT_BLOCK ]: {
 		block: isBlockPayload,
@@ -148,7 +148,7 @@ const PAYLOAD_SCHEMAS = {
 		syncId: isString,
 		field: isString,
 		newText: isText,
-		observedVersion: isNonNegativeInt,
+		seenVersion: isNonNegativeInt,
 	},
 };
 
@@ -163,7 +163,7 @@ export const TEXT_INTENT_TYPES = new Set( [
  * @param {string}                  type     One of IntentTypes.
  * @param {Record<string, unknown>} payload  Type-specific payload (see
  *                                           PAYLOAD_SCHEMAS).
- * @param {IntentEnvelopeFields}    envelope Envelope fields. `actorId` is,
+ * @param {IntentEnvelopeFields}    envelope Envelope fields. `authorTabId` is,
  *                                           in production, stamped
  *                                           server-side from the
  *                                           authenticated request, never
@@ -207,15 +207,15 @@ export function createIntent( type, payload, envelope ) {
 	if ( type === IntentTypes.FORMAT_TEXT && payload.end === payload.start ) {
 		throw new TypeError( `Empty range for "${ type }"` );
 	}
-	if ( ! envelope || ! isString( envelope.actorId ) ) {
-		throw new TypeError( 'Envelope requires an actorId' );
+	if ( ! envelope || ! isString( envelope.authorTabId ) ) {
+		throw new TypeError( 'Envelope requires an authorTabId' );
 	}
 	if ( ! isNonNegativeInt( envelope.baseSeq ) ) {
 		throw new TypeError( 'Envelope requires a non-negative baseSeq' );
 	}
 	return Object.freeze( {
 		intentId: envelope.intentId ?? globalThis.crypto.randomUUID(),
-		actorId: envelope.actorId,
+		authorTabId: envelope.authorTabId,
 		baseSeq: envelope.baseSeq,
 		txnId: envelope.txnId ?? null,
 		type,

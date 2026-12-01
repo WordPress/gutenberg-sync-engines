@@ -73,18 +73,18 @@ if ( ! interface_exists( 'WP_RTC_Bench_Authoring_Profile' ) ) {
 		 * Feeds back how the engine settled the edit just submitted, so the
 		 * profile can track expectations for its oracle (and, for engines
 		 * with server-ordered registers, advance its model of the head).
-		 * Called once per disposition in the ingest response.
+		 * Called once per verdict in the ingest response.
 		 *
 		 * @param int   $client      Authoring client index.
-		 * @param array $edit        The workload edit the disposition settles.
-		 * @param array $disposition Engine disposition (status, reason?, ...).
+		 * @param array $edit        The workload edit the verdict settles.
+		 * @param array $verdict Engine verdict (status, reason?, ...).
 		 */
-		public function record_disposition( int $client, array $edit, array $disposition ): void;
+		public function record_verdict( int $client, array $edit, array $verdict ): void;
 
 		/**
-		 * Whether a voided reason is benign for THIS engine (idempotent
+		 * Whether a discarded reason is benign for THIS engine (idempotent
 		 * convergence, a compacted-away base — never real content dropped).
-		 * Non-benign voids count as lost work, the metric the project's
+		 * Non-benign discards count as lost work, the metric the project's
 		 * never-lose-work policy asserts to zero.
 		 *
 		 * @param string $reason Void reason.
@@ -108,7 +108,7 @@ if ( ! interface_exists( 'WP_RTC_Bench_Authoring_Profile' ) ) {
 		 * full-state snapshot, or a proposal engine's client re-submitting a
 		 * void-at-stale-base edit against the base it just observed. The
 		 * runner times and counts it like any other ingest, feeds its
-		 * dispositions through the shared counters, and hands the result to
+		 * verdicts through the shared counters, and hands the result to
 		 * record_followup_result(). Null when the protocol asks nothing.
 		 *
 		 * @param int   $client   Reading client index.
@@ -121,7 +121,7 @@ if ( ! interface_exists( 'WP_RTC_Bench_Authoring_Profile' ) ) {
 		 * Feeds back the engine's result for a follow-up ingest this profile
 		 * requested, so it can settle internal bookkeeping (e.g. which
 		 * retried edits landed). The runner has already counted the result's
-		 * dispositions; profiles that never follow up can no-op.
+		 * verdicts; profiles that never follow up can no-op.
 		 *
 		 * @param int            $client Client index that sent the follow-up.
 		 * @param array|WP_Error $result handle_updates() result.
@@ -130,7 +130,7 @@ if ( ! interface_exists( 'WP_RTC_Bench_Authoring_Profile' ) ) {
 
 		/**
 		 * Scores quality after full catch-up, with an oracle matched to the
-		 * engine's merge semantics (dispositions vs the materialized document
+		 * engine's merge semantics (verdicts vs the materialized document
 		 * for a server-transform engine; all-client convergence for a CRDT).
 		 * Returns null when quality is NOT observable from the server side
 		 * (the opaque fallback) — reported honestly, never faked.

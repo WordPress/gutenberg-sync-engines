@@ -8,7 +8,7 @@ import {
 	clientReceive,
 	clientSettle,
 	createClient,
-	predictedDisposition,
+	predictedVerdict,
 	setShown,
 	takeToSend,
 	withdrawIntent,
@@ -16,10 +16,10 @@ import {
 import { createIntent } from '../engines/intent-log/intents.js';
 import type {
 	EngineDocument,
-	IntentDisposition,
+	IntentVerdict,
 	IntentEnvelope,
 } from '../engines/intent-log/engine-types';
-import type { EngineDisposition, EngineUpdate } from '../registry/types';
+import type { EngineVerdict, EngineUpdate } from '../registry/types';
 
 /*
  * One room's state in the browser, for the intent-log engine.
@@ -55,10 +55,10 @@ import type { EngineDisposition, EngineUpdate } from '../registry/types';
  */
 export const INTENT_LOG_UPDATE_TYPES = {
 	INTENT: 'intent',
-	PARKED: 'parked',
-	RESOLVED: 'resolved',
+	HELD: 'held',
+	DECIDED: 'decided',
 	SNAPSHOT: 'snapshot',
-	VOIDED: 'voided',
+	DISCARDED: 'discarded',
 	// Client-sent only, never stored: cancels edits the server has not
 	// accepted yet (undo of an edit that is still on its way).
 	CANCEL: 'cancel',
@@ -76,27 +76,27 @@ export const RESET_WAIT_LIMIT_MS = 10000;
 const RECENTLY_CLOSED_LIMIT = 256;
 
 /**
- * An escalated intent parked in the proposal lane, as received. The engine
+ * An held intent held in the proposal lane, as received. The engine
  * enriches rows with the settlement seq, a server timestamp, and a short
  * excerpt of the target field at escalation time (context for review).
  */
 export interface IntentLogProposal {
 	intent: IntentEnvelope;
-	actorId: string;
+	authorTabId: string;
 	reason: string;
 	/** Log index of the entry that settled it (planner escalations). */
-	atSeq?: number;
-	at?: number;
-	time?: number;
+	clashSeq?: number;
+	heldAtSeq?: number;
+	heldAtTime?: number;
 	context?: { excerpt?: string };
 }
 
 /** A proposal's terminal state, as received. */
-export interface IntentLogResolution {
-	proposalId: string;
-	resolution: 'restored' | 'dismissed';
-	resolvedBy?: string;
-	time?: number;
+export interface IntentLogDecision {
+	heldEditId: string;
+	decision: 'accepted' | 'dismissed';
+	decidedBy?: string;
+	decidedAtTime?: number;
 }
 
 /**
@@ -111,7 +111,7 @@ interface StoredIntent extends IntentEnvelope {
  * The server's answer for an update it could read an id from. Every
  * update this replica sends has one.
  */
-interface IdentifiedDisposition extends EngineDisposition {
+interface IdentifiedVerdict extends EngineVerdict {
 	intentId: string;
 }
 
@@ -119,16 +119,16 @@ interface IdentifiedDisposition extends EngineDisposition {
  * The outcome the core knows for a server answer to an edit.
  *
  * @param status The answer's status.
- * @return `applied`, `escalated`, or `voided` for anything else.
+ * @return `applied`, `held`, or `discarded` for anything else.
  */
 function toCoreStatus(
-	status: EngineDisposition[ 'status' ]
-): IntentDisposition[ 'status' ] {
-	if ( 'applied' === status || 'escalated' === status ) {
+	status: EngineVerdict[ 'status' ]
+): IntentVerdict[ 'status' ] {
+	if ( 'applied' === status || 'held' === status ) {
 		return status;
 	}
 
-	return 'voided';
+	return 'discarded';
 }
 
 /**
@@ -136,20 +136,18 @@ function toCoreStatus(
  * with no readable id by its place in the request, and this replica never
  * sends such an update.
  *
- * @param disposition The server's answer for one update.
+ * @param verdict The server's answer for one update.
  */
-function hasIntentId(
-	disposition: EngineDisposition
-): disposition is IdentifiedDisposition {
-	return typeof disposition.intentId === 'string';
+function hasIntentId( verdict: EngineVerdict ): verdict is IdentifiedVerdict {
+	return typeof verdict.intentId === 'string';
 }
 
 /**
- * A settled outcome surfaced to disposition listeners, joined with the
+ * A settled outcome surfaced to verdict listeners, joined with the
  * planner's local prediction when one existed.
  */
-export interface SettledDisposition extends IdentifiedDisposition {
-	predicted?: IntentDisposition | null;
+export interface SettledVerdict extends IdentifiedVerdict {
+	predicted?: IntentVerdict | null;
 }
 
 /**
@@ -184,7 +182,7 @@ export type ReplicaState =
  */
 export type OutgoingMark = 'not-sent' | 'in-flight' | 'send-again' | 'refused';
 
-type OutgoingKind = 'intent' | 'resolved' | 'cancel';
+type OutgoingKind = 'intent' | 'decided' | 'cancel';
 
 const textEncoder = new TextEncoder();
 
@@ -215,7 +213,7 @@ interface OutgoingEntry {
  * The update that carries an edit, without the fields the server can
  * fill in itself:
  *
- * - `actorId`: the server writes its own from the login and the tab.
+ * - `authorTabId`: the server writes its own from the login and the tab.
  * - `txnId` when it is null, which is what the server takes a missing
  *   one to be.
  * - `baseSeq` when the edit before it in the same request has the same
@@ -231,7 +229,7 @@ function sentEditUpdate(
 	intent: IntentEnvelope,
 	previousBaseSeq: number | null
 ): EngineUpdate {
-	const { intentId, actorId: _actorId, baseSeq, txnId, ...rest } = intent;
+	const { intentId, authorTabId: _actorId, baseSeq, txnId, ...rest } = intent;
 	const sent: Record< string, unknown > = { intentId };
 
 	if ( baseSeq !== previousBaseSeq ) {
@@ -287,7 +285,7 @@ const TOLD_BY_ROW_LIMIT = 500;
 function answerInRow(
 	type: string,
 	decoded: Record< string, unknown >
-): IdentifiedDisposition | null {
+): IdentifiedVerdict | null {
 	if ( INTENT_LOG_UPDATE_TYPES.INTENT === type ) {
 		if ( 'string' !== typeof decoded.intentId ) {
 			return null;
@@ -296,29 +294,29 @@ function answerInRow(
 		return { intentId: decoded.intentId, status: 'applied' };
 	}
 
-	if ( INTENT_LOG_UPDATE_TYPES.VOIDED === type ) {
+	if ( INTENT_LOG_UPDATE_TYPES.DISCARDED === type ) {
 		if ( 'string' !== typeof decoded.intentId ) {
 			return null;
 		}
 
 		return {
 			intentId: decoded.intentId,
-			status: 'voided',
-			reason: String( decoded.reason ?? 'voided' ),
+			status: 'discarded',
+			reason: String( decoded.reason ?? 'discarded' ),
 		};
 	}
 
-	if ( INTENT_LOG_UPDATE_TYPES.PARKED === type ) {
-		const parked = decoded as Partial< IntentLogProposal >;
+	if ( INTENT_LOG_UPDATE_TYPES.HELD === type ) {
+		const held = decoded as Partial< IntentLogProposal >;
 
-		if ( 'string' !== typeof parked.intent?.intentId ) {
+		if ( 'string' !== typeof held.intent?.intentId ) {
 			return null;
 		}
 
 		return {
-			intentId: parked.intent.intentId,
-			status: 'escalated',
-			reason: parked.reason,
+			intentId: held.intent.intentId,
+			status: 'held',
+			reason: held.reason,
 		};
 	}
 
@@ -336,7 +334,7 @@ export interface ReplicaEvents {
 		rows: Array< { seq: number; entry: IntentEnvelope } >
 	) => void;
 	/** The server answered one update. */
-	settled: ( settled: SettledDisposition ) => void;
+	settled: ( settled: SettledVerdict ) => void;
 	/** A set-aside edit arrived, from any author. */
 	proposal: ( proposal: IntentLogProposal ) => void;
 	/** The review list changed. */
@@ -366,7 +364,7 @@ export interface Replica {
 	receive: ( updates: EngineUpdate[] ) => void;
 
 	/** Takes the server's answers for updates this replica sent. */
-	receiveAnswers: ( answers: EngineDisposition[] ) => void;
+	receiveAnswers: ( answers: EngineVerdict[] ) => void;
 
 	/** Takes the room's newest position, sent after a request stored edits. */
 	receiveHeadSeq: ( seq: number ) => void;
@@ -429,8 +427,8 @@ export interface Replica {
 	cancel: ( intentIds: string[] ) => boolean;
 
 	resolveProposal: (
-		proposalId: string,
-		resolution: 'restored' | 'dismissed'
+		heldEditId: string,
+		decision: 'accepted' | 'dismissed'
 	) => void;
 
 	/**
@@ -465,7 +463,7 @@ export interface Replica {
 	getUnansweredCount: () => number;
 
 	/** The unanswered edits this replica expects to be set aside. */
-	getPredictedSetAside: () => IntentEnvelope[];
+	getPredictedHeld: () => IntentEnvelope[];
 
 	/**
 	 * How often an edit that was given up after the reset limit turned
@@ -486,12 +484,12 @@ export interface Replica {
 /**
  * Creates one room's replica.
  *
- * @param actorId The actor id this tab's edits carry.
- * @param events  What the replica tells its owner.
+ * @param authorTabId The actor id this tab's edits carry.
+ * @param events      What the replica tells its owner.
  * @return The replica.
  */
 export function createReplica(
-	actorId: string,
+	authorTabId: string,
 	events: ReplicaEvents
 ): Replica {
 	let client: CoreClient | null = null;
@@ -519,14 +517,14 @@ export function createReplica(
 
 	/*
 	 * The review items that are open, and the ones this tab decided and
-	 * the server has not confirmed yet (`resolvedIds`). An item leaves
+	 * the server has not confirmed yet (`decidedIds`). An item leaves
 	 * the list when its decision is confirmed.
 	 */
 	let proposals: IntentLogProposal[] = [];
 	// Conflicts found while building refused edits again exist only in
 	// this tab. The server no longer holds what they clash with.
 	const localProposalIds = new Set< string >();
-	const resolvedIds = new Set< string >();
+	const decidedIds = new Set< string >();
 	/*
 	 * The items closed last, newest at the end. A transport can deliver a
 	 * row twice within a short window, and the row of an item that was
@@ -564,13 +562,13 @@ export function createReplica(
 	 * The server sends no answer for those. When one comes anyway and
 	 * says the same, the owner is not told twice.
 	 */
-	const toldByRow = new Map< string, EngineDisposition[ 'status' ] >();
+	const toldByRow = new Map< string, EngineVerdict[ 'status' ] >();
 	/**
 	 * Rows that arrived behind a waiting reset and are the server's
 	 * answer to an edit this tab sent. They are taken as answers when the
 	 * rows of the call are done (see `receive`).
 	 */
-	let rowAnswers: IdentifiedDisposition[] = [];
+	let rowAnswers: IdentifiedVerdict[] = [];
 	let doubledAfterReset = 0;
 
 	const findEntry = (
@@ -725,7 +723,7 @@ export function createReplica(
 		for ( const { intent, reason } of dropped ) {
 			events.settled( {
 				intentId: intent.intentId,
-				status: 'voided',
+				status: 'discarded',
 				reason,
 				predicted: null,
 			} );
@@ -759,8 +757,8 @@ export function createReplica(
 	 *                  was taken.
 	 */
 	const tellFromRow = (
-		verdict: IdentifiedDisposition,
-		predicted: IntentDisposition | null
+		verdict: IdentifiedVerdict,
+		predicted: IntentVerdict | null
 	): void => {
 		toldByRow.set( verdict.intentId, verdict.status );
 
@@ -819,7 +817,8 @@ export function createReplica(
 
 		while (
 			resolved < client.cursor &&
-			client.log[ resolved - client.firstSeq ]?.actorId === actorId
+			client.log[ resolved - client.firstSeq ]?.authorTabId ===
+				authorTabId
 		) {
 			resolved++;
 		}
@@ -841,7 +840,7 @@ export function createReplica(
 		let floor = undoRetainSeq ?? Infinity;
 
 		for ( const proposal of proposals ) {
-			if ( resolvedIds.has( proposal.intent.intentId ) ) {
+			if ( decidedIds.has( proposal.intent.intentId ) ) {
 				continue;
 			}
 
@@ -862,24 +861,24 @@ export function createReplica(
 	/**
 	 * Takes a decided review item off the list for good.
 	 *
-	 * @param proposalId The item's id.
+	 * @param heldEditId The item's id.
 	 * @return Whether the item was still listed as open.
 	 */
-	const closeProposal = ( proposalId: string ): boolean => {
+	const closeProposal = ( heldEditId: string ): boolean => {
 		const wasOpen =
-			! resolvedIds.has( proposalId ) &&
+			! decidedIds.has( heldEditId ) &&
 			proposals.some(
-				( proposal ) => proposal.intent.intentId === proposalId
+				( proposal ) => proposal.intent.intentId === heldEditId
 			);
 
 		proposals = proposals.filter(
-			( proposal ) => proposal.intent.intentId !== proposalId
+			( proposal ) => proposal.intent.intentId !== heldEditId
 		);
-		resolvedIds.delete( proposalId );
-		localProposalIds.delete( proposalId );
+		decidedIds.delete( heldEditId );
+		localProposalIds.delete( heldEditId );
 		recentlyClosed = [
-			...recentlyClosed.filter( ( id ) => id !== proposalId ),
-			proposalId,
+			...recentlyClosed.filter( ( id ) => id !== heldEditId ),
+			heldEditId,
 		].slice( -RECENTLY_CLOSED_LIMIT );
 
 		return wasOpen;
@@ -899,7 +898,7 @@ export function createReplica(
 	 */
 	const bootstrap = ( doc: EngineDocument, seq: number ): void => {
 		bootstrapSeq = seq;
-		client = createClient( actorId, doc, seq );
+		client = createClient( authorTabId, doc, seq );
 		wasGroupOpen = false;
 		applyRetention();
 	};
@@ -933,15 +932,15 @@ export function createReplica(
 
 		for ( const intent of client.outbox ) {
 			if (
-				intent.setAside &&
+				intent.heldByTab &&
 				! client.sent?.pending.has( intent.intentId ) &&
 				wanted( intent.intentId )
 			) {
 				found.push( {
 					intent,
-					actorId,
-					reason: intent.setAside.reason,
-					atSeq: intent.setAside.atSeq,
+					authorTabId,
+					reason: intent.heldByTab.reason,
+					clashSeq: intent.heldByTab.clashSeq,
 				} );
 			}
 		}
@@ -1050,7 +1049,7 @@ export function createReplica(
 				.filter( ( entry ) => unanswered.has( entry.intentId ) )
 				.map( ( entry ) => ( {
 					intentId: entry.intentId,
-					predicted: predictedDisposition( current, entry.intentId ),
+					predicted: predictedVerdict( current, entry.intentId ),
 				} ) );
 
 			run = [];
@@ -1204,7 +1203,7 @@ export function createReplica(
 					break;
 				}
 
-				case INTENT_LOG_UPDATE_TYPES.PARKED: {
+				case INTENT_LOG_UPDATE_TYPES.HELD: {
 					const proposal: IntentLogProposal = decoded;
 
 					// A row delivered twice must not list the item twice,
@@ -1224,12 +1223,9 @@ export function createReplica(
 					// answer.
 					if ( client ) {
 						const { intentId } = proposal.intent;
-						const predicted = predictedDisposition(
-							client,
-							intentId
-						);
+						const predicted = predictedVerdict( client, intentId );
 						const wasUnanswered = clientSettle( client, intentId, {
-							status: 'escalated',
+							status: 'held',
 							reason: proposal.reason,
 						} );
 
@@ -1239,7 +1235,7 @@ export function createReplica(
 							tellFromRow(
 								{
 									intentId,
-									status: 'escalated',
+									status: 'held',
 									reason: proposal.reason,
 								},
 								predicted
@@ -1254,13 +1250,13 @@ export function createReplica(
 					break;
 				}
 
-				case INTENT_LOG_UPDATE_TYPES.RESOLVED: {
-					const resolution: IntentLogResolution = decoded;
+				case INTENT_LOG_UPDATE_TYPES.DECIDED: {
+					const decision: IntentLogDecision = decoded;
 
-					removeEntry( 'resolved', resolution.proposalId );
+					removeEntry( 'decided', decision.heldEditId );
 
 					// Confirmed by the server: the item is done with.
-					if ( closeProposal( resolution.proposalId ) ) {
+					if ( closeProposal( decision.heldEditId ) ) {
 						notifyProposalsChange();
 					} else {
 						applyRetention();
@@ -1269,26 +1265,23 @@ export function createReplica(
 					break;
 				}
 
-				case INTENT_LOG_UPDATE_TYPES.VOIDED: {
+				case INTENT_LOG_UPDATE_TYPES.DISCARDED: {
 					// Another tab's marker, or this tab's own. For its
 					// own edit, the row is the answer.
 					if ( client ) {
 						const intentId = String( decoded.intentId );
-						const reason = String( decoded.reason ?? 'voided' );
-						const predicted = predictedDisposition(
-							client,
-							intentId
-						);
+						const reason = String( decoded.reason ?? 'discarded' );
+						const predicted = predictedVerdict( client, intentId );
 
 						if (
 							clientSettle( client, intentId, {
-								status: 'voided',
+								status: 'discarded',
 								reason,
 							} )
 						) {
 							afterCore();
 							tellFromRow(
-								{ intentId, status: 'voided', reason },
+								{ intentId, status: 'discarded', reason },
 								predicted
 							);
 							events.change();
@@ -1407,9 +1400,9 @@ export function createReplica(
 		},
 
 		receiveAnswers: ( answers ) => {
-			const dispositions = answers.filter( hasIntentId );
-			const isStale = ( entry: IdentifiedDisposition ) =>
-				'voided' === entry.status && 'stale-base' === entry.reason;
+			const verdicts = answers.filter( hasIntentId );
+			const isStale = ( entry: IdentifiedVerdict ) =>
+				'discarded' === entry.status && 'stale-base' === entry.reason;
 			/*
 			 * Edits the server refused because it no longer has the
 			 * history they were made on, or because they were sent before
@@ -1424,21 +1417,21 @@ export function createReplica(
 					client.outbox.map( ( intent ) => intent.intentId )
 				);
 
-				for ( const disposition of dispositions ) {
+				for ( const verdict of verdicts ) {
 					if (
-						isStale( disposition ) &&
-						unanswered.has( disposition.intentId )
+						isStale( verdict ) &&
+						unanswered.has( verdict.intentId )
 					) {
-						staleIds.add( disposition.intentId );
+						staleIds.add( verdict.intentId );
 					}
 				}
 			}
 
-			for ( const disposition of dispositions ) {
-				const { intentId, status } = disposition;
+			for ( const verdict of verdicts ) {
+				const { intentId, status } = verdict;
 
-				if ( 'refused' === status || 'resolved' === status ) {
-					removeEntry( 'resolved', intentId );
+				if ( 'refused' === status || 'decided' === status ) {
+					removeEntry( 'decided', intentId );
 				}
 
 				if ( 'refused' === status ) {
@@ -1448,14 +1441,14 @@ export function createReplica(
 					 * taken as made when it was sent, so the item is open
 					 * again here, as it is on the server.
 					 */
-					if ( resolvedIds.delete( intentId ) ) {
+					if ( decidedIds.delete( intentId ) ) {
 						notifyProposalsChange();
 					}
 
 					continue;
 				}
 
-				if ( 'resolved' === status ) {
+				if ( 'decided' === status ) {
 					// Confirmed by the server: the item is done with.
 					if ( closeProposal( intentId ) ) {
 						notifyProposalsChange();
@@ -1474,17 +1467,17 @@ export function createReplica(
 				 * that made an edit while behind can also predict wrongly.
 				 */
 				const predicted = client
-					? predictedDisposition( client, intentId )
+					? predictedVerdict( client, intentId )
 					: null;
 				const entry = findEntry( 'intent', intentId );
 
-				if ( waitingReset && entry && isStale( disposition ) ) {
+				if ( waitingReset && entry && isStale( verdict ) ) {
 					// It stays on screen until the reset is taken.
 					entry.mark = 'refused';
 				} else if ( client && ! staleIds.has( intentId ) ) {
 					clientSettle( client, intentId, {
 						status: toCoreStatus( status ),
-						reason: disposition.reason,
+						reason: verdict.reason,
 					} );
 				}
 
@@ -1494,7 +1487,7 @@ export function createReplica(
 				toldByRow.delete( intentId );
 
 				if ( told !== status ) {
-					events.settled( { ...disposition, predicted } );
+					events.settled( { ...verdict, predicted } );
 				}
 			}
 
@@ -1565,9 +1558,9 @@ export function createReplica(
 			proposals = proposals.filter( ( proposal ) =>
 				localProposalIds.has( proposal.intent.intentId )
 			);
-			for ( const id of resolvedIds ) {
+			for ( const id of decidedIds ) {
 				if ( ! localProposalIds.has( id ) ) {
-					resolvedIds.delete( id );
+					decidedIds.delete( id );
 				}
 			}
 			recentlyClosed = [];
@@ -1597,7 +1590,7 @@ export function createReplica(
 			together( () => {
 				authored = intents.map( ( entry ) => {
 					const intent = createIntent( entry.type, entry.payload, {
-						actorId,
+						authorTabId,
 						baseSeq: current.cursor,
 						txnId: options.txnId,
 					} );
@@ -1634,7 +1627,7 @@ export function createReplica(
 				current,
 				intents.map( ( entry ) =>
 					createIntent( entry.type, entry.payload, {
-						actorId,
+						authorTabId,
 						baseSeq: current.shownSeq,
 						txnId: options.txnId,
 					} )
@@ -1672,7 +1665,7 @@ export function createReplica(
 				current,
 				intents.map( ( entry ) =>
 					createIntent( entry.type, entry.payload, {
-						actorId,
+						authorTabId,
 						baseSeq: seq,
 						txnId: options.txnId,
 					} )
@@ -1731,7 +1724,7 @@ export function createReplica(
 			for ( const intentId of neverSent ) {
 				events.settled( {
 					intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'canceled',
 					predicted: null,
 				} );
@@ -1742,11 +1735,11 @@ export function createReplica(
 			return true;
 		},
 
-		resolveProposal: ( proposalId, resolution ) => {
+		resolveProposal: ( heldEditId, decision ) => {
 			// An item that exists in this tab only closes here only, and
 			// nobody else will confirm it.
-			if ( localProposalIds.has( proposalId ) ) {
-				if ( closeProposal( proposalId ) ) {
+			if ( localProposalIds.has( heldEditId ) ) {
+				if ( closeProposal( heldEditId ) ) {
 					notifyProposalsChange();
 				}
 
@@ -1754,16 +1747,16 @@ export function createReplica(
 			}
 
 			addMessage(
-				'resolved',
-				proposalId,
-				INTENT_LOG_UPDATE_TYPES.RESOLVED,
-				{ proposalId, resolution }
+				'decided',
+				heldEditId,
+				INTENT_LOG_UPDATE_TYPES.DECIDED,
+				{ heldEditId, decision }
 			);
 
 			// The list shrinks at once. The server's row or answer
 			// confirms it.
-			if ( ! resolvedIds.has( proposalId ) ) {
-				resolvedIds.add( proposalId );
+			if ( ! decidedIds.has( heldEditId ) ) {
+				decidedIds.add( heldEditId );
 				notifyProposalsChange();
 			}
 		},
@@ -1952,7 +1945,7 @@ export function createReplica(
 
 		getUnansweredCount: () => client?.outbox.length ?? 0,
 
-		getPredictedSetAside: () => {
+		getPredictedHeld: () => {
 			if ( ! client ) {
 				return [];
 			}
@@ -1961,7 +1954,7 @@ export function createReplica(
 
 			return client.outbox.filter(
 				( intent ) =>
-					'escalated' === predictions.get( intent.intentId )?.status
+					'held' === predictions.get( intent.intentId )?.status
 			);
 		},
 
@@ -1986,7 +1979,7 @@ export function createReplica(
 		getProposals: () => [ ...proposals ],
 		getOpenProposals: () =>
 			proposals.filter(
-				( proposal ) => ! resolvedIds.has( proposal.intent.intentId )
+				( proposal ) => ! decidedIds.has( proposal.intent.intentId )
 			),
 
 		destroy: () => {

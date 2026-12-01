@@ -78,21 +78,21 @@ export function captureEdits(
  * Turns captured edits into the rows one person sends, all made against
  * the same position in the room's history.
  *
- * @param edits   Captured edits.
- * @param actorId The person sending them.
- * @param baseSeq The history position the edits were made against.
+ * @param edits       Captured edits.
+ * @param authorTabId The person sending them.
+ * @param baseSeq     The history position the edits were made against.
  * @return The rows.
  */
 export function editsFrom(
 	edits: CapturedEdit[],
-	actorId: string,
+	authorTabId: string,
 	baseSeq = 0
 ): IntentEnvelope[] {
 	return edits.map( ( edit, index ) =>
 		createIntent( edit.type, edit.payload, {
-			actorId,
+			authorTabId,
 			baseSeq,
-			intentId: `${ actorId }#${ baseSeq }#${ index }`,
+			intentId: `${ authorTabId }#${ baseSeq }#${ index }`,
 		} )
 	);
 }

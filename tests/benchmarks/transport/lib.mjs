@@ -86,7 +86,7 @@ export function attachCounters( page ) {
 	// stay out of the tally.
 	const isCommit = ( request ) =>
 		decoded( request.url() ).includes( '/autosaves' ) &&
-		( request.postDataBuffer()?.includes( 'proposal_id' ) ?? false );
+		( request.postDataBuffer()?.includes( 'held_edit_id' ) ?? false );
 	page.on( 'request', ( request ) => {
 		const url = decoded( request.url() );
 		if ( ! url.includes( 'wp-rtc/v1' ) && ! isCommit( request ) ) {

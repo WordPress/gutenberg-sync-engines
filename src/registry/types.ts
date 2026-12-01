@@ -48,7 +48,7 @@ export interface EngineUpdate {
 /**
  * The server's answer for one update this tab sent.
  */
-export interface EngineDisposition {
+export interface EngineVerdict {
 	/**
 	 * The id the engine gave the update. Missing when the server could
 	 * not read an id from the update. `row` then names the update.
@@ -131,12 +131,12 @@ export interface EngineSessionCodec {
 	 * must call this after it has passed on the updates of the same
 	 * response, so the session's document never goes backwards.
 	 */
-	receiveDispositions?: ( dispositions: EngineDisposition[] ) => void;
+	receiveVerdicts?: ( verdicts: EngineVerdict[] ) => void;
 
 	/**
 	 * Receives the room's newest position (`seq` in the room's answer),
 	 * which the server sends when the request stored updates. Called
-	 * after the answer's updates and dispositions.
+	 * after the answer's updates and verdicts.
 	 */
 	receiveHeadSeq?: ( seq: number ) => void;
 

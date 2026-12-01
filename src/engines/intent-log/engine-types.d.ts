@@ -51,11 +51,11 @@ export type TextOp = { retain: number } | { insert: string } | { delete: number 
  * the tab decides it and says so: the server stores the edit as a review
  * item and does not combine it.
  */
-export interface SetAsideMark {
-	/** Why (one of ESCALATION_REASONS). */
+export interface HeldByTabMark {
+	/** Why (one of HOLD_REASONS). */
 	reason: string;
 	/** Log index of the row the edit clashed with. */
-	atSeq: number;
+	clashSeq: number;
 }
 
 export interface IntentEnvelope {
@@ -63,9 +63,9 @@ export interface IntentEnvelope {
 	 * The parts of one edit that a split divided, one per block and field;
 	 * never accepted from a client.
 	 */
-	textSlices?: Record< string, unknown >[];
-	/** See SetAsideMark. Only on an edit a tab sends. */
-	setAside?: SetAsideMark;
+	payloadParts?: Record< string, unknown >[];
+	/** See HeldByTabMark. Only on an edit a tab sends. */
+	heldByTab?: HeldByTabMark;
 	/**
 	 * Only on a merge row while it is being combined, never stored: the
 	 * length of the absorbed block's field (see pinMerge in rebase.js).
@@ -76,17 +76,17 @@ export interface IntentEnvelope {
 	 * author sent it (never accepted from a client). Absent when the row
 	 * holds the authored form already.
 	 */
-	authoredPayload?: Record< string, unknown >;
+	payloadAsSent?: Record< string, unknown >;
 	intentId: string;
-	actorId: string;
+	authorTabId: string;
 	baseSeq: number;
 	txnId: string | null;
 	type: string;
 	payload: Record< string, unknown >;
 }
 
-export interface IntentDisposition {
-	status: 'applied' | 'escalated' | 'voided';
+export interface IntentVerdict {
+	status: 'applied' | 'held' | 'discarded';
 	reason?: string;
 }
 
@@ -101,7 +101,7 @@ export interface Phantom {
 	/** Blocks the edit created. */
 	created: string[];
 	/** Log index of the row that settled it. */
-	atSeq: number;
+	clashSeq: number;
 }
 
 /** A row after a batch's position, as it looks after the batch's edits. */
@@ -139,7 +139,7 @@ export interface SentGroup {
 }
 
 export interface ClientReplica extends LogReplica {
-	actorId: string;
+	authorTabId: string;
 	cursor: number;
 	online: boolean;
 	/**
@@ -171,22 +171,22 @@ export interface ClientReplica extends LogReplica {
 	dropped: Array< { intent: IntentEnvelope; reason: string } >;
 	baseDoc: EngineDocument;
 	doc: EngineDocument;
-	predictions: Map< string, IntentDisposition >;
+	predictions: Map< string, IntentVerdict >;
 }
 
 /** A rebased intent set aside for human review (never auto-merged). */
 export interface IntentProposal {
 	intent: IntentEnvelope;
-	actorId: string;
+	authorTabId: string;
 	reason: string;
 	/** Log index of the row that settled it. */
-	atSeq: number;
+	clashSeq: number;
 }
 
 /** The planner's verdict on one intent of a batch. */
 export interface PlanRow {
 	intent: IntentEnvelope;
-	disposition: IntentDisposition;
+	verdict: IntentVerdict;
 	accepted: IntentEnvelope | null;
 	proposal: IntentProposal | null;
 }
@@ -206,7 +206,7 @@ export interface LogReplica {
 export interface IntentLogServer extends LogReplica {
 	initialDoc: EngineDocument;
 	proposals: IntentProposal[];
-	dispositions: Map< string, IntentDisposition >;
+	verdicts: Map< string, IntentVerdict >;
 	recorder?: IntentEnvelope[][];
 }
 
@@ -226,7 +226,7 @@ export interface AttrPayload {
 	/** New value (set_attr only). */
 	value: unknown;
 	/** Register version the author saw. */
-	observedVersion: number;
+	seenVersion: number;
 }
 
 /** The entity family: document-level property registers. */
@@ -236,7 +236,7 @@ export interface PropertyPayload {
 	/** New value. */
 	value: unknown;
 	/** Register version the author saw. */
-	observedVersion: number;
+	seenVersion: number;
 }
 
 /** The structure family: block insert/remove/move/split/merge/transform. */

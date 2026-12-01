@@ -7,7 +7,7 @@ import {
 	isValid as isValidOps,
 	reverse as reverseOps,
 } from './intent-log/text-ops.js';
-import { textSliceIntents } from './intent-log/text-slices.js';
+import { payloadPartIntents } from './intent-log/text-slices.js';
 import { applyIntent } from './intent-log/reducer.js';
 import type {
 	EngineBlock,
@@ -40,7 +40,7 @@ export function deriveInverses(
 ): Array< { type: string; payload: Record< string, unknown > } > {
 	const inverses = [];
 	let doc = docBefore;
-	for ( const part of textSliceIntents( entry ) ) {
+	for ( const part of payloadPartIntents( entry ) ) {
 		const inverse = deriveInverse( part, doc, currentDoc );
 		if ( ! inverse ) {
 			return [];
@@ -159,7 +159,7 @@ export function deriveInverse(
 					payload: {
 						syncId: payload.syncId,
 						key: payload.key,
-						observedVersion: attrVersionNow(
+						seenVersion: attrVersionNow(
 							payload.syncId,
 							payload.key
 						),
@@ -172,10 +172,7 @@ export function deriveInverse(
 					syncId: payload.syncId,
 					key: payload.key,
 					value: block.attrs[ payload.key as string ],
-					observedVersion: attrVersionNow(
-						payload.syncId,
-						payload.key
-					),
+					seenVersion: attrVersionNow( payload.syncId, payload.key ),
 				},
 			};
 		}
@@ -194,10 +191,7 @@ export function deriveInverse(
 					syncId: payload.syncId,
 					key: payload.key,
 					value: block.attrs[ payload.key as string ],
-					observedVersion: attrVersionNow(
-						payload.syncId,
-						payload.key
-					),
+					seenVersion: attrVersionNow( payload.syncId, payload.key ),
 				},
 			};
 		}
@@ -212,7 +206,7 @@ export function deriveInverse(
 				payload: {
 					name: payload.name,
 					value: prior,
-					observedVersion: propVersionNow( payload.name ),
+					seenVersion: propVersionNow( payload.name ),
 				},
 			};
 		}
@@ -317,7 +311,7 @@ export function deriveInverse(
 					syncId: payload.syncId,
 					field: payload.field,
 					newText: prior,
-					observedVersion: attrVersionNow(
+					seenVersion: attrVersionNow(
 						payload.syncId,
 						`field:${ payload.field }`
 					),

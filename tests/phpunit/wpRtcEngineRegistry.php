@@ -155,8 +155,8 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$data = $response->get_data();
 		$this->assertArrayHasKey( 'rooms', $data );
-		// The relay engine produces no dispositions; the key must be absent.
-		$this->assertArrayNotHasKey( 'dispositions', $data['rooms'][0] );
+		// The relay engine produces no verdicts; the key must be absent.
+		$this->assertArrayNotHasKey( 'verdicts', $data['rooms'][0] );
 	}
 
 	public function test_wrong_engine_stamp_is_rejected_with_409() {

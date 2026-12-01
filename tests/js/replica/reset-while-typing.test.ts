@@ -9,7 +9,7 @@ import {
 	it,
 	jest,
 } from '@jest/globals';
-import type { EngineDisposition } from '../../../src/registry/types';
+import type { EngineVerdict } from '../../../src/registry/types';
 
 /**
  * Internal dependencies
@@ -46,12 +46,12 @@ const ROUNDS = 60;
  * @param session The session.
  * @param answers One answer per edit.
  */
-function answer( session: IntentLogSession, answers: EngineDisposition[] ) {
-	if ( ! session.receiveDispositions ) {
+function answer( session: IntentLogSession, answers: EngineVerdict[] ) {
+	if ( ! session.receiveVerdicts ) {
 		throw new Error( 'The session takes no answers.' );
 	}
 
-	session.receiveDispositions( answers );
+	session.receiveVerdicts( answers );
 }
 
 /**
@@ -114,7 +114,7 @@ describe( 'a reset while the person keeps typing', () => {
 		const send = (): IntentEnvelope[] =>
 			readSentUpdates(
 				session.takeUpdatesToSend( { maxBytes: Infinity } ),
-				session.actorId
+				session.authorTabId
 			);
 
 		// One edit is waiting for its answer when the reset arrives.
@@ -148,7 +148,7 @@ describe( 'a reset while the person keeps typing', () => {
 						ops: [ { insert: 'Bob was here. ' } ],
 					},
 					{
-						actorId: 'u2c22',
+						authorTabId: 'u2c22',
 						baseSeq: RESET_POSITION,
 						intentId: 'bob#1',
 					}
@@ -170,7 +170,7 @@ describe( 'a reset while the person keeps typing', () => {
 					answer( session, [
 						{
 							intentId: edit.intentId,
-							status: 'voided',
+							status: 'discarded',
 							reason: 'stale-base',
 						},
 					] );

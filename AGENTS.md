@@ -305,9 +305,9 @@ before a big change. A durable lesson from an issue goes here.
   edit makes two tabs' first edits clash on every such block.
 - **A tab takes its own unanswered typing out of its document before
   the server says it was set aside.** The tab sees the clash itself
-  when the other person's edit arrives (`getPredictedSetAside` in
+  when the other person's edit arrives (`getPredictedHeld` in
   `src/engines/intent-log-session.ts`), and decides it for typing it
-  has not sent yet (`setAside`). The review record opens only with the
+  has not sent yet (`heldByTab`). The review record opens only with the
   server's answer. A write to the editor between those two
   moments removes the text under the caret, and the letters typed next
   go into a different text than the ones before. So `shouldHoldPushes`
@@ -437,7 +437,7 @@ rewrites it into the shape in `.github/ISSUE_TEMPLATE/shaped-issue.md`
 how we will know it is done, notes), then moves the label to
 `agent:ready`. An `agent:in progress` label means someone claimed it
 (add the label and assign yourself in one step, and release it when
-you stop); `agent:parked` means it cannot move and a comment says
+you stop); `agent:held` means it cannot move and a comment says
 what it needs.
 
 Notes about what one cycle did go on the issue as a comment;

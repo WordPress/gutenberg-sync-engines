@@ -90,9 +90,9 @@ function run( seed, people ) {
 						ops: textOps( at + letters.length, 0, letter ),
 					},
 					{
-						actorId: client.actorId,
+						authorTabId: client.authorTabId,
 						baseSeq: client.cursor,
-						intentId: `${ client.actorId }#${ typed[ index ].length }`,
+						intentId: `${ client.authorTabId }#${ typed[ index ].length }`,
 					}
 				)
 			);

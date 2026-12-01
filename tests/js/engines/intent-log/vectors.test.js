@@ -50,14 +50,14 @@ describe( 'frozen planner vectors (JS replay)', () => {
 			}
 
 			assert.deepEqual(
-				Object.fromEntries( server.dispositions ),
-				vectorCase.expected.dispositions,
-				'dispositions diverged'
+				Object.fromEntries( server.verdicts ),
+				vectorCase.expected.verdicts,
+				'verdicts diverged'
 			);
 			assert.deepEqual(
 				server.proposals.map( ( proposal ) => ( {
 					intentId: proposal.intent.intentId,
-					actorId: proposal.actorId,
+					authorTabId: proposal.authorTabId,
 					reason: proposal.reason,
 				} ) ),
 				vectorCase.expected.proposals,

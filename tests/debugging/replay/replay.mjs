@@ -30,7 +30,7 @@
  *   --approach=   approach label; default lets the server auto-label
  *                 <engine>/<transport>
  *   --force       replay even when the fixture's engine differs from the
- *                 site's active engine (expect voids/409s — the room fence
+ *                 site's active engine (expect discards/409s — the room fence
  *                 and update-type validation are engine-specific)
  *   --clearlog    DELETE the server-side benchmark log before replaying
  *   --json=       write the full per-frame results as JSON here
@@ -346,14 +346,14 @@ async function main() {
 			if ( Number.isInteger( roomOut.end_cursor ) ) {
 				lane.cursor = roomOut.end_cursor;
 			}
-			const dispositions = {};
-			for ( const entry of roomOut.dispositions ?? [] ) {
-				const key = entry?.disposition ?? entry?.status ?? 'unknown';
+			const verdicts = {};
+			for ( const entry of roomOut.verdicts ?? [] ) {
+				const key = entry?.verdict ?? entry?.status ?? 'unknown';
 				const label =
-					'voided' === key && entry?.reason
-						? `voided:${ entry.reason }`
+					'discarded' === key && entry?.reason
+						? `discarded:${ entry.reason }`
 						: key;
-				dispositions[ label ] = ( dispositions[ label ] ?? 0 ) + 1;
+				verdicts[ label ] = ( verdicts[ label ] ?? 0 ) + 1;
 			}
 			results.push( {
 				n: frame.n,
@@ -362,7 +362,7 @@ async function main() {
 				updates_in: ( postRoom.updates ?? [] ).length,
 				status,
 				ms,
-				dispositions,
+				verdicts,
 				error: 200 !== status ? data?.code ?? null : null,
 			} );
 		} );
@@ -374,13 +374,13 @@ async function main() {
 	results.sort( ( a, b ) => a.n - b.n );
 	const latencies = results.map( ( r ) => r.ms ).sort( ( a, b ) => a - b );
 	const statuses = {};
-	const dispositions = {};
+	const verdicts = {};
 	let updatesIn = 0;
 	for ( const r of results ) {
 		statuses[ r.status ] = ( statuses[ r.status ] ?? 0 ) + 1;
 		updatesIn += r.updates_in;
-		for ( const [ key, count ] of Object.entries( r.dispositions ) ) {
-			dispositions[ key ] = ( dispositions[ key ] ?? 0 ) + count;
+		for ( const [ key, count ] of Object.entries( r.verdicts ) ) {
+			verdicts[ key ] = ( verdicts[ key ] ?? 0 ) + count;
 		}
 	}
 	const mean =
@@ -406,7 +406,7 @@ async function main() {
 			wallMs,
 		},
 		statuses,
-		dispositions,
+		verdicts,
 		clientMs: {
 			min: latencies[ 0 ],
 			p50: percentile( latencies, 50 ),
@@ -427,9 +427,9 @@ async function main() {
 			.map( ( [ code, count ] ) => `${ code }×${ count }` )
 			.join( ', ' ) }`
 	);
-	if ( Object.keys( dispositions ).length ) {
+	if ( Object.keys( verdicts ).length ) {
 		console.log(
-			`  dispositions: ${ Object.entries( dispositions )
+			`  verdicts: ${ Object.entries( verdicts )
 				.map( ( [ key, count ] ) => `${ key }=${ count }` )
 				.join( ', ' ) }`
 		);

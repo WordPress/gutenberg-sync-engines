@@ -23,7 +23,7 @@
  * COST is per-request service time, request/response payload bytes, and
  * stored row/byte growth. QUALITY is policy-correct and engine-matched:
  * a server-merging engine reports how every submitted edit settled —
- * merged (applied), preserved for review (escalated), or a benign void —
+ * merged (applied), preserved for review (held), or a benign void —
  * and asserts NO edit was lost. That inverts an older harness's
  * "silent-merge retention" score, which rewarded exactly the
  * last-write-wins behaviour this project rejects. An engine that merges on
@@ -58,9 +58,9 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 		 *                                                       from the engine slug when null.
 		 * @return array Report.
 		 * @throws RuntimeException When a profile or engine breaks the
-		 *                          one-update, one-disposition-per-edit
+		 *                          one-update, one-verdict-per-edit
 		 *                          contract the quality bookkeeping rests on
-		 *                          (see assert_disposition_cardinality()).
+		 *                          (see assert_verdict_cardinality()).
 		 */
 		public static function run( WP_RTC_Engine $engine, WP_RTC_Bench_Memory_Storage $storage, int $post_id, array $workload, ?WP_RTC_Bench_Authoring_Profile $profile = null ): array {
 			$room = 'postType/post:' . $post_id;
@@ -98,24 +98,24 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 			$response_b    = array();
 			$reads_session = 0;
 			$saves_session = 0;
-			$dispositions  = array(
+			$verdicts      = array(
 				'applied'   => 0,
-				'escalated' => 0,
-				'voided'    => 0,
+				'held'      => 0,
+				'discarded' => 0,
 				'unknown'   => 0,
 			);
 			$lost_work     = array();
 
-			// Counts a handle_updates() result's dispositions into the shared
-			// tallies (per-status counts; non-benign voids are lost work).
-			$count_dispositions = static function ( $result ) use ( $profile, &$dispositions, &$lost_work ): void {
-				foreach ( (array) ( $result['dispositions'] ?? array() ) as $disposition ) {
-					$status = $disposition['status'] ?? 'unknown';
-					if ( isset( $dispositions[ $status ] ) ) {
-						++$dispositions[ $status ];
+			// Counts a handle_updates() result's verdicts into the shared
+			// tallies (per-status counts; non-benign discards are lost work).
+			$count_verdicts = static function ( $result ) use ( $profile, &$verdicts, &$lost_work ): void {
+				foreach ( (array) ( $result['verdicts'] ?? array() ) as $verdict ) {
+					$status = $verdict['status'] ?? 'unknown';
+					if ( isset( $verdicts[ $status ] ) ) {
+						++$verdicts[ $status ];
 					}
-					if ( 'voided' === $status && ! $profile->is_benign_void( (string) ( $disposition['reason'] ?? '' ) ) ) {
-						$lost_work[] = $disposition;
+					if ( 'discarded' === $status && ! $profile->is_benign_void( (string) ( $verdict['reason'] ?? '' ) ) ) {
+						$lost_work[] = $verdict;
 					}
 				}
 			};
@@ -123,9 +123,9 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 			// A follow-up ingest the client protocol requires after a read
 			// (a nominated relay compactor's snapshot; a proposal client's
 			// retry at the base it just observed) — a real, timed request
-			// the deployed protocol makes, with its dispositions counted
+			// the deployed protocol makes, with its verdicts counted
 			// like any other ingest.
-			$submit_followup = static function ( int $client, array $response ) use ( $engine, $room, $profile, &$read_cursor, &$request_b, &$service_us, &$followups, $count_dispositions, $track_memory, &$ingest_peak ): void {
+			$submit_followup = static function ( int $client, array $response ) use ( $engine, $room, $profile, &$read_cursor, &$request_b, &$service_us, &$followups, $count_verdicts, $track_memory, &$ingest_peak ): void {
 				$followup = $profile->followup_request( $client, $response );
 				if ( null === $followup ) {
 					return;
@@ -143,9 +143,9 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 					$ingest_peak = max( (int) $ingest_peak, memory_get_peak_usage() - $mem_before );
 				}
 				if ( ! is_wp_error( $result ) ) {
-					self::assert_disposition_cardinality( $result, $followup, 'follow-up ingest' );
+					self::assert_verdict_cardinality( $result, $followup, 'follow-up ingest' );
 					++$followups;
-					$count_dispositions( $result );
+					$count_verdicts( $result );
 				}
 				$profile->record_followup_result( $client, $result );
 			};
@@ -198,13 +198,13 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 					}
 
 					// The quality ledger (the positional
-					// record_disposition() mapping below) rests on one
+					// record_verdict() mapping below) rests on one
 					// update per edit that is sent now; a profile that breaks
 					// that shape must abort before producing numbers.
 					if ( 1 !== count( $updates ) ) {
 						throw new RuntimeException(
 							sprintf(
-								'Benchmark aborted (ingest authoring): profile "%s" authored %d update(s) for one workload edit. The runner submits exactly one update per edit and maps its disposition back to that edit; any other shape would corrupt the per-edit bookkeeping, so no numbers are reported.',
+								'Benchmark aborted (ingest authoring): profile "%s" authored %d update(s) for one workload edit. The runner submits exactly one update per edit and maps its verdict back to that edit; any other shape would corrupt the per-edit bookkeeping, so no numbers are reported.',
 								$profile->name(),
 								count( $updates )
 							)
@@ -218,7 +218,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 						memory_reset_peak_usage();
 						$mem_before = memory_get_usage();
 					}
-					// hrtime: monotonic, ns resolution — microtime() is neither,
+					// hrtime: monotonic, ns decision — microtime() is neither,
 					// and a relay's per-request cost sits near µs scale.
 					$start        = hrtime( true );
 					$result       = $engine->handle_updates( $room, $client, $read_cursor[ $client ], $updates, array() );
@@ -236,14 +236,14 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 						continue;
 					}
 
-					self::assert_disposition_cardinality( $result, $updates, 'ingest' );
-					$count_dispositions( $result );
-					foreach ( (array) ( $result['dispositions'] ?? array() ) as $disposition ) {
+					self::assert_verdict_cardinality( $result, $updates, 'ingest' );
+					$count_verdicts( $result );
+					foreach ( (array) ( $result['verdicts'] ?? array() ) as $verdict ) {
 						// Each request carries exactly one update (the
 						// cardinality assert above enforces the match), so
-						// this disposition settles the edit just submitted;
+						// this verdict settles the edit just submitted;
 						// the profile tracks its oracle expectations from it.
-						$profile->record_disposition( $client, $edit, $disposition );
+						$profile->record_verdict( $client, $edit, $verdict );
 					}
 				}
 
@@ -409,9 +409,9 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 					'observable'           => $observable,
 					'converged'            => $converged,
 					'convergence_failures' => array_slice( (array) $convergence_failures, 0, 5 ),
-					'dispositions'         => $dispositions,
+					'verdicts'             => $verdicts,
 					'escalation_rate'      => $total_edits > 0
-						? round( $dispositions['escalated'] / $total_edits, 4 )
+						? round( $verdicts['held'] / $total_edits, 4 )
 						: 0.0,
 					'lost_work'            => count( $lost_work ),
 					'lost_detail'          => array_slice( $lost_work, 0, 5 ),
@@ -420,19 +420,19 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 		}
 
 		/**
-		 * Fails the run when an ingest result's disposition count does not
+		 * Fails the run when an ingest result's verdict count does not
 		 * match the submitted updates.
 		 *
-		 * The runner and each profile's record_disposition() bookkeeping map
-		 * dispositions to submitted edits one-to-one. The three shipped
+		 * The runner and each profile's record_verdict() bookkeeping map
+		 * verdicts to submitted edits one-to-one. The three shipped
 		 * profiles submit one update per request and the shipped engines
-		 * answer one disposition per update, but the harness invites
+		 * answer one verdict per update, but the harness invites
 		 * third-party engines via the wp_rtc_bench_authoring_profiles
-		 * filter, and an engine that answered an extra ack/echo disposition
+		 * filter, and an engine that answered an extra ack/echo verdict
 		 * (or coalesced several) would silently corrupt the quality oracle.
 		 * In the harness's report-honestly spirit, abort loudly instead of
-		 * producing numbers. A null (or absent) dispositions entry is the
-		 * engine SPI's "this engine produces no dispositions" answer: the
+		 * producing numbers. A null (or absent) verdicts entry is the
+		 * engine SPI's "this engine produces no verdicts" answer: the
 		 * mapping loops skip it entirely, so there is nothing to corrupt and
 		 * nothing to assert.
 		 *
@@ -441,20 +441,20 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 		 * @param array  $result  Non-error handle_updates() result.
 		 * @param array  $updates The updates payload that was submitted.
 		 * @param string $where   Ingest-path label for the failure message.
-		 * @throws RuntimeException On a disposition/update count mismatch.
+		 * @throws RuntimeException On a verdict/update count mismatch.
 		 */
-		public static function assert_disposition_cardinality( array $result, array $updates, string $where ): void {
-			if ( ! isset( $result['dispositions'] ) ) {
+		public static function assert_verdict_cardinality( array $result, array $updates, string $where ): void {
+			if ( ! isset( $result['verdicts'] ) ) {
 				return;
 			}
 
-			$got      = count( (array) $result['dispositions'] );
+			$got      = count( (array) $result['verdicts'] );
 			$expected = count( $updates );
 
 			if ( $got !== $expected ) {
 				throw new RuntimeException(
 					sprintf(
-						'Benchmark aborted (%s): the engine answered %d disposition(s) for %d submitted update(s). The harness maps dispositions to edits one-to-one, so a mismatch would corrupt the quality bookkeeping; no numbers are reported.',
+						'Benchmark aborted (%s): the engine answered %d verdict(s) for %d submitted update(s). The harness maps verdicts to edits one-to-one, so a mismatch would corrupt the quality bookkeeping; no numbers are reported.',
 						$where,
 						$got,
 						$expected

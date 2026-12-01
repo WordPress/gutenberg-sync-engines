@@ -15,9 +15,9 @@ let nextId;
 beforeEach( () => {
 	nextId = 0;
 } );
-const intent = ( type, payload, actorId = 'alice', baseSeq = 0 ) =>
+const intent = ( type, payload, authorTabId = 'alice', baseSeq = 0 ) =>
 	createIntent( type, payload, {
-		actorId,
+		authorTabId,
 		baseSeq,
 		intentId: `edit-${ nextId++ }`,
 	} );
@@ -139,7 +139,7 @@ test( 'a conflict in the second slice holds back the whole deletion', () => {
 		'bob'
 	);
 	expect( serverIngestBatch( server, [ edit ] )[ 0 ] ).toEqual( {
-		status: 'escalated',
+		status: 'held',
 		reason: 'concurrent-insert-in-range',
 	} );
 	expect( text( server ) ).toEqual( [ 'Hello', ' PEERworld' ] );
@@ -229,7 +229,7 @@ test.each( [ 'remove_block', 'replace_attr_content' ] )(
 				{
 					syncId: 'q',
 					...( type === 'replace_attr_content'
-						? { newText: 'unrelated', observedVersion: 0 }
+						? { newText: 'unrelated', seenVersion: 0 }
 						: {} ),
 				},
 				'carol',
@@ -238,7 +238,7 @@ test.each( [ 'remove_block', 'replace_attr_content' ] )(
 		] );
 		const edit = format();
 		expect( serverIngestBatch( server, [ edit ] )[ 0 ].status ).toBe(
-			'escalated'
+			'held'
 		);
 		expect(
 			getBlock( head( server ), 'p' ).fields.content.formats
@@ -258,7 +258,7 @@ test( 'replacement across a split still needs review', () => {
 				'bob'
 			),
 		] )[ 0 ]
-	).toEqual( { status: 'escalated', reason: 'range-crosses-split' } );
+	).toEqual( { status: 'held', reason: 'range-crosses-split' } );
 	expect( text( server ) ).toEqual( [ 'Hello', ' world' ] );
 } );
 
@@ -290,7 +290,7 @@ test( 'one accepted row holds a deletion across a split as two parts', () => {
 	expect( accepted.intentId ).toBe( edit.intentId );
 	// The payload stays as the author made it.
 	expect( accepted.payload ).toEqual( edit.payload );
-	expect( accepted.textSlices ).toEqual( [
+	expect( accepted.payloadParts ).toEqual( [
 		{ syncId: 'p', field: 'content', ops: textOps( 3, 2, '' ) },
 		{ syncId: 'q', field: 'content', ops: textOps( 0, 3, '' ) },
 	] );
@@ -341,7 +341,9 @@ test( 'checkpoint replay keeps slices without changing the document format', () 
 	const restored = createServer( checkpoint, 1 );
 	restored.log = JSON.parse( JSON.stringify( server.log.slice( 1 ) ) );
 	expect( head( restored ) ).toEqual( head( server ) );
-	expect( JSON.stringify( head( restored ) ) ).not.toContain( 'textSlices' );
+	expect( JSON.stringify( head( restored ) ) ).not.toContain(
+		'payloadParts'
+	);
 } );
 
 test( 'nested named fields keep Unicode positions and leave other fields alone', () => {

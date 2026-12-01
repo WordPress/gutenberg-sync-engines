@@ -107,7 +107,7 @@ if ( ! class_exists( 'WP_RTC_Post_Genesis_Props' ) ) {
 			 * appends IDs in click order while REST serializes name order —
 			 * so both the client and genesis normalize to one order and
 			 * compare order-insensitively; without that, the same set read
-			 * as a change and escalated spurious property conflicts.
+			 * as a change and held spurious property conflicts.
 			 */
 			$taxonomies = get_object_taxonomies( $post->post_type, 'objects' );
 			foreach ( $taxonomies as $taxonomy ) {

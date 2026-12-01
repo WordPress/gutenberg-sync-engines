@@ -1356,10 +1356,10 @@ describe( 'provider: an edit the server refuses because its history is gone', ()
 
 		const first = JSON.parse( sent[ 0 ] );
 
-		session.receiveDispositions?.( [
+		session.receiveVerdicts?.( [
 			{
 				intentId: first.intentId,
-				status: 'voided',
+				status: 'discarded',
 				reason: 'stale-base',
 			},
 		] );
@@ -1410,10 +1410,10 @@ describe( 'provider: an edit the server refuses because its history is gone', ()
 				} ),
 			},
 		] );
-		session.receiveDispositions?.( [
+		session.receiveVerdicts?.( [
 			{
 				intentId: first.intentId,
-				status: 'voided',
+				status: 'discarded',
 				reason: 'stale-base',
 			},
 		] );

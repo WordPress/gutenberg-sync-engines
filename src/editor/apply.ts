@@ -6,7 +6,7 @@ import {
 	isValid as isValidOps,
 	movePosition,
 } from '../engines/intent-log/text-ops.js';
-import { textSliceIntents } from '../engines/intent-log/text-slices.js';
+import { payloadPartIntents } from '../engines/intent-log/text-slices.js';
 import type {
 	EngineBlock,
 	EngineDocument,
@@ -236,9 +236,9 @@ function movePlace(
 	row: IntentEnvelope,
 	stayBefore: boolean
 ): TextPlace {
-	if ( row.textSlices ) {
+	if ( row.payloadParts ) {
 		// One part per block and field. At most one touches the place.
-		return textSliceIntents( row ).reduce(
+		return payloadPartIntents( row ).reduce(
 			( moved, part ) => movePlace( moved, part, stayBefore ),
 			place
 		);

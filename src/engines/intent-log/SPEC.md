@@ -74,22 +74,22 @@ merge keeps the survivor's ID.
 
 ```
 { intentId,   // client-minted UUID — idempotency key, server dedupes
-  actorId,    // server-verified at ingest; NEVER trusted from the client
+  authorTabId,    // server-verified at ingest; NEVER trusted from the client
   baseSeq,    // log position the client had observed when authoring
-  txnId?,     // atomic group: applies or escalates as a unit
+  txnId?,     // atomic group: applies or holds as a unit
   type, payload }
 ```
 
-On the wire a tab leaves out what the server fills in: `actorId` always,
+On the wire a tab leaves out what the server fills in: `authorTabId` always,
 `txnId` when it is null, and `baseSeq` on an edit whose `baseSeq` equals the
 one of the edit before it in the same request (`docs/protocol.md`, "What a
 tab leaves out"). The core and the stored rows always hold the full envelope.
 
-Attribution model: `actorId` is a server-side fact about log rows (stamped
+Attribution model: `authorTabId` is a server-side fact about log rows (stamped
 from the authenticated request), never stored in document content, and is the
 only attribution usable for authorization. An optional advisory
 `onBehalfOf` descriptor may be displayed but never trusted. On proposal
-acceptance, applied intents preserve the original author's `actorId`; the
+acceptance, applied intents preserve the original author's `authorTabId`; the
 acceptance is a separately attributed event (dual attribution: suggested by X,
 accepted by Y). Capability checks bind to the accepter and to exactly the
 reviewed (hash-pinned) intents.
@@ -103,17 +103,17 @@ groups via `txnId`.
 
 Map family:
 
-- `set_attr { syncId, key, value, observedVersion }`
-- `remove_attr { syncId, key, observedVersion }`
+- `set_attr { syncId, key, value, seenVersion }`
+- `remove_attr { syncId, key, seenVersion }`
 
 Entity family (document-level properties — title, excerpt, … — as per-name
 registers on the document itself, the entity analog of the block attr map;
 carried as `props`/`propVersions` on the document, present only once
 written so pre-entity documents canonicalize unchanged):
 
-- `set_property { name, value, observedVersion }`
+- `set_property { name, value, seenVersion }`
 
-Concurrent writes to the SAME property escalate (`property-conflict`, the
+Concurrent writes to the SAME property hold (`property-conflict`, the
 rule-3 analog); different properties, and property-vs-block edits, always
 merge clean. Whole-value registers, not text merging: entity properties are
 short scalars where "review the loser" beats character interleaving.
@@ -150,7 +150,7 @@ adjusted around someone's insert in the middle of a deleted range becomes
 two deletes with a kept stretch between them.
 
 Steps that do not fit the text they meet change nothing, and the edit is
-voided: `out-of-range` when they reach past the end, `splits-character`
+discarded: `out-of-range` when they reach past the end, `splits-character`
 when a cut falls inside one character that takes two units (an emoji). The
 PHP library throws for such a cut where JavaScript does not, so both sides
 refuse it before the library sees it (`misfit`).
@@ -161,7 +161,7 @@ as they always did: text that replaces the end of a bold word is not bold.
 Coarse family (server-agent decomposer fallback; escalation storm by design —
 its measured cost enforces decomposer granularity):
 
-- `replace_attr_content { syncId, field, newText, observedVersion }`
+- `replace_attr_content { syncId, field, newText, seenVersion }`
 
 ### The field dimension
 
@@ -181,14 +181,14 @@ always carries it explicitly). Consequences:
   untouched.
 - **Merge** joins only the named field; the absorbed block's other fields
   are dropped (matches editor merge semantics — merging into a paragraph
-  discards a citation). A concurrent edit to a dropped field escalates
+  discards a citation). A concurrent edit to a dropped field holds
   (`merge-dropped-field`), so the drop can never silently swallow another
   actor's work.
 - The capture layer derives `field` from the rich-text attribute key it is
   diffing (see INTEGRATION.md).
 
 Proposal-lane operations (propose/accept/reject) are NOT document intents;
-a proposal is a parked bundle of the above plus review state.
+a proposal is a held bundle of the above plus review state.
 
 ## Combining two edits (`adjustPair`)
 
@@ -253,7 +253,7 @@ sent. The two agree by construction, and the simulator checks the forecast
 against the decision on every send. The PHP twin must mirror exactly this
 function.
 
-Settlement positions (`atSeq`): every set-aside edit carries the log index
+Settlement positions (`clashSeq`): every set-aside edit carries the log index
 of the row that settled it. A unit (edits sharing a `txnId`) settles at the
 EARLIEST trigger among its members, and its walk is undone: their rows stay
 as they were before the unit.
@@ -280,13 +280,13 @@ document), and `outbox` (every edit the server has not answered).
 
   ```js
   { type: 'edit_text', payload: { … }, baseSeq: 41,
-    setAside: { reason: 'position-in-deleted-range', atSeq: 41 } }
+    heldByTab: { reason: 'position-in-deleted-range', clashSeq: 41 } }
   ```
 
   The server stores such an edit as a review item and does not combine it
-  (`isValidSetAside` checks the mark). A tab can only use the mark to keep
+  (`isValidHeldByTab` checks the mark). A tab can only use the mark to keep
   its own edit out of the document. The same mark, with the reason
-  `dependent-on-escalated`, covers typing that continues on top of a
+  `dependent-on-held`, covers typing that continues on top of a
   set-aside edit while the editor still shows it.
 - **An editor that is behind.** `unshown` holds the rows the editor has not
   shown yet, each as it applies on top of what the editor shows. An edit
@@ -306,7 +306,7 @@ made on top of the script's own earlier edits.
 
 ## Escalation rules (complete list)
 
-An intent escalates to the proposal lane iff:
+An intent holds to the proposal lane iff:
 
 1. `target-deleted` — its target block (or required ancestor) was deleted by
    another actor.
@@ -335,13 +335,13 @@ An intent escalates to the proposal lane iff:
 
    The library could merge more of these rows. Loosening the rule is a
    change to `overlaps` and its tests, in both languages.
-3. `attr-conflict` — it is a map write whose `observedVersion` lost the
+3. `attr-conflict` — it is a map write whose `seenVersion` lost the
    versioned-register race on the same key to another actor.
    `property-conflict` is the entity analog: a `set_property` racing another
    actor's write to the same property name.
-4. It shares a `txnId` with an intent that escalated (settled as a unit at
+4. It shares a `txnId` with an intent that held (settled as a unit at
    the earliest member trigger).
-5. `dependent-on-escalated` — it follows one of its author's set-aside
+5. `dependent-on-held` — it follows one of its author's set-aside
    edits: it reads a field that edit wrote, or needs a block that edit
    created. It was made on text the document does not have. Decided inside
    one batch by the server, and by the author's tab for an edit it has not
@@ -351,19 +351,19 @@ Everything else auto-merges. Formats avoid POSITIONAL escalation (a format
 range crossing a concurrent split follows both halves; a format made on top
 of a set-aside edit may land a little off — cosmetic, recoverable), but a
 format over content a concurrent whole-field rewrite replaced still
-escalates with that reason — the content under the range is gone, not
+holds with that reason — the content under the range is gone, not
 merely shifted. Moves never conflict with content edits (identity
-addressing). Idempotent convergence voids rather than escalating: deleting
+addressing). Idempotent convergence discards rather than escalating: deleting
 the same content twice (`already-deleted`), removing an already-removed
 block (`already-removed`), and merging an already-merged pair
-(`already-merged`) are clean voids, not conflicts. A concurrent merge of a
+(`already-merged`) are clean discards, not conflicts. A concurrent merge of a
 block into a DIFFERENT survivor, or any other identity-addressed intent on a
-merge-absorbed block, escalates (`target-deleted`): the absorption must
+merge-absorbed block, holds (`target-deleted`): the absorption must
 never silently swallow another actor's work. A merge onto a block whose
 field someone split in the meantime joins the text onto the new block,
 where the end of that text now is.
 
-`ESCALATION_REASONS` in `rebase.js` is the closed set of reasons; the
+`HOLD_REASONS` in `rebase.js` is the closed set of reasons; the
 escalation-soundness oracle rejects anything else.
 
 ## Server policy escalations (outside the planner)
@@ -388,14 +388,14 @@ safe. The soundness of attr judgment RESTS on attrs being register
 writes: every `set_attr` carries the complete new value, so a protected
 value cannot be composed from individually-benign edits (a benign
 "[script]…" attr later bracket-swapped to "<script>…" is judged — and
-parked — on the swap's full bytes). If attr strings ever gain a delta
+held — on the swap's full bytes). If attr strings ever gain a delta
 lane, each delta must be judged against the RESULTING value, not the
-delta's own bytes. The parked proposal
-uses the ordinary proposal row shape, so replay, retention, resolution, and
+delta's own bytes. The held proposal
+uses the ordinary proposal row shape, so replay, retention, decision, and
 review UI apply unchanged — and a restore re-authors the content as new
 intents under the RESTORER's capability, which is what makes restore-by-a-
 privileged-reviewer an approval and restore-by-anyone-else a safe no-op
-(it simply re-escalates).
+(it simply re-holds).
 
 Relatedly (validity, not capability): block type names materialize into
 comment delimiters unescaped, so `is_valid_payload` rejects names outside
@@ -403,11 +403,11 @@ the block-name grammar (`namespace/name`, lowercase alphanumeric-dash) for
 every user — a crafted name could close the comment and inject markup.
 
 Invalid rows settle PER-INTENT: an intent failing envelope or payload
-validation voids with reason `invalid-payload` (rows without even a
+validation discards with reason `invalid-payload` (rows without even a
 recoverable intentId are dropped), never a request-level 400 — one bad row
 (a client bug or a hostile crafted row) must not starve the batch's valid
 edits or wedge the author's outbox in a permanent retry loop. Malformed
-resolutions and server-emitted update types from clients remain 400s.
+decisions and server-emitted update types from clients remain 400s.
 
 ## Validation oracles
 
@@ -423,13 +423,13 @@ is behind the rows its tab has received, and emoji in the text.
 - **Prediction parity**: for every group a tab sends, the tab's forecast
   for each edit — computed by running the shared planner over its own log
   copy, once it holds the rows the server held when it decided — exactly
-  equals the server's disposition (status and reason). This makes the
+  equals the server's verdict (status and reason). This makes the
   convergence oracle non-tautological.
 - **Intent accounting** ("never lose work", mechanical): every authored
-  intent has exactly one terminal disposition — applied, escalated (present
-  in proposal lane), or voided (recorded reason). An edit that came to
+  intent has exactly one terminal verdict — applied, held (present
+  in proposal lane), or discarded (recorded reason). An edit that came to
   nothing in its own tab before it was sent (it removed text someone else
-  had removed) is voided there. No disposition = failure.
+  had removed) is discarded there. No verdict = failure.
 - **Effect verification**: for every applied log entry, the documented
   effect of its (transformed) payload is visible in the document at its log
   position (`verifyEffect` in `tests/js/engines/intent-log/simulator.js`) — "applied" means
@@ -437,11 +437,11 @@ is behind the rows its tab has received, and emoji in the text.
 - **Escalation soundness**: every proposal's reason is in the documented
   rule set and every proposal is attributed to its author.
 - **Idempotency**: randomly redelivered batches change neither the log, the
-  proposals, nor any disposition.
+  proposals, nor any verdict.
 - **Determinism**: same seed → identical final state; same log → same
   document on every replay.
 - **Attribution preservation**: every applied intent retains its authoring
-  `actorId` through rebase; escalated proposals are attributed to their
+  `authorTabId` through rebase; held proposals are attributed to their
   author. (Blame-fold oracle across split/merge provenance: follow-up.)
 
 Beyond the simulator, `tests/js/engines/intent-log/merge-matrix.test.js`
@@ -453,9 +453,9 @@ exact merge semantics for the cases a human would reason about.
 ## Measured escalation profile
 
 The reference sweep (60 seeds × 400 steps × 3 clients, ~20k intents) lands
-at ≈62% applied / ≈37% escalated. With the rough parts of the schedule
+at ≈62% applied / ≈37% held. With the rough parts of the schedule
 left out (`calm`: answers at once, no partial deliveries, no behind editor)
-it is ≈67% / ≈32%. About half the escalations are `dependent-on-escalated`:
+it is ≈67% / ≈32%. About half the escalations are `dependent-on-held`:
 the simulator keeps editing a conflicted block while offline, and each
 subsequent same-block edit rides its predecessor into review. The roots are
 a server agent that overwrites whole fields, removed blocks, and settings
@@ -478,7 +478,7 @@ keystroke goes to review, and every letter lands in place.
 - A few rare chains of merges and splits by several people at once still
   leave an edit that the document cannot take (`missing-target`,
   `out-of-range`): about one edit in ten thousand in the adversarial
-  sweep. Such an edit is voided, not misplaced.
+  sweep. Such an edit is discarded, not misplaced.
 - Code-unit convention: PINNED as UTF-16 code units in both languages. JS
   strings are UTF-16 natively; the PHP twin counts and slices with the
   Delta port's UTF-16 helpers, and the frozen vectors carry multibyte BMP
@@ -517,10 +517,10 @@ For the supported history window, persistent instance metadata adds no needed
 position information: the log already supplies it. We therefore keep the
 document format unchanged. Longer offline recovery would need a new design.
 
-Accepted `format_text` and `edit_text` rows may carry `textSlices`, an array
+Accepted `format_text` and `edit_text` rows may carry `payloadParts`, an array
 of full payloads, one part per block and field. The outer payload stays as
 it was before the edit was first divided; only the parts drive replay.
-There is one envelope, ID, attribution, disposition, and cancellation.
+There is one envelope, ID, attribution, verdict, and cancellation.
 Clients cannot submit this server-generated field. Each part touches its
 own field, so the order of the parts does not change the result. When a
 later merge brings two parts of a text edit into one field, they become
@@ -533,7 +533,7 @@ existing concurrent-insertion conflict rule. Replacement across a split still
 requires review. Format boundary extension is unchanged. Undo expands one
 accepted row into one atomic transaction of ordinary inverse edits.
 
-Protocol 2 can replay protocol 1 documents and rows, which have no textSlices.
+Protocol 2 can replay protocol 1 documents and rows, which have no payloadParts.
 Protocol 1 clients must be refused before receiving protocol 2 rows. No room
 reset or document migration is needed. Slices live only in retained operations;
 checkpoints contain ordinary text and formats. The existing history floor and

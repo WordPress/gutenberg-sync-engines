@@ -12,7 +12,7 @@
  * for blocks, settings and post fields are written out here.
  *
  * Escalation implements the decided offline policy — never lose work, merge
- * what's clean, review what isn't. An escalated intent is not an error; it
+ * what's clean, review what isn't. An held intent is not an error; it
  * is routed to the proposal lane, attributed to its author, for human
  * review.
  */
@@ -30,12 +30,12 @@ import {
 	shift,
 	splitAt,
 } from './text-ops.js';
-import { fromParts, textSliceIntents } from './text-slices.js';
+import { fromParts, payloadPartIntents } from './text-slices.js';
 
 /** @typedef {import('./engine-types').EngineDocument} EngineDocument */
 /** @typedef {(seq: number) => EngineDocument} DocumentLookup */
 /** @typedef {import('./engine-types').IntentEnvelope} IntentEnvelope */
-/** @typedef {import('./engine-types').IntentDisposition} IntentDisposition */
+/** @typedef {import('./engine-types').IntentVerdict} IntentVerdict */
 /** @typedef {import('./engine-types').IntentProposal} IntentProposal */
 /** @typedef {import('./engine-types').PlanRow} PlanRow */
 /** @typedef {import('./engine-types').LogReplica} LogReplica */
@@ -60,20 +60,20 @@ import { fromParts, textSliceIntents } from './text-slices.js';
 /**
  * Outcome of transforming an intent over priors: clean (with the transformed
  * intent), or set aside. Non-clean outcomes of rebaseIntent/planBatch also
- * carry `atSeq`, the absolute log index of the prior that settled them.
+ * carry `clashSeq`, the absolute log index of the prior that settled them.
  *
  * @typedef {Object} CleanOutcome
- * @property {'clean'}   outcome  Outcome.
- * @property {Intent}    intent   The intent, transformed over the priors.
- * @property {undefined} [reason] Never set.
- * @property {undefined} [atSeq]  Never set.
+ * @property {'clean'}   outcome    Outcome.
+ * @property {Intent}    intent     The intent, transformed over the priors.
+ * @property {undefined} [reason]   Never set.
+ * @property {undefined} [clashSeq] Never set.
  */
 
 /**
  * @typedef {Object} TransformSettled
- * @property {'escalate'|'void'} outcome Outcome.
- * @property {Intent}            intent  The intent as transformed so far.
- * @property {string}            reason  Escalation or void reason.
+ * @property {'hold'|'void'} outcome Outcome.
+ * @property {Intent}        intent  The intent as transformed so far.
+ * @property {string}        reason  Escalation or void reason.
  */
 
 /**
@@ -81,23 +81,23 @@ import { fromParts, textSliceIntents } from './text-slices.js';
  */
 
 /**
- * @typedef {Object} EscalateOutcome
- * @property {'escalate'} outcome Outcome.
- * @property {Intent}     intent  The intent as transformed so far.
- * @property {string}     reason  Escalation reason (ESCALATION_REASONS).
- * @property {number}     atSeq   Log index of the settling prior.
+ * @typedef {Object} HoldOutcome
+ * @property {'hold'} outcome  Outcome.
+ * @property {Intent} intent   The intent as transformed so far.
+ * @property {string} reason   Escalation reason (HOLD_REASONS).
+ * @property {number} clashSeq Log index of the settling prior.
  */
 
 /**
- * @typedef {Object} VoidOutcome
- * @property {'void'} outcome Outcome.
- * @property {Intent} intent  The intent as transformed so far.
- * @property {string} reason  Void reason.
- * @property {number} atSeq   Log index of the settling prior.
+ * @typedef {Object} DiscardOutcome
+ * @property {'void'} outcome  Outcome.
+ * @property {Intent} intent   The intent as transformed so far.
+ * @property {string} reason   Void reason.
+ * @property {number} clashSeq Log index of the settling prior.
  */
 
 /**
- * @typedef {CleanOutcome|EscalateOutcome|VoidOutcome} RebaseOutcome
+ * @typedef {CleanOutcome|HoldOutcome|DiscardOutcome} RebaseOutcome
  */
 
 /**
@@ -125,10 +125,10 @@ const clean = ( intent ) => ( { outcome: 'clean', intent } );
 /**
  * @param {Intent} intent Intent.
  * @param {string} reason Escalation reason.
- * @return {TransformSettled} Escalate outcome.
+ * @return {TransformSettled} Hold outcome.
  */
-const escalate = ( intent, reason ) => ( {
-	outcome: 'escalate',
+const hold = ( intent, reason ) => ( {
+	outcome: 'hold',
 	intent,
 	reason,
 } );
@@ -137,17 +137,17 @@ const escalate = ( intent, reason ) => ( {
  * @param {string} reason Void reason.
  * @return {TransformSettled} Void outcome.
  */
-const voidOut = ( intent, reason ) => ( {
+const discard = ( intent, reason ) => ( {
 	outcome: 'void',
 	intent,
 	reason,
 } );
 
 /**
- * Every reason an intent can escalate. The escalation-soundness oracle
+ * Every reason an intent can hold. The escalation-soundness oracle
  * rejects any proposal whose reason is not in this set.
  */
-export const ESCALATION_REASONS = new Set( [
+export const HOLD_REASONS = new Set( [
 	'target-deleted', // Rule 1.
 	'range-crosses-split', // Rule 2 (replacement placement needs review).
 	'concurrent-insert-in-range', // Rule 2.
@@ -157,15 +157,15 @@ export const ESCALATION_REASONS = new Set( [
 	'merge-dropped-field', // Rule 2 (merge drops the absorbed block's other fields).
 	'attr-conflict', // Rule 3.
 	'property-conflict', // Rule 3 (entity property register analog).
-	'dependent-on-escalated', // Follows one of the author's set-aside edits.
+	'dependent-on-held', // Follows one of the author's set-aside edits.
 ] );
 
 /**
  * The reasons a tab may give when it sets aside one of its own unsent
- * edits (see SetAsideMark): the clashes adjustPair finds, and following
+ * edits (see HeldByTabMark): the clashes adjustPair finds, and following
  * an edit that was set aside.
  */
-export const SET_ASIDE_MARK_REASONS = ESCALATION_REASONS;
+export const HELD_BY_TAB_REASONS = HOLD_REASONS;
 
 /**
  * Block ids that must survive for the intent to remain applicable
@@ -175,8 +175,8 @@ export const SET_ASIDE_MARK_REASONS = ESCALATION_REASONS;
  * @return {string[]} Required block ids.
  */
 function requiredTargets( intent ) {
-	if ( intent.textSlices ) {
-		return textSliceIntents( intent ).flatMap( requiredTargets );
+	if ( intent.payloadParts ) {
+		return payloadPartIntents( intent ).flatMap( requiredTargets );
 	}
 	const { type, payload } = intent;
 	switch ( type ) {
@@ -246,8 +246,8 @@ export function frameKeysOverlap( a, b ) {
  * @return {string[]} Frame keys the payload depends on.
  */
 export function frameReadTargets( intent ) {
-	if ( intent.textSlices ) {
-		return textSliceIntents( intent ).flatMap( frameReadTargets );
+	if ( intent.payloadParts ) {
+		return payloadPartIntents( intent ).flatMap( frameReadTargets );
 	}
 	const { type, payload } = intent;
 	switch ( type ) {
@@ -275,8 +275,8 @@ export function frameReadTargets( intent ) {
  * @return {string[]} Frame keys the intent changes.
  */
 export function frameWriteTargets( intent ) {
-	if ( intent.textSlices ) {
-		return textSliceIntents( intent ).flatMap( frameWriteTargets );
+	if ( intent.payloadParts ) {
+		return payloadPartIntents( intent ).flatMap( frameWriteTargets );
 	}
 	const { type, payload } = intent;
 	switch ( type ) {
@@ -512,7 +512,7 @@ function landedText( merge ) {
  * @param {DocumentGetter} getDoc The document just before theirs applied
  *                                (for subtree checks).
  * @param {boolean}        force  See adjustPair.
- * @return {TransformResult} { outcome: 'clean'|'escalate'|'void', intent,
+ * @return {TransformResult} { outcome: 'clean'|'hold'|'void', intent,
  *                           reason? }.
  */
 function mineAfter( mine, theirs, getDoc, force ) {
@@ -531,9 +531,9 @@ function mineAfter( mine, theirs, getDoc, force ) {
 						type === IntentTypes.REMOVE_BLOCK &&
 						id === payload.syncId
 					) {
-						return voidOut( mine, 'already-removed' );
+						return discard( mine, 'already-removed' );
 					}
-					return escalate( mine, 'target-deleted' );
+					return hold( mine, 'target-deleted' );
 				}
 			}
 			return clean( mine );
@@ -571,11 +571,11 @@ function mineAfter( mine, theirs, getDoc, force ) {
 				const moved = splitTextEdit( mine, cut, other.newSyncId, true );
 				if ( moved.crosses ) {
 					// Where a rewrite across a split belongs needs review.
-					return escalate( mine, 'range-crosses-split' );
+					return hold( mine, 'range-crosses-split' );
 				}
 				return moved.intent
 					? clean( moved.intent )
-					: voidOut( mine, 'already-deleted' );
+					: discard( mine, 'already-deleted' );
 			}
 			return clean( splitFormatRange( mine, cut, other.newSyncId ) );
 		}
@@ -587,18 +587,18 @@ function mineAfter( mine, theirs, getDoc, force ) {
 				 * identity-addressed intents on it — attr writes, moves,
 				 * transforms, inserts anchored under it — reference
 				 * structure the log dropped. Mirroring the remove_block
-				 * case, they escalate rather than silently void at apply
+				 * case, they hold rather than silently void at apply
 				 * time: the drop must never swallow another actor's work.
 				 * The one idempotent case: a concurrent merge of the SAME
 				 * pair already achieved this intent's effect — nothing was
-				 * lost, so it voids.
+				 * lost, so it discards.
 				 */
 				if (
 					type === IntentTypes.MERGE_BLOCKS &&
 					payload.absorbedId === other.absorbedId &&
 					payload.survivorId === other.survivorId
 				) {
-					return voidOut( mine, 'already-merged' );
+					return discard( mine, 'already-merged' );
 				}
 				const absorbedLocation = locateBlock(
 					getDoc(),
@@ -607,7 +607,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 				if ( absorbedLocation ) {
 					for ( const id of requiredTargets( mine ) ) {
 						if ( subtreeContains( absorbedLocation.block, id ) ) {
-							return escalate( mine, 'target-deleted' );
+							return hold( mine, 'target-deleted' );
 						}
 					}
 				}
@@ -641,7 +641,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 							? null
 							: overlaps( payload.ops, landed );
 						if ( reason ) {
-							return escalate( mine, reason );
+							return hold( mine, reason );
 						}
 						return clean(
 							withPayload( mine, {
@@ -673,7 +673,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 				type === IntentTypes.REPLACE_ATTR_CONTENT ||
 				payload.field !== other.field
 			) {
-				return escalate( mine, 'merge-dropped-field' );
+				return hold( mine, 'merge-dropped-field' );
 			}
 			// The merged field follows the content across the join.
 			const join = other.joinOffset;
@@ -721,21 +721,21 @@ function mineAfter( mine, theirs, getDoc, force ) {
 					? null
 					: overlaps( payload.ops, other.ops );
 				if ( reason ) {
-					return escalate( mine, reason );
+					return hold( mine, reason );
 				}
 				// Two inserts at one place keep the order the server
 				// accepted them in: theirs first.
 				const ops = adjust( payload.ops, other.ops, true );
 				return ops.length > 0
 					? clean( withPayload( mine, { ops } ) )
-					: voidOut( mine, 'already-deleted' );
+					: discard( mine, 'already-deleted' );
 			}
 			if ( type === IntentTypes.SPLIT_BLOCK ) {
 				if (
 					! force &&
 					isInsideRemoved( other.ops, payload.offset )
 				) {
-					return escalate( mine, 'position-in-deleted-range' );
+					return hold( mine, 'position-in-deleted-range' );
 				}
 				return clean(
 					withPayload( mine, {
@@ -744,21 +744,21 @@ function mineAfter( mine, theirs, getDoc, force ) {
 				);
 			}
 			const moved = moveFormatRange( mine, other.ops );
-			return moved ? clean( moved ) : voidOut( mine, 'already-deleted' );
+			return moved ? clean( moved ) : discard( mine, 'already-deleted' );
 		}
 
 		case IntentTypes.REPLACE_ATTR_CONTENT: {
 			// Field-scoped: a wholesale rewrite of one field leaves
 			// concurrent edits to the block's other fields untouched.
 			if ( targetsTextOf( mine, other.syncId, other.field ) ) {
-				return escalate( mine, 'content-replaced' );
+				return hold( mine, 'content-replaced' );
 			}
 			if (
 				type === IntentTypes.REPLACE_ATTR_CONTENT &&
 				payload.syncId === other.syncId &&
 				payload.field === other.field
 			) {
-				return escalate( mine, 'content-replaced' );
+				return hold( mine, 'content-replaced' );
 			}
 			if ( joinsOnto( mine, other.syncId, other.field ) ) {
 				return clean(
@@ -780,7 +780,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 			) {
 				// Escalation rule 3: the per-key register saw a write this
 				// intent did not observe.
-				return escalate( mine, 'attr-conflict' );
+				return hold( mine, 'attr-conflict' );
 			}
 			return clean( mine );
 		}
@@ -792,7 +792,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 			) {
 				// Escalation rule 3, entity analog: the per-property register
 				// saw a write this intent did not observe.
-				return escalate( mine, 'property-conflict' );
+				return hold( mine, 'property-conflict' );
 			}
 			return clean( mine );
 		}
@@ -818,7 +818,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 function standIn( theirs, type, payload ) {
 	const {
 		absorbedLength: _length,
-		textSlices: _slices,
+		payloadParts: _slices,
 		...envelope
 	} = theirs;
 	return { ...envelope, type, payload };
@@ -1148,8 +1148,8 @@ function combineParts( intent, parts, cause ) {
  * @return {PairResult} My edit after theirs, and their edit after mine.
  */
 export function adjustPair( mine, theirs, getDoc, force = false ) {
-	const myParts = textSliceIntents( mine );
-	const theirParts = textSliceIntents( theirs );
+	const myParts = payloadPartIntents( mine );
+	const theirParts = payloadPartIntents( theirs );
 
 	// My edit after theirs: each of my parts goes around every part of
 	// theirs.
@@ -1161,7 +1161,7 @@ export function adjustPair( mine, theirs, getDoc, force = false ) {
 		let current = part;
 		for ( const other of theirParts ) {
 			const result = mineAfter( current, other, getDoc, force );
-			if ( result.outcome === 'escalate' ) {
+			if ( result.outcome === 'hold' ) {
 				// A set-aside edit is not in the document, so theirs stays
 				// as it is.
 				return { mine: { ...result, intent: mine }, theirs };
@@ -1174,7 +1174,7 @@ export function adjustPair( mine, theirs, getDoc, force = false ) {
 			current = result.intent;
 		}
 		if ( current ) {
-			for ( const moved of textSliceIntents( current ) ) {
+			for ( const moved of payloadPartIntents( current ) ) {
 				kept.push( {
 					part: moved,
 					came: moved.payload.syncId !== part.payload.syncId,
@@ -1184,7 +1184,7 @@ export function adjustPair( mine, theirs, getDoc, force = false ) {
 	}
 	/** @type {Intent|null} */
 	let mineMoved;
-	if ( mine.textSlices ) {
+	if ( mine.payloadParts ) {
 		mineMoved = combineParts( mine, kept, theirs );
 		voidReason = 'already-deleted';
 	} else {
@@ -1214,7 +1214,7 @@ export function adjustPair( mine, theirs, getDoc, force = false ) {
 			}
 		}
 		if ( current ) {
-			for ( const moved of textSliceIntents( current ) ) {
+			for ( const moved of payloadPartIntents( current ) ) {
 				left.push( {
 					part: moved,
 					came: moved.payload.syncId !== part.payload.syncId,
@@ -1224,7 +1224,7 @@ export function adjustPair( mine, theirs, getDoc, force = false ) {
 	}
 	/** @type {Intent|null} */
 	let theirsMoved;
-	if ( theirs.textSlices ) {
+	if ( theirs.payloadParts ) {
 		theirsMoved = combineParts( theirs, left, mine );
 	} else if ( left.length === 1 ) {
 		theirsMoved = left[ 0 ].part;
@@ -1236,7 +1236,7 @@ export function adjustPair( mine, theirs, getDoc, force = false ) {
 	}
 
 	return {
-		mine: mineMoved ? clean( mineMoved ) : voidOut( mine, voidReason ),
+		mine: mineMoved ? clean( mineMoved ) : discard( mine, voidReason ),
 		theirs: theirsMoved,
 	};
 }
@@ -1259,7 +1259,7 @@ export function moveIntentPast( intent, rows, docAt ) {
 		}
 		const pair = adjustPair( current, row.intent, () => docAt( row.seq ) );
 		if ( pair.mine.outcome !== 'clean' ) {
-			return { ...pair.mine, atSeq: row.seq };
+			return { ...pair.mine, clashSeq: row.seq };
 		}
 		current = pair.mine.intent;
 	}
@@ -1292,7 +1292,7 @@ export function dependsOnPhantom( phantoms, intent ) {
 					frameKeysOverlap( written, key )
 				)
 			);
-		if ( counts && ( found === null || phantom.atSeq > found.atSeq ) ) {
+		if ( counts && ( found === null || phantom.clashSeq > found.clashSeq ) ) {
 			found = phantom;
 		}
 	}
@@ -1302,16 +1302,16 @@ export function dependsOnPhantom( phantoms, intent ) {
 /**
  * What a set-aside edit leaves behind for the edits after it.
  *
- * @param {Intent} intent The set-aside edit.
- * @param {number} atSeq  Log index of the row that settled it.
+ * @param {Intent} intent   The set-aside edit.
+ * @param {number} clashSeq Log index of the row that settled it.
  * @return {Phantom} The record.
  */
-export function phantomOf( intent, atSeq ) {
+export function phantomOf( intent, clashSeq ) {
 	return {
 		intentId: intent.intentId,
 		writes: frameWriteTargets( intent ),
 		created: createdIds( intent ),
-		atSeq,
+		clashSeq,
 	};
 }
 
@@ -1332,7 +1332,7 @@ export function createServer( initialDoc, firstSeq = 0 ) {
 		firstSeq,
 		log: [],
 		proposals: [],
-		dispositions: new Map(),
+		verdicts: new Map(),
 		// seq → document snapshot. Append-only log makes entries permanently
 		// valid; callers must treat returned documents as read-only.
 		docCache: new Map( [ [ firstSeq, initialDoc ] ] ),
@@ -1443,25 +1443,25 @@ export function followPhantom( phantom, row ) {
 }
 
 /**
- * The escalated member that settles its unit: the one with the LOWEST
+ * The held member that settles its unit: the one with the LOWEST
  * trigger position (ties broken by unit order).
  *
  * @template T
- * @template {T & { atSeq: number }} E
- * @param {T[]}                            outcomes    Per-member outcomes
- *                                                     carrying
- *                                                     { outcome|kind, atSeq }.
- * @param {( outcome: T ) => outcome is E} isEscalated ( outcome ) → boolean.
+ * @template {T & { clashSeq: number }} E
+ * @param {T[]}                            outcomes Per-member outcomes
+ *                                                  carrying
+ *                                                  { outcome|kind, clashSeq }.
+ * @param {( outcome: T ) => outcome is E} isHeld   ( outcome ) → boolean.
  * @return {E|null} The settling outcome, or null.
  */
-export function unitEscalation( outcomes, isEscalated ) {
+export function unitHold( outcomes, isHeld ) {
 	/** @type {E|null} */
 	let best = null;
 	for ( const outcome of outcomes ) {
-		if ( ! isEscalated( outcome ) ) {
+		if ( ! isHeld( outcome ) ) {
 			continue;
 		}
-		if ( best === null || outcome.atSeq < best.atSeq ) {
+		if ( best === null || outcome.clashSeq < best.clashSeq ) {
 			best = outcome;
 		}
 	}
@@ -1470,7 +1470,7 @@ export function unitEscalation( outcomes, isEscalated ) {
 
 /**
  * Whether the mark a tab put on one of its own unsent edits can be taken
- * (see SetAsideMark). A tab can only use the mark to keep its own edit out
+ * (see HeldByTabMark). A tab can only use the mark to keep its own edit out
  * of the document, so this checks the shape and that the row it names is
  * there and was written by someone else. An edit that follows one of the
  * tab's own set-aside edits has no such row to name: for that reason only
@@ -1481,28 +1481,28 @@ export function unitEscalation( outcomes, isEscalated ) {
  * @param {number}           firstSeq Engine seq of log[0].
  * @return {boolean} Whether the mark is usable.
  */
-export function isValidSetAside( intent, log, firstSeq = 0 ) {
-	const mark = intent.setAside;
+export function isValidHeldByTab( intent, log, firstSeq = 0 ) {
+	const mark = intent.heldByTab;
 	if (
 		! mark ||
 		typeof mark !== 'object' ||
 		typeof mark.reason !== 'string' ||
-		! SET_ASIDE_MARK_REASONS.has( mark.reason ) ||
-		! Number.isInteger( mark.atSeq ) ||
-		mark.atSeq < 0 ||
+		! HELD_BY_TAB_REASONS.has( mark.reason ) ||
+		! Number.isInteger( mark.clashSeq ) ||
+		mark.clashSeq < 0 ||
 		Object.keys( mark ).length !== 2
 	) {
 		return false;
 	}
 	const head = firstSeq + log.length;
-	if ( mark.reason === 'dependent-on-escalated' ) {
-		return mark.atSeq <= head;
+	if ( mark.reason === 'dependent-on-held' ) {
+		return mark.clashSeq <= head;
 	}
-	if ( mark.atSeq < intent.baseSeq || mark.atSeq >= head ) {
+	if ( mark.clashSeq < intent.baseSeq || mark.clashSeq >= head ) {
 		return false;
 	}
-	const row = log[ mark.atSeq - firstSeq ];
-	return row !== undefined && row.actorId !== intent.actorId;
+	const row = log[ mark.clashSeq - firstSeq ];
+	return row !== undefined && row.authorTabId !== intent.authorTabId;
 }
 
 /**
@@ -1520,7 +1520,7 @@ export function isValidSetAside( intent, log, firstSeq = 0 ) {
  */
 export function followsOwnRow( intent, log, firstSeq = 0 ) {
 	for ( let i = Math.max( 0, intent.baseSeq - firstSeq ); i < log.length; i++ ) {
-		if ( log[ i ].actorId === intent.actorId ) {
+		if ( log[ i ].authorTabId === intent.authorTabId ) {
 			return true;
 		}
 	}
@@ -1554,9 +1554,9 @@ export function followsOwnRow( intent, log, firstSeq = 0 ) {
  * - A unit (edits marked as one group): all of it, when one member does.
  * - An edit that follows a set-aside edit of this batch: it reads a field
  *   that one wrote, or needs a block that one created
- *   (`dependent-on-escalated`). It was made on text the document does not
+ *   (`dependent-on-held`). It was made on text the document does not
  *   have.
- * - An edit the tab marked itself (see SetAsideMark). It is not combined.
+ * - An edit the tab marked itself (see HeldByTabMark). It is not combined.
  *
  * @param {IntentEnvelope[][]}                units      Batch grouped into
  *                                                       units (groupUnits),
@@ -1573,11 +1573,11 @@ export function followsOwnRow( intent, log, firstSeq = 0 ) {
  *                                                       intent's baseSeq >=
  *                                                       firstSeq.
  * @return {{ rows: PlanRow[], headDoc: EngineDocument, moved: MovedRow[] }}
- *         { rows, headDoc, moved }. Each row: { intent, disposition,
+ *         { rows, headDoc, moved }. Each row: { intent, verdict,
  *         accepted, proposal } — `accepted` is the adjusted intent to
  *         append (null if not accepted), `proposal` the proposal-lane
- *         record (null if not escalated) carrying the intent as sent and
- *         `atSeq`, the log index of the row that settled it. `moved` holds the rows after the
+ *         record (null if not held) carrying the intent as sent and
+ *         `clashSeq`, the log index of the row that settled it. `moved` holds the rows after the
  *         batch's last position, each as it looks after the batch.
  */
 export function planBatch( units, log, docAt, firstSeq = 0 ) {
@@ -1611,7 +1611,7 @@ export function planBatch( units, log, docAt, firstSeq = 0 ) {
 	};
 
 	for ( const unit of units ) {
-		const firstWalked = unit.find( ( member ) => ! member.setAside );
+		const firstWalked = unit.find( ( member ) => ! member.heldByTab );
 		if ( firstWalked ) {
 			alignTo( firstWalked.baseSeq );
 		}
@@ -1624,26 +1624,26 @@ export function planBatch( units, log, docAt, firstSeq = 0 ) {
 		const unitPhantoms = [];
 
 		for ( const intent of unit ) {
-			if ( intent.setAside ) {
+			if ( intent.heldByTab ) {
 				outcomes.push( {
-					...escalate( intent, intent.setAside.reason ),
-					atSeq: intent.setAside.atSeq,
+					...hold( intent, intent.heldByTab.reason ),
+					clashSeq: intent.heldByTab.clashSeq,
 				} );
 				continue;
 			}
 			alignTo( intent.baseSeq );
 			const phantom = dependsOnPhantom(
 				[ ...phantoms, ...unitPhantoms ].filter(
-					( entry ) => intent.baseSeq <= entry.atSeq
+					( entry ) => intent.baseSeq <= entry.clashSeq
 				),
 				intent
 			);
 			if ( phantom ) {
 				outcomes.push( {
-					...escalate( intent, 'dependent-on-escalated' ),
-					atSeq: phantom.atSeq,
+					...hold( intent, 'dependent-on-held' ),
+					clashSeq: phantom.clashSeq,
 				} );
-				unitPhantoms.push( phantomOf( intent, phantom.atSeq ) );
+				unitPhantoms.push( phantomOf( intent, phantom.clashSeq ) );
 				continue;
 			}
 			/** @type {Intent} */
@@ -1661,36 +1661,36 @@ export function planBatch( units, log, docAt, firstSeq = 0 ) {
 				const pair = adjustPair( current, row.intent, () =>
 					docAt( row.seq )
 				);
-				if ( pair.mine.outcome === 'escalate' ) {
-					settled = { ...pair.mine, intent: current, atSeq: row.seq };
+				if ( pair.mine.outcome === 'hold' ) {
+					settled = { ...pair.mine, intent: current, clashSeq: row.seq };
 					break;
 				}
 				next.push( { seq: row.seq, intent: pair.theirs } );
 				if ( pair.mine.outcome === 'void' ) {
 					// Nothing is left of my edit. The rest of their rows
 					// stay as they are.
-					settled = { ...pair.mine, intent: current, atSeq: row.seq };
+					settled = { ...pair.mine, intent: current, clashSeq: row.seq };
 					next.push( ...theirs.slice( i + 1 ) );
 					break;
 				}
 				current = pair.mine.intent;
 			}
-			if ( settled?.outcome === 'escalate' ) {
+			if ( settled?.outcome === 'hold' ) {
 				// Not in the document: their rows stay as they were.
-				unitPhantoms.push( phantomOf( intent, settled.atSeq ) );
+				unitPhantoms.push( phantomOf( intent, settled.clashSeq ) );
 			} else {
 				theirs = next;
 			}
 			outcomes.push( settled ?? clean( current ) );
 		}
 
-		const escalation = unitEscalation(
+		const escalation = unitHold(
 			outcomes,
 			/**
 			 * @param {RebaseOutcome} outcome
-			 * @return {outcome is EscalateOutcome} Whether it is set aside.
+			 * @return {outcome is HoldOutcome} Whether it is set aside.
 			 */
-			( outcome ) => outcome.outcome === 'escalate'
+			( outcome ) => outcome.outcome === 'hold'
 		);
 		if ( escalation ) {
 			( { base, theirs } = before );
@@ -1698,47 +1698,47 @@ export function planBatch( units, log, docAt, firstSeq = 0 ) {
 		for ( let j = 0; j < unit.length; j++ ) {
 			const intent = unit[ j ];
 			const result = outcomes[ j ];
-			/** @type {IntentDisposition|null} */
-			let disposition = null;
+			/** @type {IntentVerdict|null} */
+			let verdict = null;
 			/** @type {IntentEnvelope|null} */
 			let accepted = null;
 			/** @type {IntentProposal|null} */
 			let proposal = null;
 			if ( escalation ) {
-				// The unit escalates together, attributed to its author.
+				// The unit holds together, attributed to its author.
 				// Each review item carries the edit as its author sent
 				// it: made on the document at its `baseSeq` plus the
 				// author's own earlier edits. A reviewer is shown what
 				// the author saw.
-				disposition = {
-					status: 'escalated',
+				verdict = {
+					status: 'held',
 					reason: escalation.reason,
 				};
 				proposal = {
 					intent,
-					actorId: intent.actorId,
+					authorTabId: intent.authorTabId,
 					reason: escalation.reason,
-					atSeq: escalation.atSeq,
+					clashSeq: escalation.clashSeq,
 				};
 				// The tab decided who follows an edit it marked itself.
-				if ( ! intent.setAside ) {
-					phantoms.push( phantomOf( intent, escalation.atSeq ) );
+				if ( ! intent.heldByTab ) {
+					phantoms.push( phantomOf( intent, escalation.clashSeq ) );
 				}
 			} else if ( result.outcome === 'void' ) {
-				disposition = { status: 'voided', reason: result.reason };
+				verdict = { status: 'discarded', reason: result.reason };
 			} else {
 				const applied = applyIntent( headDoc, result.intent );
 				headDoc = applied.doc;
 				accepted = result.intent;
-				disposition =
-					applied.disposition.status === 'applied'
+				verdict =
+					applied.verdict.status === 'applied'
 						? { status: 'applied' }
 						: {
-								status: 'voided',
-								reason: applied.disposition.reason,
+								status: 'discarded',
+								reason: applied.verdict.reason,
 						  };
 			}
-			rows.push( { intent, disposition, accepted, proposal } );
+			rows.push( { intent, verdict, accepted, proposal } );
 		}
 	}
 	return { rows, headDoc, moved: theirs };
@@ -1749,17 +1749,17 @@ export function planBatch( units, log, docAt, firstSeq = 0 ) {
  * fresh intents with planBatch and commits the plan.
  *
  * Contiguous intents sharing a txnId form an atomic unit: if any member
- * escalates, the whole unit escalates and none of it is applied.
+ * holds, the whole unit holds and none of it is applied.
  * Ingest is idempotent per intentId (at-least-once transport is safe) —
  * freshness is filtered within units so a redelivered prefix cannot fuse
  * two distinct units.
  *
- * In production, actorId is stamped here from the authenticated request;
+ * In production, authorTabId is stamped here from the authenticated request;
  * the prototype trusts the envelope because the simulator plays both roles.
  *
  * @param {IntentLogServer}  server  Server.
  * @param {IntentEnvelope[]} intents Intents in authoring order.
- * @return {IntentDisposition[]} Dispositions, one per intent.
+ * @return {IntentVerdict[]} Verdicts, one per intent.
  */
 export function serverIngestBatch( server, intents ) {
 	// Optional transcript recorder (see tools/generate-planner-vectors.js):
@@ -1779,26 +1779,26 @@ export function serverIngestBatch( server, intents ) {
 		.map( ( unit ) =>
 			unit.filter( ( intent ) => {
 				if (
-					server.dispositions.has( intent.intentId ) ||
+					server.verdicts.has( intent.intentId ) ||
 					seenInBatch.has( intent.intentId )
 				) {
 					return false;
 				}
 				seenInBatch.add( intent.intentId );
-				if ( intent.setAside ) {
-					if ( isValidSetAside( intent, server.log, firstSeq ) ) {
+				if ( intent.heldByTab ) {
+					if ( isValidHeldByTab( intent, server.log, firstSeq ) ) {
 						return true;
 					}
-					server.dispositions.set( intent.intentId, {
-						status: 'voided',
+					server.verdicts.set( intent.intentId, {
+						status: 'discarded',
 						reason: 'invalid-payload',
 					} );
 					return false;
 				}
 				if ( followsOwnRow( intent, server.log, firstSeq ) ) {
 					// The tab rebuilds its work from what its editor shows.
-					server.dispositions.set( intent.intentId, {
-						status: 'voided',
+					server.verdicts.set( intent.intentId, {
+						status: 'discarded',
 						reason: 'stale-base',
 					} );
 					return false;
@@ -1814,7 +1814,7 @@ export function serverIngestBatch( server, intents ) {
 		firstSeq
 	);
 	for ( const row of rows ) {
-		server.dispositions.set( row.intent.intentId, row.disposition );
+		server.verdicts.set( row.intent.intentId, row.verdict );
 		if ( row.proposal ) {
 			server.proposals.push( row.proposal );
 		}
@@ -1825,7 +1825,7 @@ export function serverIngestBatch( server, intents ) {
 	server.docCache.set( firstSeq + server.log.length, headDoc );
 	// Every intent in the batch was planned now or settled earlier, so the
 	// lookup never misses; the cast records that invariant for the checker.
-	return /** @type {IntentDisposition[]} */ (
-		intents.map( ( intent ) => server.dispositions.get( intent.intentId ) )
+	return /** @type {IntentVerdict[]} */ (
+		intents.map( ( intent ) => server.verdicts.get( intent.intentId ) )
 	);
 }

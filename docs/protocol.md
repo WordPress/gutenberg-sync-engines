@@ -39,7 +39,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 ```json
 { "rooms": [ { "room": "postType/post:123", "end_cursor": 987660, "generation": "987001",
                "awareness": { "12345": {} },
-               "dispositions": [ { "intentId": "…", "status": "voided", "reason": "stale-base" } ],
+               "verdicts": [ { "intentId": "…", "status": "discarded", "reason": "stale-base" } ],
                "updates": [ { "type": "intent", "data": "…" } ] } ],
   "advisory": {} }
 ```
@@ -52,10 +52,10 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 | | Shared rooms not tied to one post (a taxonomy's list) are reset instead when a tab speaking the newly chosen engine arrives. |
 | `awareness` | This tab's presence state in; every live tab's state out. Entries expire 30 seconds after their last write. |
 | `updates` | Engine-owned rows in; stored rows after the cursor out. |
-| `dispositions` | The results of the sent updates that no row of this request tells, `{ intentId, status, reason? }`, in the order sent: `applied`, `escalated` (held for review), `voided` (thrown away) or `unknown`. An edit the server stored a row for has no entry: the sender receives that row in `updates`, and the row is the answer (an `intent` row means applied, a `parked` row held for review, a `voided` row thrown away). An entry is sent for an edit refused without a row (`stale-base`), for an edit that was sent again and stored by an earlier request, for an edit that was stored and thrown away at once, and for every cancellation and review decision. The field is left out when no entry remains. |
+| `verdicts` | The results of the sent updates that no row of this request tells, `{ intentId, status, reason? }`, in the order sent: `applied`, `held` (waiting for a person to decide), `discarded` (thrown away) or `unknown`. An edit the server stored a row for has no entry: the sender receives that row in `updates`, and the row is the answer (an `intent` row means applied, a `held` row held for review, a `discarded` row thrown away). An entry is sent for an edit refused without a row (`stale-base`), for an edit that was sent again and stored by an earlier request, for an edit that was stored and thrown away at once, and for every cancellation and review decision. The field is left out when no entry remains. |
 | | An update the server could read no id from is named by its place in the request, counted from 0: `{ row, status, reason }`. |
-| | An update the engine cannot use is refused by itself (`voided`). The other updates in the request are still handled, and the request gets a 200. |
-| | A review decision (`resolved` row) is answered with `resolved`, or with `refused` and the reason `not-allowed` when the user may not decide that item. |
+| | An update the engine cannot use is refused by itself (`discarded`). The other updates in the request are still handled, and the request gets a 200. |
+| | A review decision (`decided` row) is answered with `decided`, or with `refused` and the reason `not-allowed` when the user may not decide that item. |
 | | An update sent again gets the answer it got the first time. The engine stores each verdict, also the refusal of a malformed update that has an id. |
 | | Reasons are engine-defined, for example `position-in-deleted-range`, `stale-base`, `invalid-payload` (a malformed update), `invalid-type` (a row type only the server writes). |
 | `seq` | The room's newest position, sent when the request stored edits. A tab whose own count is lower after applying the answer has missed a row, and reads the room again from its first row. It does the same when an `intent` row arrives whose `seq` skips a number. |
@@ -81,9 +81,9 @@ marked "client".
 | --- | --- | --- | --- |
 | intent-log (protocol 4) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
 | | `snapshot` | server | A full copy of the document: the first version and later checkpoints. |
-| | `parked` | server | An edit held for review. |
-| | `voided` | server | A marker that an edit was thrown away. |
-| | `resolved` | client | A reviewer's decision on a parked edit. |
+| | `held` | server | An edit held for review. |
+| | `discarded` | server | A marker that an edit was thrown away. |
+| | `decided` | client | A reviewer's decision on a held edit: `accepted` or `dismissed`. |
 | | `cancel` | client, never stored | Cancels edits the server has not accepted yet; all or nothing. |
 
 Protocol 3 added `seq` and made `engine_protocol` required.
@@ -108,7 +108,7 @@ Protocol 4 changed how text edits are sent and combined:
   position with a row by the same tab after it was sent too early. It is
   refused as `stale-base`, and the tab builds its work again.
 - **What a tab leaves out.** A tab does not send what the server can
-  fill in itself. It sends no `actorId`: the server writes its own from
+  fill in itself. It sends no `authorTabId`: the server writes its own from
   the login and the tab. It sends no `txnId` when there is none. And it
   states `baseSeq` on the first edit of a request, and again only where
   it changes: an edit with no `baseSeq` has the one of the edit before
@@ -127,18 +127,18 @@ Protocol 4 changed how text edits are sent and combined:
 
   ```json
   { "type": "edit_text", "payload": { "…": "…" }, "baseSeq": 41,
-    "setAside": { "reason": "position-in-deleted-range", "atSeq": 41 } }
+    "heldByTab": { "reason": "position-in-deleted-range", "clashSeq": 41 } }
   ```
 
-  The server stores a marked edit as a review item (`parked` row) and
-  does not combine it. It checks the reason, and that the row at `atSeq`
+  The server stores a marked edit as a review item (`held` row) and
+  does not combine it. It checks the reason, and that the row at `clashSeq`
   exists and was written by someone else. An edit that follows one of the
-  tab's own set-aside edits carries the reason `dependent-on-escalated`.
+  tab's own set-aside edits carries the reason `dependent-on-held`.
   A mark the server cannot use makes the edit `invalid-payload`.
 
 - **An edit in parts.** When someone else split the block, an unsent
   text edit or format that reaches across the split point gets one part
-  per block. The tab sends the parts as `textSlices`, a list of payloads
+  per block. The tab sends the parts as `payloadParts`, a list of payloads
   of the edit's own type, beside the payload as it was made. The server
   stores rows it adjusts itself the same way.
 

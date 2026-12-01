@@ -11,14 +11,14 @@ import {
 } from '../../../../src/engines/intent-log/intents.js';
 import { applyIntent } from '../../../../src/engines/intent-log/reducer.js';
 import {
-	ESCALATION_REASONS,
-	SET_ASIDE_MARK_REASONS,
+	HOLD_REASONS,
+	HELD_BY_TAB_REASONS,
 	adjustPair,
 	createServer,
 	dependsOnPhantom,
 	followsOwnRow,
 	groupUnits,
-	isValidSetAside,
+	isValidHeldByTab,
 	moveIntentPast,
 	phantomOf,
 	pinMerge,
@@ -46,17 +46,17 @@ const baseDoc = () =>
 	] );
 
 const makeActor =
-	( actorId ) =>
+	( authorTabId ) =>
 	( type, payload, extra = {} ) =>
-		createIntent( type, payload, { actorId, baseSeq: 0, ...extra } );
+		createIntent( type, payload, { authorTabId, baseSeq: 0, ...extra } );
 
 const headDoc = ( server ) => serverDocAt( server, server.log.length );
 
 const textOf = ( doc, syncId ) => getBlock( doc, syncId ).fields.content.text;
 
-// A text edit of a block's content, made by `actorId` on the base.
-const edit = ( actorId, syncId, ops, extra = {} ) =>
-	makeActor( actorId )( IntentTypes.EDIT_TEXT, { syncId, ops }, extra );
+// A text edit of a block's content, made by `authorTabId` on the base.
+const edit = ( authorTabId, syncId, ops, extra = {} ) =>
+	makeActor( authorTabId )( IntentTypes.EDIT_TEXT, { syncId, ops }, extra );
 
 test( 'disjoint concurrent edits merge cleanly with shifted offsets', () => {
 	const server = createServer( baseDoc() );
@@ -68,13 +68,13 @@ test( 'disjoint concurrent edits merge cleanly with shifted offsets', () => {
 			ops: textOps( 0, 0, 'A: ' ),
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		bob( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
 			ops: textOps( 11, 0, '!' ),
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	assert.equal(
 		getBlock( headDoc( server ), 'p1' ).fields.content.text,
 		'A: Hello world!'
@@ -110,13 +110,13 @@ test( 'pending text intents retarget across a concurrent split', () => {
 			newSyncId: 'p1b',
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
 			ops: textOps( 6, 0, 'big ' ),
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	const doc = headDoc( server );
 	assert.equal( getBlock( doc, 'p1' ).fields.content.text, 'Hello' );
 	assert.equal( getBlock( doc, 'p1b' ).fields.content.text, ' big world' );
@@ -131,13 +131,13 @@ test( 'pending text intents follow an absorbed block through a merge', () => {
 			joinOffset: 11,
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p3',
 			ops: textOps( 2, 0, 'X' ),
 		} ),
 	] );
-	assert.equal( disposition.status, 'applied' );
+	assert.equal( verdict.status, 'applied' );
 	assert.equal(
 		getBlock( headDoc( server ), 'p1' ).fields.content.text,
 		'Hello worldTaXil'
@@ -171,11 +171,11 @@ test( 'a batch that counts on its own earlier edits still merges around a row it
 	serverIngestBatch( server, [
 		edit( 'alice', 'p1', textOps( 1, 0, 'z' ) ),
 	] );
-	const dispositions = serverIngestBatch( server, [
+	const verdicts = serverIngestBatch( server, [
 		edit( 'bob', 'p1', textOps( 0, 0, 'AA' ) ),
 		edit( 'bob', 'p1', textOps( 2, 0, 'B' ) ),
 	] );
-	assert.deepEqual( dispositions, [
+	assert.deepEqual( verdicts, [
 		{ status: 'applied' },
 		{ status: 'applied' },
 	] );
@@ -194,7 +194,7 @@ test( 'an edit sent before the answer to the earlier edit of the same tab is ref
 	const [ second ] = serverIngestBatch( server, [
 		edit( 'alice', 'p1', textOps( 1, 0, 'b' ) ),
 	] );
-	assert.deepEqual( second, { status: 'voided', reason: 'stale-base' } );
+	assert.deepEqual( second, { status: 'discarded', reason: 'stale-base' } );
 	assert.equal( server.log.length, 1 );
 	assert.equal( server.proposals.length, 0 );
 	// Sent with the position after its own row, the same edit is fine.
@@ -211,7 +211,7 @@ test( 'an edit sent before the answer to the earlier edit of the same tab is ref
 	assert.equal( textOf( headDoc( server ), 'p1' ), 'acHello world!' );
 } );
 
-test( 'escalation rule 1: edits inside a deleted subtree escalate; delete-delete voids clean', () => {
+test( 'escalation rule 1: edits inside a deleted subtree hold; delete-delete discards clean', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.REMOVE_BLOCK, { syncId: 'g1' } ),
@@ -225,18 +225,18 @@ test( 'escalation rule 1: edits inside a deleted subtree escalate; delete-delete
 		bob( IntentTypes.REMOVE_BLOCK, { syncId: 'g1' } ),
 	] );
 	assert.deepEqual( textEdit, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'target-deleted',
 	} );
 	assert.deepEqual( redelete, {
-		status: 'voided',
+		status: 'discarded',
 		reason: 'already-removed',
 	} );
 	assert.equal( server.proposals.length, 1 );
-	assert.equal( server.proposals[ 0 ].actorId, 'bob' );
+	assert.equal( server.proposals[ 0 ].authorTabId, 'bob' );
 } );
 
-test( 'escalation rule 2: destructive range intersections escalate; formats never do', () => {
+test( 'escalation rule 2: destructive range intersections hold; formats never do', () => {
 	const server = createServer( baseDoc() );
 	// alice deletes "lo wo".
 	serverIngestBatch( server, [ edit( 'alice', 'p1', textOps( 3, 5, '' ) ) ] );
@@ -257,11 +257,11 @@ test( 'escalation rule 2: destructive range intersections escalate; formats neve
 		} ),
 	] );
 	assert.deepEqual( insertInside, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'position-in-deleted-range',
 	} );
 	assert.deepEqual( replaceOverlap, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'concurrent-replace-overlap',
 	} );
 	assert.equal( formatOverlap.status, 'applied' );
@@ -272,7 +272,7 @@ test( 'escalation rule 2: destructive range intersections escalate; formats neve
 	] );
 	// Both proposals name the row that settled them.
 	assert.deepEqual(
-		server.proposals.map( ( proposal ) => proposal.atSeq ),
+		server.proposals.map( ( proposal ) => proposal.clashSeq ),
 		[ 0, 0 ]
 	);
 
@@ -285,7 +285,7 @@ test( 'escalation rule 2: destructive range intersections escalate; formats neve
 		edit( 'bob', 'p1', textOps( 3, 5, '' ) ),
 	] );
 	assert.deepEqual( deleteAround, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'concurrent-insert-in-range',
 	} );
 	assert.equal( textOf( headDoc( server2 ), 'p1' ), 'HelloX world' );
@@ -311,7 +311,7 @@ test( 'an edit that follows a set-aside edit of the same batch goes to review wi
 	// alice deletes "lo wo".
 	serverIngestBatch( server, [ edit( 'alice', 'p1', textOps( 3, 5, '' ) ) ] );
 	const bob = makeActor( 'bob' );
-	const dispositions = serverIngestBatch( server, [
+	const verdicts = serverIngestBatch( server, [
 		// A split inside the text alice removed.
 		bob( IntentTypes.SPLIT_BLOCK, {
 			syncId: 'p1',
@@ -328,7 +328,7 @@ test( 'an edit that follows a set-aside edit of the same batch goes to review wi
 			syncId: 'p1b',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 		// Typing in the field the split changed.
 		bob( IntentTypes.EDIT_TEXT, {
@@ -349,9 +349,9 @@ test( 'an edit that follows a set-aside edit of the same batch goes to review wi
 			on: true,
 		} ),
 	] );
-	const follows = { status: 'escalated', reason: 'dependent-on-escalated' };
-	assert.deepEqual( dispositions, [
-		{ status: 'escalated', reason: 'position-in-deleted-range' },
+	const follows = { status: 'held', reason: 'dependent-on-held' };
+	assert.deepEqual( verdicts, [
+		{ status: 'held', reason: 'position-in-deleted-range' },
 		follows,
 		follows,
 		follows,
@@ -362,13 +362,13 @@ test( 'an edit that follows a set-aside edit of the same batch goes to review wi
 	assert.deepEqual(
 		server.proposals.map( ( proposal ) => [
 			proposal.reason,
-			proposal.atSeq,
+			proposal.clashSeq,
 		] ),
 		[
 			[ 'position-in-deleted-range', 0 ],
-			[ 'dependent-on-escalated', 0 ],
-			[ 'dependent-on-escalated', 0 ],
-			[ 'dependent-on-escalated', 0 ],
+			[ 'dependent-on-held', 0 ],
+			[ 'dependent-on-held', 0 ],
+			[ 'dependent-on-held', 0 ],
 		]
 	);
 	const doc = headDoc( server );
@@ -410,19 +410,19 @@ test( 'overlapping deletes are a clean set difference', () => {
 		} ),
 	] );
 	assert.deepEqual( fullyGone, {
-		status: 'voided',
+		status: 'discarded',
 		reason: 'already-deleted',
 	} );
 } );
 
-test( 'escalation rule 3: losing the per-key register race escalates', () => {
+test( 'escalation rule 3: losing the per-key register race holds', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.SET_ATTR, {
 			syncId: 'p1',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	] );
 	const [ conflict, otherKey ] = serverIngestBatch( server, [
@@ -430,51 +430,51 @@ test( 'escalation rule 3: losing the per-key register race escalates', () => {
 			syncId: 'p1',
 			key: 'align',
 			value: 'full',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 		makeActor( 'bob' )( IntentTypes.SET_ATTR, {
 			syncId: 'p1',
 			key: 'dropCap',
 			value: true,
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	] );
 	assert.deepEqual( conflict, {
-		status: 'escalated',
+		status: 'held',
 		reason: 'attr-conflict',
 	} );
 	assert.equal( otherKey.status, 'applied' );
 } );
 
-test( 'coarse replace_attr_content escalates every concurrent text edit', () => {
+test( 'coarse replace_attr_content holds every concurrent text edit', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'agent' )( IntentTypes.REPLACE_ATTR_CONTENT, {
 			syncId: 'p1',
 			newText: 'Rewritten by a bot',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	] );
-	const [ disposition ] = serverIngestBatch( server, [
+	const [ verdict ] = serverIngestBatch( server, [
 		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
 			ops: textOps( 0, 0, 'x' ),
 		} ),
 	] );
-	assert.deepEqual( disposition, {
-		status: 'escalated',
+	assert.deepEqual( verdict, {
+		status: 'held',
 		reason: 'content-replaced',
 	} );
 } );
 
-test( 'escalation rule 4: a txn unit escalates atomically', () => {
+test( 'escalation rule 4: a txn unit holds atomically', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
 		makeActor( 'alice' )( IntentTypes.SET_ATTR, {
 			syncId: 'p1',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	] );
 	const bob = makeActor( 'bob' );
@@ -486,13 +486,13 @@ test( 'escalation rule 4: a txn unit escalates atomically', () => {
 		),
 		bob(
 			IntentTypes.SET_ATTR,
-			{ syncId: 'p1', key: 'align', value: 'full', observedVersion: 0 },
+			{ syncId: 'p1', key: 'align', value: 'full', seenVersion: 0 },
 			{ txnId: 't1' }
 		),
 	] );
 	assert.deepEqual(
 		results.map( ( r ) => r.status ),
-		[ 'escalated', 'escalated' ]
+		[ 'held', 'held' ]
 	);
 	assert.equal(
 		getBlock( headDoc( server ), 'p3' ).fields.content.text,
@@ -528,7 +528,7 @@ test( 'attribution is preserved through rebase transforms', () => {
 		} ),
 	] );
 	const shifted = server.log[ 1 ];
-	assert.equal( shifted.actorId, 'bob' );
+	assert.equal( shifted.authorTabId, 'bob' );
 	assert.deepEqual( shifted.payload.ops, textOps( 14, 0, '!' ) );
 } );
 
@@ -544,7 +544,7 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 		] );
 		return server;
 	};
-	const marked = ( intent, setAside ) => ( { ...intent, setAside } );
+	const marked = ( intent, heldByTab ) => ( { ...intent, heldByTab } );
 
 	test( 'a marked edit is stored for review as it was sent, and is not combined', () => {
 		const server = clashed();
@@ -554,7 +554,7 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 				baseSeq: 1,
 				intentId: 'alice#x',
 			} ),
-			{ reason: 'position-in-deleted-range', atSeq: 1 }
+			{ reason: 'position-in-deleted-range', clashSeq: 1 }
 		);
 		// She typed "Y" on top of it while her editor still showed it.
 		const onTop = marked(
@@ -562,44 +562,40 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 				baseSeq: 1,
 				intentId: 'alice#y',
 			} ),
-			{ reason: 'dependent-on-escalated', atSeq: 1 }
+			{ reason: 'dependent-on-held', clashSeq: 1 }
 		);
 		// She typed "B" after her editor showed the document without them.
 		const after = edit( 'alice', 'p1', textOps( 0, 0, 'B' ), {
 			baseSeq: 2,
 			intentId: 'alice#b',
 		} );
-		const dispositions = serverIngestBatch( server, [
-			inside,
-			onTop,
-			after,
-		] );
-		assert.deepEqual( dispositions, [
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
-			{ status: 'escalated', reason: 'dependent-on-escalated' },
+		const verdicts = serverIngestBatch( server, [ inside, onTop, after ] );
+		assert.deepEqual( verdicts, [
+			{ status: 'held', reason: 'position-in-deleted-range' },
+			{ status: 'held', reason: 'dependent-on-held' },
 			{ status: 'applied' },
 		] );
 		assert.deepEqual(
 			server.proposals.map( ( proposal ) => ( {
 				intentId: proposal.intent.intentId,
-				actorId: proposal.actorId,
+				authorTabId: proposal.authorTabId,
 				reason: proposal.reason,
-				atSeq: proposal.atSeq,
+				clashSeq: proposal.clashSeq,
 				ops: proposal.intent.payload.ops,
 			} ) ),
 			[
 				{
 					intentId: 'alice#x',
-					actorId: 'alice',
+					authorTabId: 'alice',
 					reason: 'position-in-deleted-range',
-					atSeq: 1,
+					clashSeq: 1,
 					ops: textOps( 9, 0, 'X' ),
 				},
 				{
 					intentId: 'alice#y',
-					actorId: 'alice',
-					reason: 'dependent-on-escalated',
-					atSeq: 1,
+					authorTabId: 'alice',
+					reason: 'dependent-on-held',
+					clashSeq: 1,
 					ops: textOps( 10, 0, 'Y' ),
 				},
 			]
@@ -612,19 +608,19 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 		const proposalsBefore = server.proposals.length;
 		const refused = [
 			// The row it names is alice's own.
-			{ reason: 'position-in-deleted-range', atSeq: 0 },
+			{ reason: 'position-in-deleted-range', clashSeq: 0 },
 			// The row it names does not exist.
-			{ reason: 'position-in-deleted-range', atSeq: 99 },
+			{ reason: 'position-in-deleted-range', clashSeq: 99 },
 			// Not a reason.
-			{ reason: 'because', atSeq: 1 },
+			{ reason: 'because', clashSeq: 1 },
 			// An extra field.
-			{ reason: 'position-in-deleted-range', atSeq: 1, extra: true },
+			{ reason: 'position-in-deleted-range', clashSeq: 1, extra: true },
 			// No position.
 			{ reason: 'position-in-deleted-range' },
 			// A position that is not a whole number.
-			{ reason: 'position-in-deleted-range', atSeq: 0.5 },
+			{ reason: 'position-in-deleted-range', clashSeq: 0.5 },
 			// Following a set-aside edit at a position past the last row.
-			{ reason: 'dependent-on-escalated', atSeq: 3 },
+			{ reason: 'dependent-on-held', clashSeq: 3 },
 		].map( ( mark, index ) =>
 			marked(
 				edit( 'alice', 'p1', textOps( 1, 0, 'C' ), {
@@ -633,10 +629,10 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 				mark
 			)
 		);
-		const dispositions = serverIngestBatch( server, refused );
-		for ( const disposition of dispositions ) {
-			assert.deepEqual( disposition, {
-				status: 'voided',
+		const verdicts = serverIngestBatch( server, refused );
+		for ( const verdict of verdicts ) {
+			assert.deepEqual( verdict, {
+				status: 'discarded',
 				reason: 'invalid-payload',
 			} );
 		}
@@ -649,16 +645,16 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 					baseSeq: 2,
 					intentId: 'alice#seen',
 				} ),
-				{ reason: 'position-in-deleted-range', atSeq: 1 }
+				{ reason: 'position-in-deleted-range', clashSeq: 1 }
 			),
 		] );
 		assert.deepEqual( seen, {
-			status: 'voided',
+			status: 'discarded',
 			reason: 'invalid-payload',
 		} );
 	} );
 
-	test( 'isValidSetAside checks the shape and the row the mark names', () => {
+	test( 'isValidHeldByTab checks the shape and the row the mark names', () => {
 		const { log } = clashed();
 		const withMark = ( mark, baseSeq = 0 ) =>
 			marked(
@@ -666,52 +662,58 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 				mark
 			);
 		assert.equal(
-			isValidSetAside(
-				withMark( { reason: 'position-in-deleted-range', atSeq: 1 } ),
+			isValidHeldByTab(
+				withMark( {
+					reason: 'position-in-deleted-range',
+					clashSeq: 1,
+				} ),
 				log
 			),
 			true
 		);
 		// Every clash reason is a reason a tab may give.
-		assert.equal( SET_ASIDE_MARK_REASONS, ESCALATION_REASONS );
-		for ( const reason of SET_ASIDE_MARK_REASONS ) {
-			if ( reason === 'dependent-on-escalated' ) {
+		assert.equal( HELD_BY_TAB_REASONS, HOLD_REASONS );
+		for ( const reason of HELD_BY_TAB_REASONS ) {
+			if ( reason === 'dependent-on-held' ) {
 				continue;
 			}
 			assert.equal(
-				isValidSetAside( withMark( { reason, atSeq: 1 } ), log ),
+				isValidHeldByTab( withMark( { reason, clashSeq: 1 } ), log ),
 				true,
 				reason
 			);
 		}
 		// An edit that follows a set-aside edit has no row to name: any
 		// position up to the head is taken.
-		for ( const atSeq of [ 0, 1, 2 ] ) {
+		for ( const clashSeq of [ 0, 1, 2 ] ) {
 			assert.equal(
-				isValidSetAside(
-					withMark( { reason: 'dependent-on-escalated', atSeq } ),
+				isValidHeldByTab(
+					withMark( { reason: 'dependent-on-held', clashSeq } ),
 					log
 				),
 				true
 			);
 		}
 		assert.equal(
-			isValidSetAside(
-				withMark( { reason: 'dependent-on-escalated', atSeq: 3 } ),
+			isValidHeldByTab(
+				withMark( { reason: 'dependent-on-held', clashSeq: 3 } ),
 				log
 			),
 			false
 		);
 		// No mark at all.
 		assert.equal(
-			isValidSetAside( edit( 'alice', 'p1', textOps( 1, 0, 'C' ) ), log ),
+			isValidHeldByTab(
+				edit( 'alice', 'p1', textOps( 1, 0, 'C' ) ),
+				log
+			),
 			false
 		);
 		// Positions count from the first row the log holds.
 		assert.equal(
-			isValidSetAside(
+			isValidHeldByTab(
 				withMark(
-					{ reason: 'position-in-deleted-range', atSeq: 11 },
+					{ reason: 'position-in-deleted-range', clashSeq: 11 },
 					10
 				),
 				log,
@@ -720,9 +722,9 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 			true
 		);
 		assert.equal(
-			isValidSetAside(
+			isValidHeldByTab(
 				withMark(
-					{ reason: 'position-in-deleted-range', atSeq: 1 },
+					{ reason: 'position-in-deleted-range', clashSeq: 1 },
 					10
 				),
 				log,
@@ -734,22 +736,22 @@ describe( 'the set-aside mark a tab puts on its own edit', () => {
 
 	test( 'a marked member sets its whole unit aside', () => {
 		const server = clashed();
-		const dispositions = serverIngestBatch( server, [
+		const verdicts = serverIngestBatch( server, [
 			marked(
 				edit( 'alice', 'p1', textOps( 9, 0, 'X' ), {
 					baseSeq: 1,
 					txnId: 't1',
 				} ),
-				{ reason: 'position-in-deleted-range', atSeq: 1 }
+				{ reason: 'position-in-deleted-range', clashSeq: 1 }
 			),
 			edit( 'alice', 'p3', textOps( 0, 0, 'safe ' ), {
 				baseSeq: 2,
 				txnId: 't1',
 			} ),
 		] );
-		assert.deepEqual( dispositions, [
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
+		assert.deepEqual( verdicts, [
+			{ status: 'held', reason: 'position-in-deleted-range' },
+			{ status: 'held', reason: 'position-in-deleted-range' },
 		] );
 		assert.equal( textOf( headDoc( server ), 'p3' ), 'Tail' );
 	} );
@@ -764,9 +766,9 @@ describe( 'followsOwnRow', () => {
 		serverIngestBatch( server, [
 			edit( 'carol', 'p1', textOps( 0, 0, 'C' ), { baseSeq: 1 } ),
 		] );
-		const at = ( actorId, baseSeq ) =>
+		const at = ( authorTabId, baseSeq ) =>
 			followsOwnRow(
-				edit( actorId, 'p1', textOps( 0, 0, 'x' ), { baseSeq } ),
+				edit( authorTabId, 'p1', textOps( 0, 0, 'x' ), { baseSeq } ),
 				server.log
 			);
 		assert.equal( at( 'alice', 0 ), true );
@@ -844,7 +846,7 @@ describe( 'adjustPair', () => {
 		const mine = edit( 'bob', 'p1', textOps( 5, 0, 'X' ) );
 		const theirs = edit( 'alice', 'p1', textOps( 3, 5, '' ) );
 		const pair = adjustPair( mine, theirs, getDoc );
-		assert.equal( pair.mine.outcome, 'escalate' );
+		assert.equal( pair.mine.outcome, 'hold' );
 		assert.equal( pair.mine.reason, 'position-in-deleted-range' );
 		assert.equal( pair.mine.intent, mine );
 		assert.equal( pair.theirs, theirs );
@@ -929,7 +931,7 @@ describe( 'adjustPair', () => {
 		);
 		assert.equal( pair.mine.outcome, 'clean' );
 		assert.deepEqual( pair.mine.intent.payload, mine.payload );
-		assert.deepEqual( pair.mine.intent.textSlices, [
+		assert.deepEqual( pair.mine.intent.payloadParts, [
 			{ syncId: 'p1', field: 'content', ops: textOps( 3, 2, '' ) },
 			{ syncId: 'p1b', field: 'content', ops: textOps( 0, 3, '' ) },
 		] );
@@ -964,7 +966,7 @@ describe( 'adjustPair', () => {
 			}
 			const label = JSON.stringify( [ mine.payload, theirs.payload ] );
 			const pair = adjustPair( mine, theirs, getDoc );
-			assert.notEqual( pair.mine.outcome, 'escalate', label );
+			assert.notEqual( pair.mine.outcome, 'hold', label );
 			// Theirs, then mine as adjusted.
 			let theirsFirst = applyIntent( baseDoc(), theirs ).doc;
 			if ( pair.mine.outcome === 'clean' ) {
@@ -992,7 +994,7 @@ describe( 'adjustPair', () => {
 			removal,
 			getDoc
 		);
-		assert.equal( inside.mine.outcome, 'escalate' );
+		assert.equal( inside.mine.outcome, 'hold' );
 		assert.equal( inside.mine.reason, 'target-deleted' );
 		const again = adjustPair(
 			makeActor( 'bob' )( IntentTypes.REMOVE_BLOCK, { syncId: 'g1' } ),
@@ -1085,7 +1087,7 @@ describe( 'phantomOf and dependsOnPhantom', () => {
 			intentId: 'bob#typing',
 			writes: [ 'p1::content' ],
 			created: [],
-			atSeq: 4,
+			clashSeq: 4,
 		} );
 		const split = bob( IntentTypes.SPLIT_BLOCK, {
 			syncId: 'p1',
@@ -1163,7 +1165,7 @@ describe( 'phantomOf and dependsOnPhantom', () => {
 				syncId: 'p1',
 				key: 'align',
 				value: 'wide',
-				observedVersion: 0,
+				seenVersion: 0,
 			} ),
 		] ) {
 			assert.equal( dependsOnPhantom( [ phantom ], later ), null );
@@ -1193,7 +1195,7 @@ describe( 'phantomOf and dependsOnPhantom', () => {
 				syncId: 'n1',
 				key: 'align',
 				value: 'wide',
-				observedVersion: 0,
+				seenVersion: 0,
 			} ),
 			bob( IntentTypes.MOVE_BLOCK, {
 				syncId: 'p3',
@@ -1293,9 +1295,9 @@ describe( 'moveIntentPast', () => {
 			rows,
 			docAt
 		);
-		assert.equal( moved.outcome, 'escalate' );
+		assert.equal( moved.outcome, 'hold' );
 		assert.equal( moved.reason, 'position-in-deleted-range' );
-		assert.equal( moved.atSeq, 1 );
+		assert.equal( moved.clashSeq, 1 );
 		assert.deepEqual( moved.intent.payload.ops, textOps( 5, 0, '!' ) );
 	} );
 
@@ -1334,7 +1336,7 @@ describe( 'planBatch', () => {
 		const second = edit( 'bob', 'p1', textOps( 12, 0, '?' ) );
 		const { rows, headDoc: planned } = plan( server, [ first, second ] );
 		assert.deepEqual(
-			rows.map( ( row ) => row.disposition ),
+			rows.map( ( row ) => row.verdict ),
 			[ { status: 'applied' }, { status: 'applied' } ]
 		);
 		assert.equal( rows[ 0 ].intent, first );
@@ -1351,7 +1353,7 @@ describe( 'planBatch', () => {
 		assert.equal( textOf( planned, 'p1' ), 'A: Hello world!?' );
 		// A plan is a forecast: the server is as it was.
 		assert.equal( server.log.length, 2 );
-		assert.equal( server.dispositions.size, 2 );
+		assert.equal( server.verdicts.size, 2 );
 		assert.equal( textOf( headDoc( server ), 'p1' ), 'A: Hello world' );
 	} );
 
@@ -1417,7 +1419,7 @@ describe( 'planBatch', () => {
 		const clash = plan( server, [
 			edit( 'bob', 'p1', textOps( 2, 0, 'X' ) ),
 		] );
-		assert.equal( clash.rows[ 0 ].disposition.status, 'escalated' );
+		assert.equal( clash.rows[ 0 ].verdict.status, 'held' );
 		assert.deepEqual(
 			clash.moved.map( ( row ) => [ row.seq, row.intent.payload.ops ] ),
 			[ [ 0, textOps( 0, 5, '' ) ] ]
@@ -1433,19 +1435,19 @@ describe( 'planBatch', () => {
 		const first = edit( 'bob', 'p1', textOps( 2, 0, '!' ) );
 		const second = edit( 'bob', 'p1', textOps( 3, 0, '?' ) );
 		const { rows, headDoc: planned } = plan( server, [ first, second ] );
-		assert.deepEqual( rows[ 0 ].disposition, {
-			status: 'escalated',
+		assert.deepEqual( rows[ 0 ].verdict, {
+			status: 'held',
 			reason: 'position-in-deleted-range',
 		} );
 		assert.equal( rows[ 0 ].accepted, null );
-		assert.equal( rows[ 0 ].proposal.atSeq, 2 );
-		assert.equal( rows[ 0 ].proposal.actorId, 'bob' );
+		assert.equal( rows[ 0 ].proposal.clashSeq, 2 );
+		assert.equal( rows[ 0 ].proposal.authorTabId, 'bob' );
 		assert.equal( rows[ 0 ].proposal.intent, first );
-		assert.deepEqual( rows[ 1 ].disposition, {
-			status: 'escalated',
-			reason: 'dependent-on-escalated',
+		assert.deepEqual( rows[ 1 ].verdict, {
+			status: 'held',
+			reason: 'dependent-on-held',
 		} );
-		assert.equal( rows[ 1 ].proposal.atSeq, 2 );
+		assert.equal( rows[ 1 ].proposal.clashSeq, 2 );
 		assert.equal( rows[ 1 ].proposal.intent, second );
 		assert.equal( textOf( planned, 'p1' ), 'A:  world' );
 	} );
@@ -1467,8 +1469,8 @@ describe( 'planBatch', () => {
 			1
 		);
 		assert.deepEqual(
-			fromLater.rows.map( ( row ) => [ row.disposition, row.accepted ] ),
-			whole.rows.map( ( row ) => [ row.disposition, row.accepted ] )
+			fromLater.rows.map( ( row ) => [ row.verdict, row.accepted ] ),
+			whole.rows.map( ( row ) => [ row.verdict, row.accepted ] )
 		);
 		assert.equal(
 			canonicalJson( fromLater.headDoc ),

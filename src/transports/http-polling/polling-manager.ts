@@ -53,7 +53,7 @@ import {
 } from '../advisory/signaling';
 import type {
 	ConnectionStatus,
-	EngineDisposition,
+	EngineVerdict,
 	EngineSessionCodec,
 } from '../../registry/types';
 import type { TransportSessionCodec } from '../session-extensions';
@@ -1075,19 +1075,19 @@ function markRequestLost( payload: SyncPayload ): void {
 }
 
 /**
- * Applies one room's rows, then its dispositions, in that order. Rows
+ * Applies one room's rows, then its verdicts, in that order. Rows
  * already settle the pending state they supersede, so the answers cover
  * only outcomes without a row and the session's state never goes
  * backwards inside one response.
  *
- * @param state        The room.
- * @param updates      The rows to apply.
- * @param dispositions The server's verdicts on rows this client sent.
+ * @param state    The room.
+ * @param updates  The rows to apply.
+ * @param verdicts The server's verdicts on rows this client sent.
  */
 function applyRoomRows(
 	state: RoomState,
 	updates: SyncUpdate[],
-	dispositions: EngineDisposition[] | undefined
+	verdicts: EngineVerdict[] | undefined
 ): void {
 	try {
 		state.session.receiveUpdates( updates );
@@ -1100,12 +1100,12 @@ function applyRoomRows(
 		);
 	}
 
-	if ( dispositions && state.session.receiveDispositions ) {
+	if ( verdicts && state.session.receiveVerdicts ) {
 		try {
-			state.session.receiveDispositions( dispositions );
+			state.session.receiveVerdicts( verdicts );
 		} catch ( error ) {
 			state.log(
-				'Failed to apply dispositions',
+				'Failed to apply verdicts',
 				{ error },
 				'error',
 				true // force
@@ -1178,7 +1178,7 @@ function applyRoomResponse(
 		announceLocalWrite( room.room );
 	}
 
-	applyRoomRows( state, room.updates, room.dispositions );
+	applyRoomRows( state, room.updates, room.verdicts );
 
 	if ( 'number' === typeof room.seq ) {
 		state.session.receiveHeadSeq?.( room.seq );
@@ -1223,7 +1223,7 @@ function applyResponseRooms(
 				room: room.room,
 				sent: requested?.updates ?? [],
 				received: room.updates,
-				dispositions: room.dispositions as
+				verdicts: room.verdicts as
 					| Array< Record< string, unknown > >
 					| undefined,
 				cursorBefore: requested?.after,

@@ -40,12 +40,12 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * @param array $intent Accepted or predicted intent.
 		 * @return array Plain intents sharing the original envelope.
 		 */
-		public static function text_slice_intents( array $intent ): array {
-			if ( ! isset( $intent['textSlices'] ) ) {
+		public static function payload_part_intents( array $intent ): array {
+			if ( ! isset( $intent['payloadParts'] ) ) {
 				return array( $intent );
 			}
-			$slices = $intent['textSlices'];
-			unset( $intent['textSlices'] );
+			$slices = $intent['payloadParts'];
+			unset( $intent['payloadParts'] );
 			$result = array();
 			foreach ( $slices as $payload ) {
 				$part            = $intent;
@@ -65,14 +65,14 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * @param array $slices The parts.
 		 * @return array One edit with several effects.
 		 */
-		public static function with_text_slices( array $intent, array $slices ): array {
+		public static function with_payload_parts( array $intent, array $slices ): array {
 			$payloads = array();
 			foreach ( $slices as $slice ) {
-				foreach ( self::text_slice_intents( $slice ) as $part ) {
+				foreach ( self::payload_part_intents( $slice ) as $part ) {
 					$payloads[] = $part['payload'];
 				}
 			}
-			$intent['textSlices'] = $payloads;
+			$intent['payloadParts'] = $payloads;
 			return $intent;
 		}
 
@@ -93,11 +93,11 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				return null;
 			}
 			if ( 1 === count( $parts ) ) {
-				unset( $intent['textSlices'] );
+				unset( $intent['payloadParts'] );
 				$intent['payload'] = $parts[0]['payload'];
 				return $intent;
 			}
-			return self::with_text_slices( $intent, $parts );
+			return self::with_payload_parts( $intent, $parts );
 		}
 
 		/**
@@ -451,37 +451,37 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 *
 		 * @param array $doc    Document (not mutated).
 		 * @param array $intent Intent.
-		 * @return array array( 'doc' => array, 'disposition' => array{status: string, reason?: string} ).
+		 * @return array array( 'doc' => array, 'verdict' => array{status: string, reason?: string} ).
 		 */
 		public static function apply_intent( array $doc, array $intent ): array {
-			if ( isset( $intent['textSlices'] ) ) {
+			if ( isset( $intent['payloadParts'] ) ) {
 				$next = $doc;
-				foreach ( self::text_slice_intents( $intent ) as $part ) {
+				foreach ( self::payload_part_intents( $intent ) as $part ) {
 					$result = self::apply_intent( $next, $part );
-					if ( 'applied' !== $result['disposition']['status'] ) {
+					if ( 'applied' !== $result['verdict']['status'] ) {
 						$result['doc'] = $doc;
 						return $result;
 					}
 					$next = $result['doc'];
 				}
 				return array(
-					'doc'         => $next,
-					'disposition' => array( 'status' => 'applied' ),
+					'doc'     => $next,
+					'verdict' => array( 'status' => 'applied' ),
 				);
 			}
-			$next    = $doc; // PHP arrays copy on assignment.
-			$payload = $intent['payload'];
-			$applied = static function ( $result_doc ) {
+			$next      = $doc; // PHP arrays copy on assignment.
+			$payload   = $intent['payload'];
+			$applied   = static function ( $result_doc ) {
 				return array(
-					'doc'         => $result_doc,
-					'disposition' => array( 'status' => 'applied' ),
+					'doc'     => $result_doc,
+					'verdict' => array( 'status' => 'applied' ),
 				);
 			};
-			$voided  = static function ( $result_doc, $reason ) {
+			$discarded = static function ( $result_doc, $reason ) {
 				return array(
-					'doc'         => $result_doc,
-					'disposition' => array(
-						'status' => 'voided',
+					'doc'     => $result_doc,
+					'verdict' => array(
+						'status' => 'discarded',
 						'reason' => $reason,
 					),
 				);
@@ -491,7 +491,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'set_attr':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					$block                                    =& self::block_at( $next, $path );
 					$block['attrs'][ $payload['key'] ]        = $payload['value'];
@@ -502,7 +502,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'remove_attr':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					$block =& self::block_at( $next, $path );
 					unset( $block['attrs'][ $payload['key'] ] );
@@ -538,7 +538,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					$seen_ids = array();
 					foreach ( $incoming_ids as $incoming_id ) {
 						if ( null !== self::get_block( $next, $incoming_id ) || isset( $seen_ids[ $incoming_id ] ) ) {
-							return $voided( $next, 'duplicate-id' );
+							return $discarded( $next, 'duplicate-id' );
 						}
 						$seen_ids[ $incoming_id ] = true;
 					}
@@ -549,7 +549,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					}
 					$parent_path = self::find_path( $next['root'], $payload['parentId'] );
 					if ( null === $parent_path ) {
-						return $voided( $next, 'missing-parent' );
+						return $discarded( $next, 'missing-parent' );
 					}
 					$parent =& self::block_at( $next, $parent_path );
 					self::insert_into_siblings( $parent['children'], $new_block, $payload['afterSiblingId'] );
@@ -558,7 +558,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'remove_block':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'already-removed' );
+						return $discarded( $next, 'already-removed' );
 					}
 					$siblings =& self::siblings_of( $next, $path );
 					array_splice( $siblings, end( $path ), 1 );
@@ -567,15 +567,15 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'move_block':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					$moving = self::block_at( $next, $path );
 					if ( null !== $payload['newParentId'] ) {
 						if ( self::subtree_contains( $moving, $payload['newParentId'] ) ) {
-							return $voided( $next, 'cycle' );
+							return $discarded( $next, 'cycle' );
 						}
 						if ( null === self::find_path( $next['root'], $payload['newParentId'] ) ) {
-							return $voided( $next, 'missing-parent' );
+							return $discarded( $next, 'missing-parent' );
 						}
 					}
 					$siblings =& self::siblings_of( $next, $path );
@@ -594,10 +594,10 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'split_block':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					if ( null !== self::get_block( $next, $payload['newSyncId'] ) ) {
-						return $voided( $next, 'duplicate-id' );
+						return $discarded( $next, 'duplicate-id' );
 					}
 					$block  =& self::block_at( $next, $path );
 					$field  =& self::ensure_field( $block, $payload['field'] );
@@ -640,14 +640,14 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					$survivor_path = self::find_path( $next['root'], $payload['survivorId'] );
 					$absorbed_path = self::find_path( $next['root'], $payload['absorbedId'] );
 					if ( null === $survivor_path || null === $absorbed_path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					if ( $payload['survivorId'] === $payload['absorbedId'] ) {
-						return $voided( $next, 'self-merge' );
+						return $discarded( $next, 'self-merge' );
 					}
 					$absorbed = self::block_at( $next, $absorbed_path );
 					if ( self::subtree_contains( $absorbed, $payload['survivorId'] ) ) {
-						return $voided( $next, 'cycle' );
+						return $discarded( $next, 'cycle' );
 					}
 					$absorbed_field = $absorbed['fields'][ $payload['field'] ] ?? self::make_field();
 					$survivor       =& self::block_at( $next, $survivor_path );
@@ -674,7 +674,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'transform_block':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					$block              =& self::block_at( $next, $path );
 					$block['blockType'] = $payload['newBlockType'];
@@ -683,7 +683,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'edit_text':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					$block =& self::block_at( $next, $path );
 					// Steps that do not fit the text change nothing, not
@@ -691,7 +691,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					$field   = $block['fields'][ $payload['field'] ] ?? self::make_field();
 					$problem = WP_Intent_Log_Text_Ops::apply( $field, $payload['ops'] );
 					if ( null !== $problem ) {
-						return $voided( $next, $problem );
+						return $discarded( $next, $problem );
 					}
 					$block['fields'][ $payload['field'] ] = $field;
 					return $applied( $next );
@@ -699,14 +699,14 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'format_text':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					$block =& self::block_at( $next, $path );
 					$field =& self::ensure_field( $block, $payload['field'] );
 					$start = min( $payload['start'], self::text_length( $field['text'] ) );
 					$end   = min( $payload['end'], self::text_length( $field['text'] ) );
 					if ( $end <= $start ) {
-						return $voided( $next, 'empty-after-clamp' );
+						return $discarded( $next, 'empty-after-clamp' );
 					}
 					if ( $payload['on'] ) {
 						$field['formats'][] = array(
@@ -739,7 +739,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				case 'replace_attr_content':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
-						return $voided( $next, 'missing-target' );
+						return $discarded( $next, 'missing-target' );
 					}
 					$block            =& self::block_at( $next, $path );
 					$field            =& self::ensure_field( $block, $payload['field'] );
@@ -748,7 +748,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					return $applied( $next );
 			}
 
-			return $voided( $next, 'unknown-type' );
+			return $discarded( $next, 'unknown-type' );
 		}
 
 		/**

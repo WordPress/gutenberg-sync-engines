@@ -68,8 +68,8 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 			'data' => wp_json_encode(
 				array_merge(
 					array(
-						'actorId' => 'ignored',
-						'txnId'   => null,
+						'authorTabId' => 'ignored',
+						'txnId'       => null,
 					),
 					$intent
 				)
@@ -102,10 +102,10 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 					'baseSeq'  => 0,
 					'type'     => 'set_attr',
 					'payload'  => array(
-						'syncId'          => $sync_id,
-						'key'             => 'alt',
-						'value'           => 'new alt',
-						'observedVersion' => 0,
+						'syncId'      => $sync_id,
+						'key'         => 'alt',
+						'value'       => 'new alt',
+						'seenVersion' => 0,
 					),
 				)
 			),
@@ -115,13 +115,13 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 					'baseSeq'  => 0,
 					'type'     => 'set_attr',
 					'payload'  => array(
-						'syncId'          => $sync_id,
-						'key'             => '_wrapper',
-						'value'           => array(
+						'syncId'      => $sync_id,
+						'key'         => '_wrapper',
+						'value'       => array(
 							'open'  => '<figure class="wp-block-image size-large">',
 							'close' => '</figure>',
 						),
-						'observedVersion' => 0,
+						'seenVersion' => 0,
 					),
 				)
 			),
@@ -131,10 +131,10 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 					'baseSeq'  => 0,
 					'type'     => 'replace_attr_content',
 					'payload'  => array(
-						'syncId'          => $sync_id,
-						'field'           => 'content',
-						'newText'         => $field['text'],
-						'observedVersion' => 0,
+						'syncId'      => $sync_id,
+						'field'       => 'content',
+						'newText'     => $field['text'],
+						'seenVersion' => 0,
 					),
 				)
 			),
@@ -158,8 +158,8 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 		}
 
 		$result = $engine->handle_updates( $this->room(), 301, 0, $updates, array() );
-		foreach ( $result['dispositions'] as $disposition ) {
-			$this->assertSame( 'applied', $disposition['status'], 'Intent ' . $disposition['intentId'] . ' must apply.' );
+		foreach ( $result['verdicts'] as $verdict ) {
+			$this->assertSame( 'applied', $verdict['status'], 'Intent ' . $verdict['intentId'] . ' must apply.' );
 		}
 
 		$materialized = (string) $this->engine()->materialize( $this->room() );
@@ -194,20 +194,20 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => $sync_id,
-							'key'             => '_wrapper',
-							'value'           => array(
+							'syncId'      => $sync_id,
+							'key'         => '_wrapper',
+							'value'       => array(
 								'open'  => '<figure class="wp-block-image alignwide size-large">',
 								'close' => '</figure>',
 							),
-							'observedVersion' => 0,
+							'seenVersion' => 0,
 						),
 					)
 				),
 			),
 			array()
 		);
-		$this->assertSame( 'applied', $result['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $result['verdicts'][0]['status'] );
 		$this->assertStringContainsString(
 			'<figure class="wp-block-image alignwide size-large">',
 			(string) $this->engine()->materialize( $room )

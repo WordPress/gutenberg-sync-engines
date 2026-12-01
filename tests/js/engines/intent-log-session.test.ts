@@ -41,9 +41,9 @@ const GENESIS_BLOCKS = [
 
 /**
  * A wire-level stand-in for WP_Intent_Log_Engine: rows in storage order
- * (snapshot first), planner-backed ingest, dispositions as the ack. Mirrors
+ * (snapshot first), planner-backed ingest, verdicts as the ack. Mirrors
  * the PHP engine's commit rules (accepted → intent rows, escalations →
- * parked rows, voided → marker rows).
+ * held rows, discarded → marker rows).
  */
 function makeWireServer() {
 	const initialDoc = createDocument( GENESIS_BLOCKS );
@@ -56,8 +56,8 @@ function makeWireServer() {
 	];
 
 	return {
-		ingest( sent: EngineUpdate[], actorId: string ) {
-			const intents = readSentUpdates( sent, actorId );
+		ingest( sent: EngineUpdate[], authorTabId: string ) {
+			const intents = readSentUpdates( sent, authorTabId );
 			const logBefore = server.log.length;
 			const proposalsBefore = server.proposals.length;
 			const results = serverIngestBatch( server, intents );
@@ -76,27 +76,27 @@ function makeWireServer() {
 			) ) {
 				rows.push( {
 					data: JSON.stringify( proposal ),
-					type: INTENT_LOG_UPDATE_TYPES.PARKED,
+					type: INTENT_LOG_UPDATE_TYPES.HELD,
 				} );
 			}
-			const dispositions = intents.map(
+			const verdicts = intents.map(
 				( intent: { intentId: string }, index: number ) => ( {
 					intentId: intent.intentId,
 					...results[ index ],
 				} )
 			);
-			for ( const disposition of dispositions ) {
-				if ( 'voided' === disposition.status ) {
+			for ( const verdict of verdicts ) {
+				if ( 'discarded' === verdict.status ) {
 					rows.push( {
 						data: JSON.stringify( {
-							intentId: disposition.intentId,
-							reason: disposition.reason,
+							intentId: verdict.intentId,
+							reason: verdict.reason,
 						} ),
-						type: INTENT_LOG_UPDATE_TYPES.VOIDED,
+						type: INTENT_LOG_UPDATE_TYPES.DISCARDED,
 					} );
 				}
 			}
-			return dispositions;
+			return verdicts;
 		},
 		rowsAfter: ( cursor: number ) => rows.slice( cursor ),
 		rowCount: () => rows.length,
@@ -107,7 +107,7 @@ function makeWireServer() {
 /**
  * Connects a session to the wire server the way the polling transport does:
  * queued local updates are sent with each poll; the response's rows are
- * processed first, then the dispositions ack (the transport-guaranteed
+ * processed first, then the verdicts ack (the transport-guaranteed
  * ordering).
  *
  * @param wire    Wire server.
@@ -125,18 +125,18 @@ function connect(
 	return {
 		poll() {
 			const sent = queue.splice( 0 );
-			const dispositions = sent.length
-				? wire.ingest( sent, session.actorId )
+			const verdicts = sent.length
+				? wire.ingest( sent, session.authorTabId )
 				: null;
 			const updates = wire.rowsAfter( this.cursor );
 			this.cursor = wire.rowCount();
 			for ( const update of updates ) {
 				session.receiveUpdate( update );
 			}
-			if ( dispositions && session.receiveDispositions ) {
-				session.receiveDispositions( dispositions );
+			if ( verdicts && session.receiveVerdicts ) {
+				session.receiveVerdicts( verdicts );
 			}
-			return dispositions;
+			return verdicts;
 		},
 		cursor: 0,
 	};
@@ -230,16 +230,16 @@ describe( 'intent-log session codec', () => {
 		const acks = [
 			{
 				intentId: stale.intentId,
-				status: 'voided',
+				status: 'discarded',
 				reason: 'stale-base',
 			},
 			{
 				intentId: rejected.intentId,
-				status: 'escalated',
+				status: 'held',
 				reason: 'requires-approval',
 			},
 		];
-		session.receiveDispositions!( acks );
+		session.receiveVerdicts!( acks );
 		expect( recover ).toHaveBeenCalledTimes( 1 );
 		const [ { base, target, seq } ] = recover.mock.calls[ 0 ];
 		expect( seq ).toBe( 0 );
@@ -255,7 +255,7 @@ describe( 'intent-log session codec', () => {
 			'To be or not to be'
 		);
 		expect( session.getPendingCount() ).toBe( 0 );
-		session.receiveDispositions!( acks );
+		session.receiveVerdicts!( acks );
 		expect( recover ).toHaveBeenCalledTimes( 1 );
 	} );
 
@@ -308,12 +308,12 @@ describe( 'intent-log session codec', () => {
 		expect( session.hasDeferredReset() ).toBe( true );
 		expect( session.getSeq() ).not.toBe( 40 );
 
-		// The pending intent settles (the server voided it as below the
+		// The pending intent settles (the server discarded it as below the
 		// horizon) — the deferred reset applies immediately after.
-		session.receiveDispositions!( [
+		session.receiveVerdicts!( [
 			{
 				intentId: pending.intentId,
-				status: 'voided',
+				status: 'discarded',
 				reason: 'stale-base',
 			} as never,
 		] );
@@ -367,7 +367,7 @@ describe( 'intent-log session codec', () => {
 
 		const intent = session.author( 'edit_text', insertAt( 'p1', 5, '!' ) );
 
-		expect( intent.actorId ).toBe( 'u1c11' );
+		expect( intent.authorTabId ).toBe( 'u1c11' );
 		expect( intent.payload.field ).toBe( 'content' );
 		expect( session.getPendingCount() ).toBe( 1 );
 		expect( emitted ).toHaveLength( 1 );
@@ -395,10 +395,10 @@ describe( 'intent-log session codec', () => {
 		alice.author( 'edit_text', insertAt( 'p1', 0, 'AA' ) );
 		aliceLink.poll();
 		bob.author( 'edit_text', insertAt( 'p1', 5, 'B' ) );
-		const dispositions = bobLink.poll()!;
+		const verdicts = bobLink.poll()!;
 		aliceLink.poll();
 
-		expect( dispositions[ 0 ].status ).toBe( 'applied' );
+		expect( verdicts[ 0 ].status ).toBe( 'applied' );
 		expect( bob.getPendingCount() ).toBe( 0 );
 		const serverJson = canonicalJson( wire.doc() );
 		expect( canonicalJson( alice.getDocument()! ) ).toBe( serverJson );
@@ -414,7 +414,7 @@ describe( 'intent-log session codec', () => {
 		// redelivering a row. The log is positional, so before the
 		// intentId guard the duplicate counted as a NEW entry, the local
 		// head passed the server's, and every later local intent was
-		// voided as invalid-payload — silent permanent divergence.
+		// discarded as invalid-payload — silent permanent divergence.
 		const wire = makeWireServer();
 		const alice = makeSession( 1, 11 );
 		const bob = makeSession( 2, 22 );
@@ -434,16 +434,16 @@ describe( 'intent-log session codec', () => {
 		// Bob's next intent must still be accepted and converge — before
 		// the guard, the inflated local head made the server void it.
 		bob.author( 'edit_text', insertAt( 'p1', 5, 'B' ) );
-		const dispositions = bobLink.poll()!;
+		const verdicts = bobLink.poll()!;
 		aliceLink.poll();
 
-		expect( dispositions[ 0 ].status ).toBe( 'applied' );
+		expect( verdicts[ 0 ].status ).toBe( 'applied' );
 		const serverJson = canonicalJson( wire.doc() );
 		expect( canonicalJson( bob.getDocument()! ) ).toBe( serverJson );
 		expect( canonicalJson( alice.getDocument()! ) ).toBe( serverJson );
 	} );
 
-	it( 'escalates a register conflict into a proposal on every session and stays converged', () => {
+	it( 'holds a register conflict into a proposal on every session and stays converged', () => {
 		const wire = makeWireServer();
 		const alice = makeSession( 1, 11 );
 		const bob = makeSession( 2, 22 );
@@ -459,7 +459,7 @@ describe( 'intent-log session codec', () => {
 			syncId: 'p1',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		} );
 		aliceLink.poll();
 
@@ -468,22 +468,22 @@ describe( 'intent-log session codec', () => {
 			syncId: 'p1',
 			key: 'align',
 			value: 'full',
-			observedVersion: 0,
+			seenVersion: 0,
 		} );
 		const settled: unknown[] = [];
-		bob.onDisposition( ( disposition ) => settled.push( disposition ) );
-		const dispositions = bobLink.poll()!;
+		bob.onVerdict( ( verdict ) => settled.push( verdict ) );
+		const verdicts = bobLink.poll()!;
 		aliceLink.poll();
 
-		expect( dispositions[ 0 ] ).toMatchObject( {
-			status: 'escalated',
+		expect( verdicts[ 0 ] ).toMatchObject( {
+			status: 'held',
 			reason: 'attr-conflict',
 		} );
 		expect( settled ).toHaveLength( 1 );
 		expect( bob.getPendingCount() ).toBe( 0 );
 		expect( bobProposals ).toHaveLength( 1 );
 		expect( bob.getProposals()[ 0 ].reason ).toBe( 'attr-conflict' );
-		// The escalated write is parked, not applied anywhere.
+		// The held write is held, not applied anywhere.
 		const serverJson = canonicalJson( wire.doc() );
 		expect( canonicalJson( bob.getDocument()! ) ).toBe( serverJson );
 		expect( canonicalJson( alice.getDocument()! ) ).toBe( serverJson );
@@ -542,12 +542,12 @@ describe( 'intent-log session codec', () => {
 		] );
 		const first = bobLink.poll()!;
 		expect( first ).toMatchObject( [
-			{ status: 'escalated', reason: 'concurrent-replace-overlap' },
+			{ status: 'held', reason: 'concurrent-replace-overlap' },
 		] );
 		// The review item names the row that settled it: Alice's, at 0.
 		expect( bob.getProposals()[ 0 ] ).toMatchObject( {
 			reason: 'concurrent-replace-overlap',
-			atSeq: 0,
+			clashSeq: 0,
 		} );
 		expect( bob.getDocument()!.root[ 0 ].fields.content.text ).toBe(
 			'Hello all'
@@ -559,25 +559,25 @@ describe( 'intent-log session codec', () => {
 			{ type: 'edit_text', payload: insertAt( 'p1', 11, '!' ) },
 		] );
 		// The tab decides it: the edit is marked, and not on screen.
-		expect( after.setAside ).toEqual( {
-			reason: 'dependent-on-escalated',
-			atSeq: 0,
+		expect( after.heldByTab ).toEqual( {
+			reason: 'dependent-on-held',
+			clashSeq: 0,
 		} );
 		expect( after.baseSeq ).toBe( 0 );
 		expect(
-			bob.getPredictedSetAside().map( ( edit ) => edit.intentId )
+			bob.getPredictedHeld().map( ( edit ) => edit.intentId )
 		).toEqual( [ after.intentId ] );
 		expect( bob.getDocument()!.root[ 0 ].fields.content.text ).toBe(
 			'Hello all'
 		);
 		const second = bobLink.poll()!;
 		expect( second[ 0 ] ).toMatchObject( {
-			status: 'escalated',
-			reason: 'dependent-on-escalated',
+			status: 'held',
+			reason: 'dependent-on-held',
 		} );
 		expect(
 			bob.getProposals().map( ( proposal ) => proposal.reason )
-		).toEqual( [ 'concurrent-replace-overlap', 'dependent-on-escalated' ] );
+		).toEqual( [ 'concurrent-replace-overlap', 'dependent-on-held' ] );
 		aliceLink.poll();
 		const serverJson = canonicalJson( wire.doc() );
 		expect( canonicalJson( bob.getDocument()! ) ).toBe( serverJson );
@@ -590,7 +590,7 @@ describe( 'intent-log session codec', () => {
 		const [ clean ] = bob.authorFromEditor( [
 			{ type: 'edit_text', payload: insertAt( 'p1', 1, 'x' ) },
 		] );
-		expect( clean.setAside ).toBeUndefined();
+		expect( clean.heldByTab ).toBeUndefined();
 		const third = bobLink.poll()!;
 		expect( third[ 0 ] ).toMatchObject( { status: 'applied' } );
 		expect( wire.doc().root[ 0 ].fields.content.text ).toBe( 'Hxello all' );
@@ -680,7 +680,7 @@ describe( 'intent-log session codec', () => {
 			type: INTENT_LOG_UPDATE_TYPES.INTENT,
 			data: JSON.stringify( {
 				intentId: id,
-				actorId: 'u9c99',
+				authorTabId: 'u9c99',
 				baseSeq: seq - 1,
 				txnId: null,
 				type: 'edit_text',
@@ -777,13 +777,13 @@ describe( 'intent-log session codec', () => {
 			syncId: 'p1',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		} );
 		bob.author( 'set_attr', {
 			syncId: 'p1',
 			key: 'align',
 			value: 'full',
-			observedVersion: 0,
+			seenVersion: 0,
 		} );
 		aliceLink.poll();
 		bobLink.poll();
@@ -793,16 +793,16 @@ describe( 'intent-log session codec', () => {
 
 		const settled = jest.fn();
 		const changed = jest.fn();
-		alice.onDisposition( settled );
+		alice.onVerdict( settled );
 		alice.onProposalsChange( changed );
 
 		// Alice decides. The item closes here at once.
-		alice.resolveProposal( item.intent.intentId, 'restored' );
+		alice.resolveProposal( item.intent.intentId, 'accepted' );
 		expect( alice.getOpenProposals() ).toHaveLength( 0 );
 		changed.mockClear();
 
 		// The server answers that she may not decide it.
-		alice.receiveDispositions!( [
+		alice.receiveVerdicts!( [
 			{
 				intentId: item.intent.intentId,
 				status: 'refused',
@@ -822,15 +822,15 @@ describe( 'intent-log session codec', () => {
 		const aliceLink = connect( wire, alice );
 		aliceLink.poll();
 		const settled = jest.fn();
-		alice.onDisposition( settled );
+		alice.onVerdict( settled );
 
 		alice.author( 'edit_text', insertAt( 'p1', 0, 'x' ) );
 		const before = canonicalJson( alice.getDocument()! );
 
 		// The server answers an update it could read no id from like this.
 		// This session never sends one, so the answer settles nothing.
-		alice.receiveDispositions!( [
-			{ row: 0, status: 'voided', reason: 'invalid-payload' },
+		alice.receiveVerdicts!( [
+			{ row: 0, status: 'discarded', reason: 'invalid-payload' },
 		] );
 
 		expect( settled ).not.toHaveBeenCalled();
@@ -838,7 +838,7 @@ describe( 'intent-log session codec', () => {
 		expect( canonicalJson( alice.getDocument()! ) ).toBe( before );
 	} );
 
-	it( 'settles a voided intent through its marker row', () => {
+	it( 'settles a discarded intent through its marker row', () => {
 		const wire = makeWireServer();
 		const alice = makeSession( 1, 11 );
 		const bob = makeSession( 2, 22 );
@@ -850,10 +850,10 @@ describe( 'intent-log session codec', () => {
 		alice.author( 'remove_block', { syncId: 'p1' } );
 		aliceLink.poll();
 		bob.author( 'remove_block', { syncId: 'p1' } );
-		const dispositions = bobLink.poll()!;
+		const verdicts = bobLink.poll()!;
 
-		expect( dispositions[ 0 ] ).toMatchObject( {
-			status: 'voided',
+		expect( verdicts[ 0 ] ).toMatchObject( {
+			status: 'discarded',
 			reason: 'already-removed',
 		} );
 		expect( bob.getPendingCount() ).toBe( 0 );
@@ -874,10 +874,10 @@ describe( 'intent-log session codec', () => {
 		alice.author( 'edit_text', insertAt( 'q1', 0, 'Q: ' ) );
 		aliceLink.poll();
 		bob.author( 'edit_text', insertAt( 'q1', 0, 'Wm. ', 'citation' ) );
-		const dispositions = bobLink.poll()!;
+		const verdicts = bobLink.poll()!;
 		aliceLink.poll();
 
-		expect( dispositions[ 0 ].status ).toBe( 'applied' );
+		expect( verdicts[ 0 ].status ).toBe( 'applied' );
 		const doc = wire.doc();
 		expect( doc.root[ 1 ].fields.content.text ).toBe(
 			'Q: To be or not to be'
@@ -919,7 +919,7 @@ describe( 'intent-log session codec', () => {
 		expect(
 			updates.map( ( update: EngineUpdate ) => update.type )
 		).toEqual( [ 'intent' ] );
-		expect( readSentUpdates( updates, session.actorId ) ).toEqual( [
+		expect( readSentUpdates( updates, session.authorTabId ) ).toEqual( [
 			intent,
 		] );
 
@@ -965,7 +965,7 @@ describe( 'intent-log session codec', () => {
 		const remote = ( intentId: string, offset: number ) => ( {
 			data: JSON.stringify( {
 				intentId,
-				actorId: 'u9c9',
+				authorTabId: 'u9c9',
 				baseSeq: 0,
 				txnId: null,
 				type: 'edit_text',
@@ -987,17 +987,17 @@ describe( 'intent-log session codec', () => {
 		session.receiveUpdate( {
 			data: JSON.stringify( {
 				intent: {
-					intentId: 'parked-1',
-					actorId: 'u8c8',
+					intentId: 'held-1',
+					authorTabId: 'u8c8',
 					baseSeq: 0,
 					txnId: null,
 					type: 'edit_text',
 					payload: rewriteAt( 'p1', 5, 1, '!' ),
 				},
-				actorId: 'u8c8',
+				authorTabId: 'u8c8',
 				reason: 'concurrent-replace-overlap',
 			} ),
-			type: INTENT_LOG_UPDATE_TYPES.PARKED,
+			type: INTENT_LOG_UPDATE_TYPES.HELD,
 		} );
 
 		// The editor catches up to the head. Without the open proposal the
@@ -1010,10 +1010,10 @@ describe( 'intent-log session codec', () => {
 		// Closing the proposal releases the floor.
 		session.receiveUpdate( {
 			data: JSON.stringify( {
-				proposalId: 'parked-1',
-				resolution: 'dismissed',
+				heldEditId: 'held-1',
+				decision: 'dismissed',
 			} ),
-			type: INTENT_LOG_UPDATE_TYPES.RESOLVED,
+			type: INTENT_LOG_UPDATE_TYPES.DECIDED,
 		} );
 		session.setShownSeq( session.getSeq() );
 		session.receiveUpdate( remote( 'r4', 3 ) );

@@ -1,7 +1,7 @@
 <?php
 /**
  * Unit tests for WP_Intent_Log_Engine internals — genesis mapping, room
- * state reconstruction, and duplicate-snapshot resolution — driving the
+ * state reconstruction, and duplicate-snapshot decision — driving the
  * engine instance directly rather than through the REST transport.
  *
  * @package Gutenberg
@@ -319,12 +319,12 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 					'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
 					'data' => wp_json_encode(
 						array(
-							'intentId' => 's-1',
-							'actorId'  => 'ignored',
-							'baseSeq'  => 0,
-							'txnId'    => null,
-							'type'     => 'edit_text',
-							'payload'  => array(
+							'intentId'    => 's-1',
+							'authorTabId' => 'ignored',
+							'baseSeq'     => 0,
+							'txnId'       => null,
+							'type'        => 'edit_text',
+							'payload'     => array(
 								'syncId' => $target,
 								'field'  => 'content',
 								'ops'    => WP_Intent_Log_Text_Ops::change_ops( 0, 0, 'x' ),
@@ -336,7 +336,7 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 			array()
 		);
 
-		$this->assertSame( 'applied', $result['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $result['verdicts'][0]['status'] );
 	}
 
 	public function test_room_state_rebuild_lets_voided_markers_override_intent_rows() {
@@ -347,18 +347,18 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		self::snapshot_doc( self::engine(), $room );
 
 		/*
-		 * Simulate an apply-time-voided intent as the engine persists it:
-		 * the transformed intent lives in the log AND a voided marker
-		 * records its true disposition.
+		 * Simulate an apply-time-discarded intent as the engine persists it:
+		 * the transformed intent lives in the log AND a discarded marker
+		 * records its true verdict.
 		 */
 		$storage = new WP_RTC_Table_Storage();
 		$intent  = array(
-			'intentId' => 'av-1',
-			'actorId'  => 'u9c9',
-			'baseSeq'  => 0,
-			'txnId'    => null,
-			'type'     => 'remove_block',
-			'payload'  => array( 'syncId' => 'missing-block' ),
+			'intentId'    => 'av-1',
+			'authorTabId' => 'u9c9',
+			'baseSeq'     => 0,
+			'txnId'       => null,
+			'type'        => 'remove_block',
+			'payload'     => array( 'syncId' => 'missing-block' ),
 		);
 		$storage->add_update(
 			$room,
@@ -379,11 +379,11 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 						'reason'   => 'already-removed',
 					)
 				),
-				'type'      => WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED,
+				'type'      => WP_Intent_Log_Engine::UPDATE_TYPE_DISCARDED,
 			)
 		);
 
-		// Redelivery through a fresh engine settles as voided, not applied.
+		// Redelivery through a fresh engine settles as discarded, not applied.
 		$result = self::engine()->handle_updates(
 			$room,
 			9,
@@ -401,11 +401,11 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 			array(
 				array(
 					'intentId' => 'av-1',
-					'status'   => 'voided',
+					'status'   => 'discarded',
 					'reason'   => 'already-removed',
 				),
 			),
-			$result['dispositions']
+			$result['verdicts']
 		);
 		$this->assertSame( 1, self::engine()->head_seq( $room ), 'The stored edit is still in the history.' );
 	}

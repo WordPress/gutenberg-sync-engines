@@ -549,7 +549,7 @@ async function runConcurrencyPhase( engine, workers, requests, paragraphs ) {
 	const latencies = [];
 	const errors = {};
 	const voidReasons = {};
-	const dispositions = { applied: 0, escalated: 0, voided: 0 };
+	const verdicts = { applied: 0, held: 0, discarded: 0 };
 	let nonBenignVoids = 0;
 	for ( const out of outputs ) {
 		const line = out.match( /BENCH_WORKER (\{.*\})/ );
@@ -571,8 +571,8 @@ async function runConcurrencyPhase( engine, workers, requests, paragraphs ) {
 			voidReasons[ reason ] = ( voidReasons[ reason ] ?? 0 ) + count;
 		}
 		nonBenignVoids += parsed.non_benign_voids ?? 0;
-		for ( const key of Object.keys( dispositions ) ) {
-			dispositions[ key ] += parsed.dispositions[ key ];
+		for ( const key of Object.keys( verdicts ) ) {
+			verdicts[ key ] += parsed.verdicts[ key ];
 		}
 	}
 	latencies.sort( ( a, b ) => a - b );
@@ -587,7 +587,7 @@ async function runConcurrencyPhase( engine, workers, requests, paragraphs ) {
 		errors,
 		void_reasons: voidReasons,
 		non_benign_voids: nonBenignVoids,
-		dispositions,
+		verdicts,
 	};
 }
 
@@ -644,7 +644,7 @@ async function runConcurrencyMode() {
 				`    ${ loaded.requests } requests in ${ (
 					loaded.wall_ms / 1000
 				).toFixed( 1 ) } s wall; ` +
-					`${ loaded.dispositions.applied } applied / ${ loaded.dispositions.escalated } escalated / ${ loaded.dispositions.voided } voided` +
+					`${ loaded.verdicts.applied } applied / ${ loaded.verdicts.held } held / ${ loaded.verdicts.discarded } discarded` +
 					`${ voidList ? ` (${ voidList })` : '' }; errors: ${
 						errorList || 'none'
 					}`
@@ -720,7 +720,7 @@ if ( args.concurrency ) {
 		},
 	];
 	let edits = 0;
-	const dispositions = { applied: 0, escalated: 0, voided: 0 };
+	const verdicts = { applied: 0, held: 0, discarded: 0 };
 
 	for ( const { scenario, config } of certifyScenarios ) {
 		for ( const engine of ENGINES ) {
@@ -741,14 +741,14 @@ if ( args.concurrency ) {
 				}
 				checkInvariants( report, label, violations );
 				edits += report.requests;
-				for ( const key of Object.keys( dispositions ) ) {
-					dispositions[ key ] += report.quality.dispositions[ key ];
+				for ( const key of Object.keys( verdicts ) ) {
+					verdicts[ key ] += report.quality.verdicts[ key ];
 				}
 				console.log(
 					`  ${ label }: ${ report.requests } requests, ` +
-						`${ report.quality.dispositions.applied } applied / ` +
-						`${ report.quality.dispositions.escalated } escalated / ` +
-						`${ report.quality.dispositions.voided } voided, ` +
+						`${ report.quality.verdicts.applied } applied / ` +
+						`${ report.quality.verdicts.held } held / ` +
+						`${ report.quality.verdicts.discarded } discarded, ` +
 						`lost ${ report.quality.lost_work }, converged ${
 							report.quality.converged ? 'yes' : 'NO'
 						}`
@@ -760,8 +760,8 @@ if ( args.concurrency ) {
 	console.log( '' );
 	console.log(
 		`certified ${ edits } edits across ${ seeds } seed(s) x ${ ENGINES.length } engine(s) x ${ certifyScenarios.length } scenarios: ` +
-			`${ dispositions.applied } applied, ${ dispositions.escalated } escalated for review, ` +
-			`${ dispositions.voided } voided — ${
+			`${ verdicts.applied } applied, ${ verdicts.held } held for review, ` +
+			`${ verdicts.discarded } discarded — ${
 				violations.length
 					? 'INVARIANTS VIOLATED'
 					: '0 lost, all convergence-verified'
@@ -804,7 +804,7 @@ if ( args.concurrency ) {
 			}
 			console.log(
 				`service mean ${ report.service_us.mean } ms, ` +
-					`${ report.quality.dispositions.applied } applied / ${ report.quality.dispositions.escalated } escalated, ` +
+					`${ report.quality.verdicts.applied } applied / ${ report.quality.verdicts.held } held, ` +
 					`lost ${ report.quality.lost_work }, converged ${ convergedLabel }`
 			);
 			if ( report.hosting ) {

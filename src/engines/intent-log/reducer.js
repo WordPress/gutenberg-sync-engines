@@ -7,10 +7,10 @@
  * PHP twin must mirror exactly.
  *
  * The reducer is deliberately forgiving: the server only appends intents
- * that passed rebase, but the reducer still voids (never throws) on missing
+ * that passed rebase, but the reducer still discards (never throws) on missing
  * targets and on text steps that do not fit the text, and clamps
  * out-of-range split and format positions, so a replayed log can never
- * crash a replica. Every application returns a disposition.
+ * crash a replica. Every application returns a verdict.
  */
 
 import {
@@ -24,24 +24,24 @@ import {
 } from './document.js';
 import { IntentTypes } from './intents.js';
 import { apply as applyTextOps } from './text-ops.js';
-import { textSliceIntents } from './text-slices.js';
+import { payloadPartIntents } from './text-slices.js';
 
 /** @typedef {import('./engine-types').EngineBlock} EngineBlock */
 /** @typedef {import('./engine-types').EngineDocument} EngineDocument */
 /** @typedef {import('./engine-types').EngineField} EngineField */
 /** @typedef {import('./engine-types').FormatSpan} FormatSpan */
-/** @typedef {import('./engine-types').IntentDisposition} IntentDisposition */
+/** @typedef {import('./engine-types').IntentVerdict} IntentVerdict */
 /** @typedef {import('./engine-types').IntentEnvelope} IntentEnvelope */
 /** @typedef {import('./document.js').BlockSpec} BlockSpec */
 
 /**
  * The reducer's verdict on one intent: the next document (a clone of the
- * input, whether or not anything changed) and the intent's disposition.
+ * input, whether or not anything changed) and the intent's verdict.
  *
  * @typedef {Object} ReducerResult
- * @property {EngineDocument}    doc         Next document.
- * @property {IntentDisposition} disposition 'applied', or 'voided' with a
- *                                           reason.
+ * @property {EngineDocument} doc     Next document.
+ * @property {IntentVerdict}  verdict 'applied', or 'discarded' with a
+ *                                    reason.
  */
 
 /** @typedef {import('./engine-types').IntentPayload} ReducerPayload */
@@ -50,15 +50,15 @@ import { textSliceIntents } from './text-slices.js';
  * @param {EngineDocument} doc Next document.
  * @return {ReducerResult} Applied result.
  */
-const applied = ( doc ) => ( { doc, disposition: { status: 'applied' } } );
+const applied = ( doc ) => ( { doc, verdict: { status: 'applied' } } );
 /**
  * @param {EngineDocument} doc    Next document (unchanged clone).
  * @param {string}         reason Void reason.
- * @return {ReducerResult} Voided result.
+ * @return {ReducerResult} Discarded result.
  */
-const voided = ( doc, reason ) => ( {
+const discarded = ( doc, reason ) => ( {
 	doc,
-	disposition: { status: 'voided', reason },
+	verdict: { status: 'discarded', reason },
 } );
 
 /**
@@ -87,14 +87,14 @@ function insertIntoSiblings( siblings, block, afterSiblingId ) {
  *
  * @param {EngineDocument} doc    Document (not mutated).
  * @param {IntentEnvelope} intent Intent.
- * @return {ReducerResult} { doc, disposition: { status: 'applied'|'voided', reason? } }.
+ * @return {ReducerResult} { doc, verdict: { status: 'applied'|'discarded', reason? } }.
  */
 export function applyIntent( doc, intent ) {
-	if ( intent.textSlices ) {
+	if ( intent.payloadParts ) {
 		let next = doc;
-		for ( const part of textSliceIntents( intent ) ) {
+		for ( const part of payloadPartIntents( intent ) ) {
 			const result = applyIntent( next, part );
-			if ( result.disposition.status !== 'applied' ) {return {
+			if ( result.verdict.status !== 'applied' ) {return {
 				 ...result, doc };
 			}
 			next = result.doc;
@@ -108,7 +108,7 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.SET_ATTR: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			block.attrs[ payload.key ] = payload.value;
 			block.attrVersions[ payload.key ] =
@@ -119,7 +119,7 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.REMOVE_ATTR: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			delete block.attrs[ payload.key ];
 			block.attrVersions[ payload.key ] =
@@ -151,7 +151,7 @@ export function applyIntent( doc, intent ) {
 			const seenIds = new Set();
 			for ( const id of incomingIds ) {
 				if ( getBlock( next, id ) || seenIds.has( id ) ) {
-					return voided( next, 'duplicate-id' );
+					return discarded( next, 'duplicate-id' );
 				}
 				seenIds.add( id );
 			}
@@ -159,7 +159,7 @@ export function applyIntent( doc, intent ) {
 			if ( payload.parentId !== null ) {
 				const parent = getBlock( next, payload.parentId );
 				if ( ! parent ) {
-					return voided( next, 'missing-parent' );
+					return discarded( next, 'missing-parent' );
 				}
 				siblings = parent.children;
 			}
@@ -174,7 +174,7 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.REMOVE_BLOCK: {
 			const location = locateBlock( next, payload.syncId );
 			if ( ! location ) {
-				return voided( next, 'already-removed' );
+				return discarded( next, 'already-removed' );
 			}
 			location.siblings.splice( location.index, 1 );
 			return applied( next );
@@ -183,16 +183,16 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.MOVE_BLOCK: {
 			const location = locateBlock( next, payload.syncId );
 			if ( ! location ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			let siblings = next.root;
 			if ( payload.newParentId !== null ) {
 				if ( subtreeContains( location.block, payload.newParentId ) ) {
-					return voided( next, 'cycle' );
+					return discarded( next, 'cycle' );
 				}
 				const parent = getBlock( next, payload.newParentId );
 				if ( ! parent ) {
-					return voided( next, 'missing-parent' );
+					return discarded( next, 'missing-parent' );
 				}
 				siblings = parent.children;
 			}
@@ -204,10 +204,10 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.SPLIT_BLOCK: {
 			const location = locateBlock( next, payload.syncId );
 			if ( ! location ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			if ( getBlock( next, payload.newSyncId ) ) {
-				return voided( next, 'duplicate-id' );
+				return discarded( next, 'duplicate-id' );
 			}
 			const { block } = location;
 			const field = ensureField( block, payload.field );
@@ -250,21 +250,21 @@ export function applyIntent( doc, intent ) {
 			const survivor = getBlock( next, payload.survivorId );
 			const absorbedLocation = locateBlock( next, payload.absorbedId );
 			if ( ! survivor || ! absorbedLocation ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			if ( payload.survivorId === payload.absorbedId ) {
-				return voided( next, 'self-merge' );
+				return discarded( next, 'self-merge' );
 			}
 			if (
 				subtreeContains( absorbedLocation.block, payload.survivorId )
 			) {
-				return voided( next, 'cycle' );
+				return discarded( next, 'cycle' );
 			}
 			const absorbed = absorbedLocation.block;
 			// Only the named field is joined; the absorbed block's OTHER
 			// fields are dropped (matches editor merge semantics — merging
 			// into a paragraph discards a citation). A concurrent edit to a
-			// dropped field escalates during rebase, so the drop cannot
+			// dropped field holds during rebase, so the drop cannot
 			// silently swallow another actor's work.
 			const survivorField = ensureField( survivor, payload.field );
 			const absorbedField = absorbed.fields[ payload.field ] ?? {
@@ -288,7 +288,7 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.TRANSFORM_BLOCK: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			block.blockType = payload.newBlockType;
 			return applied( next );
@@ -297,7 +297,7 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.EDIT_TEXT: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			// Steps that do not fit the text change nothing, not even
 			// the list of fields.
@@ -307,7 +307,7 @@ export function applyIntent( doc, intent ) {
 			};
 			const problem = applyTextOps( field, payload.ops );
 			if ( problem ) {
-				return voided( next, problem );
+				return discarded( next, problem );
 			}
 			block.fields[ payload.field ] = field;
 			return applied( next );
@@ -316,13 +316,13 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.FORMAT_TEXT: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			const field = ensureField( block, payload.field );
 			const start = Math.min( payload.start, field.text.length );
 			const end = Math.min( payload.end, field.text.length );
 			if ( end <= start ) {
-				return voided( next, 'empty-after-clamp' );
+				return discarded( next, 'empty-after-clamp' );
 			}
 			if ( payload.on ) {
 				field.formats.push( { start, end, format: payload.format } );
@@ -353,7 +353,7 @@ export function applyIntent( doc, intent ) {
 		case IntentTypes.REPLACE_ATTR_CONTENT: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
-				return voided( next, 'missing-target' );
+				return discarded( next, 'missing-target' );
 			}
 			const field = ensureField( block, payload.field );
 			field.text = payload.newText;
@@ -362,7 +362,7 @@ export function applyIntent( doc, intent ) {
 		}
 
 		default:
-			return voided( next, 'unknown-type' );
+			return discarded( next, 'unknown-type' );
 	}
 }
 

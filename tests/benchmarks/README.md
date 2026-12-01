@@ -463,14 +463,14 @@ constructed as `new $class( int $post_id, array $workload )`).
 
 This plugin ships one dedicated profile. The **intent-log profile**
 speaks typed intents authored from each client's observed base and scores
-quality with the disposition-based oracle. Its client model is
+quality with the verdict-based oracle. Its client model is
 read-driven: each simulated client advances its observed head, register
 versions, and per-field text lengths
 by decoding the rows the engine actually delivered
 (intent rows advance the head one seq each; snapshot rows reset it to
 their seq), exactly as the production client derives its baseSeq, and in
 the single-process runner every read asserts the decoded state matches
-the shared disposition model — so a read path that dropped or mangled a
+the shared verdict model — so a read path that dropped or mangled a
 row fails the run as a convergence failure instead of drifting silently.
 Tail-positioned typing authors its insert offsets in EDITOR-TREE
 coordinates: the read-observed field length PLUS the length of the
@@ -481,7 +481,7 @@ length alone lands a deep-lagged client's tail insert mid-token, which
 is exactly how the laggy-newsroom convergence gate caught the modeling
 gap).
 It also models the client's floor-reset recovery: a compaction checkpoint
-raises the retention floor mid-round and stale-voids the intents authored
+raises the retention floor mid-round and stale-discards the intents authored
 below it, which the production client answers by re-deriving the work
 from its editor tree. The profile re-authors each such edit once as a
 follow-up ingest after the client's next read, skipping edits whose
@@ -491,7 +491,7 @@ the **opaque-relay fallback profile** — relay-convention
 `update`/`compaction` blobs with quality reported as not
 server-observable. A third-party relay-style engine benchmarks
 meaningfully out of the box; an engine with its own wire vocabulary will
-void the generic updates, and the dispositions/storage counts will show
+void the generic updates, and the verdicts/storage counts will show
 that rather than fake a result — its plugin should register a real profile
 instead.
 
@@ -540,7 +540,7 @@ instead.
   room. `storage.followups` counts protocol follow-up ingests generally
   (a relay's compaction snapshots;
   intent-log's floor-reset re-authoring after a compaction checkpoint);
-  their requests and dispositions are included in cost and quality.
+  their requests and verdicts are included in cost and quality.
   `storage.trims` counts history-trim events. The intent-log checkpoint
   path trims once per checkpoint (as does an accepted relay compaction),
   so the server's checkpoint cadence is visible instead of
@@ -548,19 +548,19 @@ instead.
 
 **Quality** — policy-correct, and only where the server can observe it:
 
-- `dispositions` — for the intent log, the count of edits that were
-  `applied` (merged), `escalated` (set aside for human review), or `voided`.
-- `escalation_rate` — escalated / total. This is **reported, not
+- `verdicts` — for the intent log, the count of edits that were
+  `applied` (merged), `held` (set aside for human review), or `discarded`.
+- `escalation_rate` — held / total. This is **reported, not
   penalized**: sending a genuine conflict to review is the point, not a
   failure.
 - `lost_work` — edits that were dropped without being applied or preserved
-  for review (a `voided` with a non-benign reason; each authoring profile
+  for review (a `discarded` with a non-benign reason; each authoring profile
   classifies which void reasons are benign for ITS engine). The project's
   policy is *never lose work*; this asserts it. It is `0` in every scenario
   here.
 - `converged` — the materialized document matches the engine's own account
   of the session: every `applied` edit's unique token appears in the content
-  exactly once, no `escalated` edit's token leaked into the content, the
+  exactly once, no `held` edit's token leaked into the content, the
   block structure is intact, and each block's final attribute value is the
   last applied write in server order. Failures are itemized in
   `quality.convergence_failures`.
@@ -568,7 +568,7 @@ instead.
 **Entity-field registers** (the `set_property`, `set_terms`, and
 `set_meta` ops) never materialize
 into post content, so their oracle uses the engine's other observables.
-Concurrent writes to the same property escalate the later
+Concurrent writes to the same property hold the later
 writer (`property-conflict`, the attr-conflict analog); the profile
 asserts every client's wire-decoded property state — what a production
 editor would display — equals the last applied write in server order.
@@ -642,11 +642,11 @@ paragraphs only (identified by delimiter-terminated markers
 each block is removed at most once. In most scenarios text edits also stay
 on genesis paragraphs and removals target only the remover's own earlier
 inserts, so every marker's presence in the final document follows purely
-from the engine's dispositions. `remove-contention` deliberately relaxes
+from the engine's verdicts. `remove-contention` deliberately relaxes
 both rules to produce concurrent edit-into-a-removed-block conflicts and
 stays decidable through a scoping rule the profiles share: a text token is
 expected in the materialized content iff its edit applied AND its target
-block's final state is alive, both facts the dispositions already
+block's final state is alive, both facts the verdicts already
 determine. Same seed ⇒ same workload.
 
 Clients author from the state observed at their own last read, so a laggy
@@ -696,7 +696,7 @@ composes measured service times with the workload's concurrency histogram
 (cheap, deterministic); the measurement runs truly parallel processes against
 the shared database (real, noisy, and the only way to exercise the
 engine's actual race behavior). No quality oracles run in this mode — it is
-a latency and failure-mode probe, with dispositions and void reasons
+a latency and failure-mode probe, with verdicts and void reasons
 reported for context.
 
 JSON reports land in `bench-results/`. Individual runs go through wp-cli
@@ -808,8 +808,8 @@ rounds): intent-log mean service ~0.42 ms. The `laggy-newsroom` scenario
 (one client reading every 10th round;
 part of the engines-suite matrix, at mixed-newsroom size) loses nothing:
 intent-log
-absorbs stale bases with deeper transforms (~24% escalated, 38 benign
-voids, 13 floor-reset re-authoring follow-ups, heavier catch-up reads —
+absorbs stale bases with deeper transforms (~24% held, 38 benign
+discards, 13 floor-reset re-authoring follow-ups, heavier catch-up reads —
 and its deep-stale tail inserts are what force the profile's editor-tree
 offset coordinates; see the profile description above).
 
@@ -819,7 +819,7 @@ convergence-verified through the marker oracle.
 
 Remove contention (one client types into an inserted block another
 client concurrently removes; 60 rounds, 4 clients): **intent-log
-escalates the trailing edit** (~12% of edits escalate, the trailing
+holds the trailing edit** (~12% of edits hold, the trailing
 keystrokes parking as `target-deleted`; when the text lands first, both
 apply and the token legitimately vanishes with the removed block).
 Zero lost work, convergence-verified
@@ -829,7 +829,7 @@ checkpoints stale-void in-flight seed inserts, and the profile re-authors
 them like the production client would.
 
 Field sync (entity-property, taxonomy-term, and post-meta register
-writes alongside typing; 60 rounds, 4 clients): **intent-log escalates each
+writes alongside typing; 60 rounds, 4 clients): **intent-log holds each
 later concurrent writer per register** (54 of 240 edits, ~22%, parking
 as `property-conflict`). Register traffic is also the cheapest ingest
 (~0.5 ms mean, with no text transform). Zero lost work, every
@@ -850,7 +850,7 @@ What the numbers say:
   the merge) and in return keeps storage bounded through checkpointing and
   gives a server-side, policy-correct quality signal — nothing lost, every
   conflict surfaced for review. Under a `contended-paragraph` load (4
-  editors on one block) it escalates ~74% and still loses nothing.
+  editors on one block) it holds ~74% and still loses nothing.
 
 ## Limitations
 

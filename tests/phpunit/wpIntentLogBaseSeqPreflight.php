@@ -178,7 +178,7 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 			true
 		);
 		$this->assertNotWPError( $second );
-		$this->assertSame( array( 'applied' ), array_column( (array) WP_Intent_Log_Base_Seq_Preflight::last_dispositions(), 'status' ) );
+		$this->assertSame( array( 'applied' ), array_column( (array) WP_Intent_Log_Base_Seq_Preflight::last_verdicts(), 'status' ) );
 
 		$saved = get_post( $post_id )->post_content;
 		$this->assertStringContainsString( 'from the first script', $saved, 'The first save must survive the second.' );
@@ -217,16 +217,16 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 		$this->assertSame(
 			array(
 				array(
-					'status' => 'escalated',
+					'status' => 'held',
 					'reason' => 'content-replaced',
 				),
 			),
 			array_map(
-				static function ( $disposition ) {
-					unset( $disposition['intentId'] );
-					return $disposition;
+				static function ( $verdict ) {
+					unset( $verdict['intentId'] );
+					return $verdict;
 				},
-				(array) WP_Intent_Log_Base_Seq_Preflight::last_dispositions()
+				(array) WP_Intent_Log_Base_Seq_Preflight::last_verdicts()
 			)
 		);
 
@@ -244,10 +244,10 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 			'i-align',
 			'set_attr',
 			array(
-				'syncId'          => $ids[0],
-				'key'             => 'align',
-				'value'           => 'wide',
-				'observedVersion' => 0,
+				'syncId'      => $ids[0],
+				'key'         => 'align',
+				'value'       => 'wide',
+				'seenVersion' => 0,
 			)
 		);
 
@@ -267,14 +267,14 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 		);
 		$this->assertNotWPError( $updated, 'Intent-log never rejects on conflict: clean intents land, contested ones park.' );
 
-		$dispositions = WP_Intent_Log_Base_Seq_Preflight::last_dispositions();
-		$escalated    = array_filter(
-			(array) $dispositions,
-			static function ( $disposition ) {
-				return 'escalated' === ( $disposition['status'] ?? null );
+		$verdicts = WP_Intent_Log_Base_Seq_Preflight::last_verdicts();
+		$held     = array_filter(
+			(array) $verdicts,
+			static function ( $verdict ) {
+				return 'held' === ( $verdict['status'] ?? null );
 			}
 		);
-		$this->assertNotEmpty( $escalated, 'The register collision must surface, not overwrite.' );
+		$this->assertNotEmpty( $held, 'The register collision must surface, not overwrite.' );
 
 		// Canonical (and the saved post) keep the session's value.
 		$this->assertStringContainsString( '"align":"wide"', get_post( $post_id )->post_content );

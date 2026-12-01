@@ -19,14 +19,14 @@ import { SECOND_USER } from '../../config/collaboration-utils';
 
 interface WsDebugState {
 	open: boolean;
-	parked: string[];
+	held: string[];
 }
 
 async function wsState( page: Page ): Promise< WsDebugState > {
 	return await page.evaluate( () => {
 		const state = ( window as Window & { __wpSyncWsState?: WsDebugState } )
 			.__wpSyncWsState;
-		return state ?? { open: false, parked: [] };
+		return state ?? { open: false, held: [] };
 	} );
 }
 
@@ -89,12 +89,12 @@ test.describe( 'Collaboration - websocket fallback to short polling', () => {
 		);
 		browser.newContext = newContext;
 
-		// Both tabs report a closed socket with the post room parked.
+		// Both tabs report a closed socket with the post room held.
 		for ( const target of [ page, joined.page ] ) {
 			await expect
 				.poll( () => wsState( target ), { timeout: 20000 } )
 				.toMatchObject( { open: false } );
-			expect( ( await wsState( target ) ).parked.length ).toBeGreaterThan(
+			expect( ( await wsState( target ) ).held.length ).toBeGreaterThan(
 				0
 			);
 		}

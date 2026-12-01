@@ -64,9 +64,9 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	 * Dispatches one room request and returns the room response.
 	 *
 	 * The server does not send a verdict that a row of the same answer
-	 * tells. `dispositions` in the returned array has one verdict per
+	 * tells. `verdicts` in the returned array has one verdict per
 	 * update all the same, read the way a tab reads them. What the
-	 * server sent is in `sent_dispositions`, when it sent any.
+	 * server sent is in `sent_verdicts`, when it sent any.
 	 *
 	 * @param array $updates   Typed updates to send.
 	 * @param array $overrides Room payload overrides.
@@ -105,10 +105,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			return $room_response;
 		}
 
-		if ( isset( $room_response['dispositions'] ) ) {
-			$room_response['sent_dispositions'] = $room_response['dispositions'];
+		if ( isset( $room_response['verdicts'] ) ) {
+			$room_response['sent_verdicts'] = $room_response['verdicts'];
 		}
-		$room_response['dispositions'] = Intent_Log_Sent_Verdicts::read( $room['updates'], $room_response );
+		$room_response['verdicts'] = Intent_Log_Sent_Verdicts::read( $room['updates'], $room_response );
 
 		return $room_response;
 	}
@@ -125,8 +125,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'data' => wp_json_encode(
 				array_merge(
 					array(
-						'actorId' => 'client-supplied-and-ignored',
-						'txnId'   => null,
+						'authorTabId' => 'client-supplied-and-ignored',
+						'txnId'       => null,
 					),
 					$intent
 				)
@@ -180,7 +180,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			),
 			$block['attrs']['_wrapper']
 		);
-		$this->assertArrayNotHasKey( 'dispositions', $room_response );
+		$this->assertArrayNotHasKey( 'verdicts', $room_response );
 	}
 
 	public function test_a_send_is_answered_with_the_verdict_and_the_head_cursor() {
@@ -203,7 +203,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					'status'   => 'applied',
 				),
 			),
-			$room_response['dispositions']
+			$room_response['verdicts']
 		);
 		$this->assertGreaterThan( 0, $room_response['end_cursor'], 'The head this write produced.' );
 
@@ -214,10 +214,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array_column( $author['updates'], 'type' )
 		);
 		$this->assertSame( $room_response['end_cursor'], $author['end_cursor'], 'The send reported the head a later read reaches.' );
-		$this->assertArrayNotHasKey( 'dispositions', $author );
+		$this->assertArrayNotHasKey( 'verdicts', $author );
 	}
 
-	public function test_applied_intent_returns_disposition_and_reaches_other_clients_transformed() {
+	public function test_applied_intent_returns_verdict_and_reaches_other_clients_transformed() {
 		$insert        = self::intent_update(
 			array(
 				'intentId' => 'i-1',
@@ -235,7 +235,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					'status'   => 'applied',
 				),
 			),
-			$room_response['dispositions']
+			$room_response['verdicts']
 		);
 
 		// A second client (and the author) receive snapshot + the intent row
@@ -247,7 +247,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$types
 		);
 		$stored = json_decode( $other['updates'][1]['data'], true );
-		$this->assertSame( 'u' . self::$editor_id . 'c101', $stored['actorId'] );
+		$this->assertSame( 'u' . self::$editor_id . 'c101', $stored['authorTabId'] );
 	}
 
 	public function test_accepted_row_the_transform_moved_keeps_the_authored_payload() {
@@ -267,7 +267,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		// further along: accepted, moved past the peer's text.
 		$this->poll( array( $typed( 'p-z', 0, 'Z', 0 ) ), array( 'client_id' => 202 ) );
 		$moved = $this->poll( array( $typed( 'a-x', 2, 'x', 0 ) ) );
-		$this->assertSame( 'applied', $moved['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $moved['verdicts'][0]['status'] );
 		// A keystroke authored after observing the peer is stored as sent.
 		$this->poll( array( $typed( 'a-y', 4, 'y', 2 ) ) );
 
@@ -290,10 +290,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				array( 'retain' => 2 ),
 				array( 'insert' => 'x' ),
 			),
-			$rows['a-x']['authoredPayload']['ops']
+			$rows['a-x']['payloadAsSent']['ops']
 		);
-		$this->assertArrayNotHasKey( 'authoredPayload', $rows['p-z'] );
-		$this->assertArrayNotHasKey( 'authoredPayload', $rows['a-y'] );
+		$this->assertArrayNotHasKey( 'payloadAsSent', $rows['p-z'] );
+		$this->assertArrayNotHasKey( 'payloadAsSent', $rows['a-y'] );
 	}
 
 	public function test_conflicting_intent_escalates_into_a_delivered_proposal() {
@@ -306,10 +306,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => $target,
-							'key'             => 'align',
-							'value'           => 'wide',
-							'observedVersion' => 0,
+							'syncId'      => $target,
+							'key'         => 'align',
+							'value'       => 'wide',
+							'seenVersion' => 0,
 						),
 					)
 				),
@@ -324,10 +324,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => $target,
-							'key'             => 'align',
-							'value'           => 'full',
-							'observedVersion' => 0,
+							'syncId'      => $target,
+							'key'         => 'align',
+							'value'       => 'full',
+							'seenVersion' => 0,
 						),
 					)
 				),
@@ -335,22 +335,22 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array( 'client_id' => 202 )
 		);
 
-		$this->assertSame( 'escalated', $room_response['dispositions'][0]['status'] );
-		$this->assertSame( 'attr-conflict', $room_response['dispositions'][0]['reason'] );
+		$this->assertSame( 'held', $room_response['verdicts'][0]['status'] );
+		$this->assertSame( 'attr-conflict', $room_response['verdicts'][0]['reason'] );
 
 		$catchup   = $this->poll( array(), array( 'client_id' => 303 ) );
 		$proposals = array_values(
 			array_filter(
 				$catchup['updates'],
 				static function ( $update ) {
-					return WP_Intent_Log_Engine::UPDATE_TYPE_PARKED === $update['type'];
+					return WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $update['type'];
 				}
 			)
 		);
 		$this->assertCount( 1, $proposals );
 		$proposal = json_decode( $proposals[0]['data'], true );
 		$this->assertSame( 'b-1', $proposal['intent']['intentId'] );
-		$this->assertSame( 'u' . self::$editor_id . 'c202', $proposal['actorId'] );
+		$this->assertSame( 'u' . self::$editor_id . 'c202', $proposal['authorTabId'] );
 	}
 
 	/**
@@ -360,18 +360,18 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	 * @param int        $offset    Where the text goes.
 	 * @param string     $text      Inserted text.
 	 * @param int        $base_seq  The position the edit was made at.
-	 * @param array|null $set_aside The tab's own set-aside mark, if any.
+	 * @param array|null $held_by_tab The tab's own set-aside mark, if any.
 	 * @return array Typed update.
 	 */
-	private static function typed( string $id, int $offset, string $text, int $base_seq, ?array $set_aside = null ): array {
+	private static function typed( string $id, int $offset, string $text, int $base_seq, ?array $held_by_tab = null ): array {
 		$intent = array(
 			'intentId' => $id,
 			'baseSeq'  => $base_seq,
 			'type'     => 'edit_text',
 			'payload'  => self::text_edit( self::paragraph_id(), $offset, 0, $text ),
 		);
-		if ( null !== $set_aside ) {
-			$intent['setAside'] = $set_aside;
+		if ( null !== $held_by_tab ) {
+			$intent['heldByTab'] = $held_by_tab;
 		}
 		return self::intent_update( $intent );
 	}
@@ -379,12 +379,12 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	/**
 	 * The review items stored in the room, as a new tab receives them.
 	 *
-	 * @return array[] Decoded `parked` rows.
+	 * @return array[] Decoded `held` rows.
 	 */
 	private function review_items(): array {
 		$items = array();
 		foreach ( $this->poll( array(), array( 'client_id' => 303 ) )['updates'] as $update ) {
-			if ( WP_Intent_Log_Engine::UPDATE_TYPE_PARKED === $update['type'] ) {
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $update['type'] ) {
 				$items[] = json_decode( $update['data'], true );
 			}
 		}
@@ -408,7 +408,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		// The typist has not seen the peer. "l" was typed after "ki", and
 		// "o" after "l": one request, both made at position 2.
 		$answer = $this->poll( array( self::typed( 't-l', 2, 'l', 2 ), self::typed( 't-o', 3, 'o', 2 ) ) );
-		$this->assertSame( array( 'applied', 'applied' ), array_column( $answer['dispositions'], 'status' ) );
+		$this->assertSame( array( 'applied', 'applied' ), array_column( $answer['verdicts'], 'status' ) );
 		$this->assertSame( array(), $this->review_items() );
 
 		// Two inserts at one place keep the order the server took them in.
@@ -430,15 +430,15 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$early   = self::typed( 'h-b', 1, 'b', 0 );
 		$refusal = array(
 			'intentId' => 'h-b',
-			'status'   => 'voided',
+			'status'   => 'discarded',
 			'reason'   => 'stale-base',
 		);
 		$first   = $this->poll( array( $early ) );
-		$this->assertSame( array( $refusal ), $first['dispositions'] );
+		$this->assertSame( array( $refusal ), $first['verdicts'] );
 
 		// Sent again, it is refused again, and nothing was stored for it.
 		$second = $this->poll( array( $early ) );
-		$this->assertSame( array( $refusal ), $second['dispositions'] );
+		$this->assertSame( array( $refusal ), $second['verdicts'] );
 		$this->assertSame( $first['total_updates'], $second['total_updates'] );
 		foreach ( $second['updates'] as $update ) {
 			$this->assertStringNotContainsString( 'h-b', $update['data'] );
@@ -447,11 +447,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		// Another tab may still name that position: the row after it is
 		// not its own.
 		$peer = $this->poll( array( self::typed( 'p-c', 0, 'c', 0 ) ), array( 'client_id' => 202 ) );
-		$this->assertSame( 'applied', $peer['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $peer['verdicts'][0]['status'] );
 
 		// Made after the answer, the sender's next edit is taken.
 		$next = $this->poll( array( self::typed( 'h-d', 1, 'd', 2 ) ) );
-		$this->assertSame( 'applied', $next['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $next['verdicts'][0]['status'] );
 	}
 
 	/**
@@ -485,8 +485,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					'X',
 					1,
 					array(
-						'reason' => 'position-in-deleted-range',
-						'atSeq'  => 1,
+						'reason'   => 'position-in-deleted-range',
+						'clashSeq' => 1,
 					)
 				),
 				// Typed on top of it while the editor still showed it.
@@ -496,8 +496,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					'Y',
 					1,
 					array(
-						'reason' => 'dependent-on-escalated',
-						'atSeq'  => 1,
+						'reason'   => 'dependent-on-held',
+						'clashSeq' => 1,
 					)
 				),
 				// Typed after the editor showed the text without them.
@@ -508,28 +508,28 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array(
 				array(
 					'intentId' => 't-x',
-					'status'   => 'escalated',
+					'status'   => 'held',
 					'reason'   => 'position-in-deleted-range',
 				),
 				array(
 					'intentId' => 't-y',
-					'status'   => 'escalated',
-					'reason'   => 'dependent-on-escalated',
+					'status'   => 'held',
+					'reason'   => 'dependent-on-held',
 				),
 				array(
 					'intentId' => 't-b',
 					'status'   => 'applied',
 				),
 			),
-			$answer['dispositions']
+			$answer['verdicts']
 		);
 
 		// Each review item holds the edit as its author sent it, the reason
 		// and the row the tab named.
 		$items = $this->review_items();
 		$this->assertSame( array( 't-x', 't-y' ), array_column( array_column( $items, 'intent' ), 'intentId' ) );
-		$this->assertSame( array( 'position-in-deleted-range', 'dependent-on-escalated' ), array_column( $items, 'reason' ) );
-		$this->assertSame( array( 1, 1 ), array_column( $items, 'atSeq' ) );
+		$this->assertSame( array( 'position-in-deleted-range', 'dependent-on-held' ), array_column( $items, 'reason' ) );
+		$this->assertSame( array( 1, 1 ), array_column( $items, 'clashSeq' ) );
 		$this->assertSame(
 			array(
 				array( 'retain' => 4 ),
@@ -545,7 +545,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		// The next request starts clean: nothing of the set-aside letters
 		// is remembered against the typist.
 		$next = $this->poll( array( self::typed( 't-c', 1, 'C', 3 ) ) );
-		$this->assertSame( 'applied', $next['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $next['verdicts'][0]['status'] );
 	}
 
 	/**
@@ -562,11 +562,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$marked  = static function ( string $id, $mark ): array {
 			return self::intent_update(
 				array(
-					'intentId' => $id,
-					'baseSeq'  => 0,
-					'type'     => 'edit_text',
-					'payload'  => self::text_edit( self::paragraph_id(), 1, 0, 'C' ),
-					'setAside' => $mark,
+					'intentId'  => $id,
+					'baseSeq'   => 0,
+					'type'      => 'edit_text',
+					'payload'   => self::text_edit( self::paragraph_id(), 1, 0, 'C' ),
+					'heldByTab' => $mark,
 				)
 			);
 		};
@@ -575,49 +575,49 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$marked(
 				'm-own',
 				array(
-					'reason' => 'position-in-deleted-range',
-					'atSeq'  => 0,
+					'reason'   => 'position-in-deleted-range',
+					'clashSeq' => 0,
 				)
 			),
 			// A row that is not there.
 			$marked(
 				'm-missing',
 				array(
-					'reason' => 'position-in-deleted-range',
-					'atSeq'  => 99,
+					'reason'   => 'position-in-deleted-range',
+					'clashSeq' => 99,
 				)
 			),
 			// A reason that is not one.
 			$marked(
 				'm-reason',
 				array(
-					'reason' => 'because',
-					'atSeq'  => 1,
+					'reason'   => 'because',
+					'clashSeq' => 1,
 				)
 			),
 			// A reason the planner never gives.
 			$marked(
 				'm-approval',
 				array(
-					'reason' => WP_Intent_Log_Engine::ESCALATION_REQUIRES_APPROVAL,
-					'atSeq'  => 1,
+					'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
+					'clashSeq' => 1,
 				)
 			),
 			// An extra member.
 			$marked(
 				'm-extra',
 				array(
-					'reason' => 'position-in-deleted-range',
-					'atSeq'  => 1,
-					'extra'  => true,
+					'reason'   => 'position-in-deleted-range',
+					'clashSeq' => 1,
+					'extra'    => true,
 				)
 			),
 			// A position that is not a whole number, zero or more.
 			$marked(
 				'm-negative',
 				array(
-					'reason' => 'position-in-deleted-range',
-					'atSeq'  => -1,
+					'reason'   => 'position-in-deleted-range',
+					'clashSeq' => -1,
 				)
 			),
 			// Not a mark at all.
@@ -627,23 +627,23 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$ids = array( 'm-own', 'm-missing', 'm-reason', 'm-approval', 'm-extra', 'm-negative', 'm-true', 'm-null' );
 
 		$first = $this->poll( $updates );
-		$this->assertSame( $ids, array_column( $first['dispositions'], 'intentId' ) );
-		$this->assertSame( array_fill( 0, count( $ids ), 'voided' ), array_column( $first['dispositions'], 'status' ) );
-		$this->assertSame( array_fill( 0, count( $ids ), 'invalid-payload' ), array_column( $first['dispositions'], 'reason' ) );
+		$this->assertSame( $ids, array_column( $first['verdicts'], 'intentId' ) );
+		$this->assertSame( array_fill( 0, count( $ids ), 'discarded' ), array_column( $first['verdicts'], 'status' ) );
+		$this->assertSame( array_fill( 0, count( $ids ), 'invalid-payload' ), array_column( $first['verdicts'], 'reason' ) );
 		$this->assertSame( array(), $this->review_items() );
 
 		// Each refusal is stored as a marker.
-		$voided = array();
+		$discarded = array();
 		foreach ( $this->poll( array(), array( 'client_id' => 303 ) )['updates'] as $update ) {
-			if ( WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED === $update['type'] ) {
-				$voided[] = json_decode( $update['data'], true )['intentId'];
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_DISCARDED === $update['type'] ) {
+				$discarded[] = json_decode( $update['data'], true )['intentId'];
 			}
 		}
-		$this->assertEqualSets( $ids, $voided );
+		$this->assertEqualSets( $ids, $discarded );
 
 		// Sent again, each gets the same answer and nothing more is stored.
 		$second = $this->poll( $updates );
-		$this->assertSame( $first['dispositions'], $second['dispositions'] );
+		$this->assertSame( $first['verdicts'], $second['verdicts'] );
 		$this->assertSame( $first['total_updates'], $second['total_updates'] );
 
 		// A mark that names the peer's row is taken.
@@ -652,14 +652,14 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				$marked(
 					'm-good',
 					array(
-						'reason' => 'position-in-deleted-range',
-						'atSeq'  => 1,
+						'reason'   => 'position-in-deleted-range',
+						'clashSeq' => 1,
 					)
 				),
 			)
 		);
-		$this->assertSame( 'escalated', $taken['dispositions'][0]['status'] );
-		$this->assertSame( 'position-in-deleted-range', $taken['dispositions'][0]['reason'] );
+		$this->assertSame( 'held', $taken['verdicts'][0]['status'] );
+		$this->assertSame( 'position-in-deleted-range', $taken['verdicts'][0]['reason'] );
 	}
 
 	/**
@@ -673,7 +673,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$edit  = self::typed( 'once-1', 0, 'a', 0 );
 		$first = $this->poll( array( $edit ) );
 
-		$this->assertArrayNotHasKey( 'sent_dispositions', $first, 'The stored edit is the answer.' );
+		$this->assertArrayNotHasKey( 'sent_verdicts', $first, 'The stored edit is the answer.' );
 		$stored = array();
 		foreach ( $first['updates'] as $row ) {
 			if ( WP_Intent_Log_Engine::UPDATE_TYPE_INTENT === $row['type'] ) {
@@ -692,7 +692,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					'status'   => 'applied',
 				),
 			),
-			$again['sent_dispositions']
+			$again['sent_verdicts']
 		);
 		$this->assertSame( array(), $again['updates'] );
 
@@ -705,13 +705,13 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array(
 				array(
 					'intentId' => 'once-3',
-					'status'   => 'voided',
+					'status'   => 'discarded',
 					'reason'   => 'stale-base',
 				),
 			),
-			$mixed['sent_dispositions']
+			$mixed['sent_verdicts']
 		);
-		$this->assertSame( array( 'applied', 'voided' ), array_column( $mixed['dispositions'], 'status' ) );
+		$this->assertSame( array( 'applied', 'discarded' ), array_column( $mixed['verdicts'], 'status' ) );
 	}
 
 	public function test_redelivered_intent_settles_identically_without_growing_the_log() {
@@ -724,15 +724,15 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			)
 		);
 		$first  = $this->poll( array( $delete ) );
-		$this->assertSame( 'applied', $first['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $first['verdicts'][0]['status'] );
 		$total = $first['total_updates'];
 
 		$second = $this->poll( array( $delete ) );
-		$this->assertSame( $first['dispositions'], $second['dispositions'] );
+		$this->assertSame( $first['verdicts'], $second['verdicts'] );
 		$this->assertSame( $total, $second['total_updates'] );
 	}
 
-	public function test_voided_disposition_is_persistent_across_redelivery() {
+	public function test_voided_verdict_is_persistent_across_redelivery() {
 		$target = self::paragraph_id();
 		$this->poll(
 			array(
@@ -746,7 +746,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		// Another client's concurrent remove of the same block voids clean.
+		// Another client's concurrent remove of the same block discards clean.
 		$void  = self::intent_update(
 			array(
 				'intentId' => 'r-2',
@@ -756,11 +756,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			)
 		);
 		$first = $this->poll( array( $void ), array( 'client_id' => 202 ) );
-		$this->assertSame( 'voided', $first['dispositions'][0]['status'] );
-		$this->assertSame( 'already-removed', $first['dispositions'][0]['reason'] );
+		$this->assertSame( 'discarded', $first['verdicts'][0]['status'] );
+		$this->assertSame( 'already-removed', $first['verdicts'][0]['reason'] );
 
 		$second = $this->poll( array( $void ), array( 'client_id' => 202 ) );
-		$this->assertSame( $first['dispositions'], $second['dispositions'] );
+		$this->assertSame( $first['verdicts'], $second['verdicts'] );
 	}
 
 	public function test_old_protocol_is_refused_before_reading_rows() {
@@ -787,10 +787,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	private static function format_in_parts( string $id, int $base_seq, array $parts ): array {
 		return self::intent_update(
 			array(
-				'intentId'   => $id,
-				'baseSeq'    => $base_seq,
-				'type'       => 'format_text',
-				'payload'    => array(
+				'intentId'     => $id,
+				'baseSeq'      => $base_seq,
+				'type'         => 'format_text',
+				'payload'      => array(
 					'syncId' => self::paragraph_id(),
 					'field'  => 'content',
 					'start'  => 1,
@@ -798,7 +798,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					'format' => 'bold',
 					'on'     => true,
 				),
-				'textSlices' => $parts,
+				'payloadParts' => $parts,
 			)
 		);
 	}
@@ -823,7 +823,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			),
 			array( 'client_id' => 202 )
 		);
-		$this->assertSame( 'applied', $split['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $split['verdicts'][0]['status'] );
 
 		/*
 		 * A tab had made letters 1 to 4 bold and had not sent that yet
@@ -861,7 +861,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'applied', $result['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $result['verdicts'][0]['status'] );
 
 		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 		$doc    = $engine->document_at( $this->room(), 2 );
@@ -915,11 +915,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			)
 		);
 
-		foreach ( $result['dispositions'] as $disposition ) {
-			$this->assertSame( 'voided', $disposition['status'] );
-			$this->assertSame( 'invalid-payload', $disposition['reason'] );
+		foreach ( $result['verdicts'] as $verdict ) {
+			$this->assertSame( 'discarded', $verdict['status'] );
+			$this->assertSame( 'invalid-payload', $verdict['reason'] );
 		}
-		$this->assertCount( 4, $result['dispositions'] );
+		$this->assertCount( 4, $result['verdicts'] );
 	}
 
 	public function test_malformed_intent_and_server_emitted_types_are_rejected() {
@@ -937,14 +937,14 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array(
 				array(
 					'row'    => 0,
-					'status' => 'voided',
+					'status' => 'discarded',
 					'reason' => 'invalid-type',
 				),
 			),
-			$bad_type['dispositions']
+			$bad_type['verdicts']
 		);
 
-		// A malformed envelope voids PER-INTENT (a request-level 400 would
+		// A malformed envelope discards PER-INTENT (a request-level 400 would
 		// let one bad row starve every valid edit in the batch and wedge
 		// the author's outbox in a permanent retry loop).
 		$malformed = $this->poll(
@@ -958,10 +958,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$this->assertSame(
 			array(
 				'intentId' => 'x',
-				'status'   => 'voided',
+				'status'   => 'discarded',
 				'reason'   => 'invalid-payload',
 			),
-			$malformed['dispositions'][0]
+			$malformed['verdicts'][0]
 		);
 
 		// baseSeq beyond the log head is malformed, not a crash.
@@ -977,7 +977,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'invalid-payload', $future['dispositions'][0]['reason'] );
+		$this->assertSame( 'invalid-payload', $future['verdicts'][0]['reason'] );
 
 		// A valid intent in the SAME batch as a malformed one still lands.
 		$mixed    = $this->poll(
@@ -996,8 +996,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$statuses = array_column( $mixed['dispositions'], 'status', 'intentId' );
-		$this->assertSame( 'voided', $statuses['bad-1'] );
+		$statuses = array_column( $mixed['verdicts'], 'status', 'intentId' );
+		$this->assertSame( 'discarded', $statuses['bad-1'] );
 		$this->assertSame( 'applied', $statuses['good-1'] );
 	}
 
@@ -1015,7 +1015,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'invalid-payload', $unknown['dispositions'][0]['reason'] );
+		$this->assertSame( 'invalid-payload', $unknown['verdicts'][0]['reason'] );
 
 		// Known type, wrong-typed field (a length must be a whole number
 		// above zero). Pre-validation this fataled inside typed planner code.
@@ -1038,7 +1038,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'invalid-payload', $wrong_type['dispositions'][0]['reason'] );
+		$this->assertSame( 'invalid-payload', $wrong_type['verdicts'][0]['reason'] );
 
 		// Missing required field.
 		$missing = $this->poll(
@@ -1056,7 +1056,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'invalid-payload', $missing['dispositions'][0]['reason'] );
+		$this->assertSame( 'invalid-payload', $missing['verdicts'][0]['reason'] );
 
 		// Steps that are not in the one form the library writes: a keep at
 		// the end, and an insert after the delete it replaces.
@@ -1083,7 +1083,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					),
 				)
 			);
-			$this->assertSame( 'invalid-payload', $steps['dispositions'][0]['reason'], $id );
+			$this->assertSame( 'invalid-payload', $steps['verdicts'][0]['reason'], $id );
 		}
 
 		// The three text edits of protocol 3 are no longer edit types.
@@ -1123,8 +1123,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					),
 				)
 			);
-			$this->assertSame( 'voided', $old['dispositions'][0]['status'], $type );
-			$this->assertSame( 'invalid-payload', $old['dispositions'][0]['reason'], $type );
+			$this->assertSame( 'discarded', $old['verdicts'][0]['status'], $type );
+			$this->assertSame( 'invalid-payload', $old['verdicts'][0]['reason'], $type );
 		}
 
 		// A syncId containing `::` would silently break the frame-key
@@ -1148,7 +1148,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'invalid-payload', $frame_breaker['dispositions'][0]['reason'] );
+		$this->assertSame( 'invalid-payload', $frame_breaker['verdicts'][0]['reason'] );
 
 		// Extraneous payload fields are rejected (closed vocabulary).
 		$extraneous = $this->poll(
@@ -1168,7 +1168,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		);
 		$this->assertSame(
 			'invalid-payload',
-			$extraneous['dispositions'][0]['reason']
+			$extraneous['verdicts'][0]['reason']
 		);
 	}
 
@@ -1194,7 +1194,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 				array( 'client_id' => $client_id )
 			);
-			$this->assertSame( 'applied', $response['dispositions'][0]['status'], "intent at seq {$base_seq}+{$i}" );
+			$this->assertSame( 'applied', $response['verdicts'][0]['status'], "intent at seq {$base_seq}+{$i}" );
 		}
 	}
 
@@ -1243,7 +1243,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 				array( 'client_id' => 202 )
 			);
-			$this->assertSame( 'applied', $result['dispositions'][0]['status'] );
+			$this->assertSame( 'applied', $result['verdicts'][0]['status'] );
 			$this->type_intents( 7, 2 );
 			$join     = $this->poll( array(), array( 'client_id' => 303 ) );
 			$snapshot = json_decode( $join['updates'][0]['data'], true );
@@ -1263,7 +1263,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 				$tail['fields']['content']['formats']
 			);
-			$this->assertStringNotContainsString( 'textSlices', wp_json_encode( $snapshot['doc'] ) );
+			$this->assertStringNotContainsString( 'payloadParts', wp_json_encode( $snapshot['doc'] ) );
 		} finally {
 			remove_filter( 'wp_rtc_intent_log_checkpoint_interval', $interval );
 		}
@@ -1288,16 +1288,16 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 							'baseSeq'  => 0,
 							'type'     => 'set_attr',
 							'payload'  => array(
-								'syncId'          => $target,
-								'key'             => 'align',
-								'value'           => 'wide',
-								'observedVersion' => 0,
+								'syncId'      => $target,
+								'key'         => 'align',
+								'value'       => 'wide',
+								'seenVersion' => 0,
 							),
 						)
 					),
 				)
 			);
-			$escalated = $this->poll(
+			$held = $this->poll(
 				array(
 					self::intent_update(
 						array(
@@ -1305,17 +1305,17 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 							'baseSeq'  => 0,
 							'type'     => 'set_attr',
 							'payload'  => array(
-								'syncId'          => $target,
-								'key'             => 'align',
-								'value'           => 'full',
-								'observedVersion' => 0,
+								'syncId'      => $target,
+								'key'         => 'align',
+								'value'       => 'full',
+								'seenVersion' => 0,
 							),
 						)
 					),
 				),
 				array( 'client_id' => 202 )
 			);
-			$this->assertSame( 'escalated', $escalated['dispositions'][0]['status'] );
+			$this->assertSame( 'held', $held['verdicts'][0]['status'] );
 
 			// Cross the interval twice: two checkpoints, one trim.
 			$this->type_intents( 4, 1 );
@@ -1329,10 +1329,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$this->assertNotEmpty( $first['checkpoint'] );
 			$this->assertGreaterThan( 0, $first['seq'] );
 
-			// The parked proposal SURVIVED the trim.
+			// The held proposal SURVIVED the trim.
 			$proposals = array();
 			foreach ( $join['updates'] as $update ) {
-				if ( WP_Intent_Log_Engine::UPDATE_TYPE_PARKED === $update['type'] ) {
+				if ( WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $update['type'] ) {
 					$proposals[] = json_decode( $update['data'], true );
 				}
 			}
@@ -1374,10 +1374,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$this->assertSame(
 				array(
 					'intentId' => 'stale-1',
-					'status'   => 'voided',
+					'status'   => 'discarded',
 					'reason'   => 'stale-base',
 				),
-				$stale_write['dispositions'][0]
+				$stale_write['verdicts'][0]
 			);
 		} finally {
 			remove_filter( 'wp_rtc_intent_log_checkpoint_interval', $interval );
@@ -1385,12 +1385,12 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
-	 * Escalates one attr conflict and returns the losing intent id.
+	 * Holds one attr conflict and returns the losing intent id.
 	 *
 	 * @param string $suffix   Unique id suffix.
 	 * @param int    $base_seq The room's newest position. Both writers saw
 	 *                         it, and neither saw the other's write.
-	 * @return string The escalated proposal id.
+	 * @return string The held proposal id.
 	 */
 	private function escalate_attr_conflict( string $suffix, int $base_seq = 0 ): string {
 		$target = self::paragraph_id();
@@ -1402,10 +1402,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => $base_seq,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => $target,
-							'key'             => "k$suffix",
-							'value'           => 'a',
-							'observedVersion' => 0,
+							'syncId'      => $target,
+							'key'         => "k$suffix",
+							'value'       => 'a',
+							'seenVersion' => 0,
 						),
 					)
 				),
@@ -1419,98 +1419,98 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => $base_seq,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => $target,
-							'key'             => "k$suffix",
-							'value'           => 'b',
-							'observedVersion' => 0,
+							'syncId'      => $target,
+							'key'         => "k$suffix",
+							'value'       => 'b',
+							'seenVersion' => 0,
 						),
 					)
 				),
 			),
 			array( 'client_id' => 202 )
 		);
-		$this->assertSame( 'escalated', $response['dispositions'][0]['status'] );
+		$this->assertSame( 'held', $response['verdicts'][0]['status'] );
 		return "lose-$suffix";
 	}
 
 	/**
-	 * Builds one resolution update row.
+	 * Builds one decision update row.
 	 *
-	 * @param string $proposal_id Proposal id.
-	 * @param string $resolution  restored|dismissed.
+	 * @param string $held_edit_id Proposal id.
+	 * @param string $decision  restored|dismissed.
 	 * @return array Typed update.
 	 */
-	private static function resolution_update( string $proposal_id, string $resolution ): array {
+	private static function decision_update( string $held_edit_id, string $decision ): array {
 		return array(
-			'type' => WP_Intent_Log_Engine::UPDATE_TYPE_RESOLVED,
+			'type' => WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED,
 			'data' => wp_json_encode(
 				array(
-					'proposalId' => $proposal_id,
-					'resolution' => $resolution,
+					'heldEditId' => $held_edit_id,
+					'decision'   => $decision,
 				)
 			),
 		);
 	}
 
 	public function test_proposals_carry_review_context_and_resolve_idempotently() {
-		$proposal_id = $this->escalate_attr_conflict( '1' );
+		$held_edit_id = $this->escalate_attr_conflict( '1' );
 
-		// The parked row carries review context: settlement seq, server
+		// The held row carries review context: settlement seq, server
 		// time, and a content excerpt of the target block.
 		$catchup   = $this->poll( array(), array( 'client_id' => 303 ) );
 		$proposals = array_values(
 			array_filter(
 				$catchup['updates'],
 				static function ( $update ) {
-					return WP_Intent_Log_Engine::UPDATE_TYPE_PARKED === $update['type'];
+					return WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $update['type'];
 				}
 			)
 		);
 		$this->assertCount( 1, $proposals );
 		$proposal = json_decode( $proposals[0]['data'], true );
-		$this->assertSame( $proposal_id, $proposal['intent']['intentId'] );
-		$this->assertArrayHasKey( 'at', $proposal );
-		$this->assertArrayHasKey( 'time', $proposal );
+		$this->assertSame( $held_edit_id, $proposal['intent']['intentId'] );
+		$this->assertArrayHasKey( 'heldAtSeq', $proposal );
+		$this->assertArrayHasKey( 'heldAtTime', $proposal );
 		$this->assertSame( 'Hello world', $proposal['context']['excerpt'] );
 
 		// Resolving appends ONE row, stamped server-side, acked as resolved.
 		$resolve = $this->poll(
-			array( self::resolution_update( $proposal_id, 'dismissed' ) ),
+			array( self::decision_update( $held_edit_id, 'dismissed' ) ),
 			array( 'client_id' => 303 )
 		);
 		$this->assertSame(
 			array(
-				'intentId' => $proposal_id,
-				'status'   => 'resolved',
+				'intentId' => $held_edit_id,
+				'status'   => 'decided',
 			),
-			$resolve['dispositions'][0]
+			$resolve['verdicts'][0]
 		);
-		$after       = $this->poll( array(), array( 'client_id' => 404 ) );
-		$resolutions = array_values(
+		$after     = $this->poll( array(), array( 'client_id' => 404 ) );
+		$decisions = array_values(
 			array_filter(
 				$after['updates'],
 				static function ( $update ) {
-					return WP_Intent_Log_Engine::UPDATE_TYPE_RESOLVED === $update['type'];
+					return WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED === $update['type'];
 				}
 			)
 		);
-		$this->assertCount( 1, $resolutions );
-		$resolution = json_decode( $resolutions[0]['data'], true );
-		$this->assertSame( 'dismissed', $resolution['resolution'] );
-		$this->assertSame( 'u' . self::$editor_id . 'c303', $resolution['resolvedBy'] );
+		$this->assertCount( 1, $decisions );
+		$decision = json_decode( $decisions[0]['data'], true );
+		$this->assertSame( 'dismissed', $decision['decision'] );
+		$this->assertSame( 'u' . self::$editor_id . 'c303', $decision['decidedBy'] );
 
 		// Idempotent: re-resolving (or resolving an unknown id) acks
 		// without growing the row count.
 		$total    = $after['total_updates'];
 		$again    = $this->poll(
 			array(
-				self::resolution_update( $proposal_id, 'restored' ),
-				self::resolution_update( 'never-existed', 'dismissed' ),
+				self::decision_update( $held_edit_id, 'accepted' ),
+				self::decision_update( 'never-existed', 'dismissed' ),
 			),
 			array( 'client_id' => 303 )
 		);
-		$statuses = array_column( $again['dispositions'], 'status' );
-		$this->assertSame( array( 'resolved', 'resolved' ), $statuses );
+		$statuses = array_column( $again['verdicts'], 'status' );
+		$this->assertSame( array( 'decided', 'decided' ), $statuses );
 		$this->assertSame( $total, $again['total_updates'] );
 	}
 
@@ -1525,7 +1525,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$kept_id     = $this->escalate_attr_conflict( 'kept' );
 			$resolved_id = $this->escalate_attr_conflict( 'done', 1 );
 			$this->poll(
-				array( self::resolution_update( $resolved_id, 'dismissed' ) ),
+				array( self::decision_update( $resolved_id, 'dismissed' ) ),
 				array( 'client_id' => 505 )
 			);
 
@@ -1533,18 +1533,18 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$this->type_intents( 4, 2 );
 			$this->type_intents( 4, 6 );
 
-			$join         = $this->poll( array(), array( 'client_id' => 606 ) );
-			$proposal_ids = array();
+			$join          = $this->poll( array(), array( 'client_id' => 606 ) );
+			$held_edit_ids = array();
 			foreach ( $join['updates'] as $update ) {
-				if ( WP_Intent_Log_Engine::UPDATE_TYPE_PARKED === $update['type'] ) {
-					$decoded        = json_decode( $update['data'], true );
-					$proposal_ids[] = $decoded['intent']['intentId'];
+				if ( WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $update['type'] ) {
+					$decoded         = json_decode( $update['data'], true );
+					$held_edit_ids[] = $decoded['intent']['intentId'];
 				}
 			}
 			// The open proposal survives compaction; the resolved pair aged
 			// out with the trim.
-			$this->assertContains( $kept_id, $proposal_ids );
-			$this->assertNotContains( $resolved_id, $proposal_ids );
+			$this->assertContains( $kept_id, $held_edit_ids );
+			$this->assertNotContains( $resolved_id, $held_edit_ids );
 		} finally {
 			remove_filter( 'wp_rtc_intent_log_checkpoint_interval', $interval );
 		}
@@ -1582,7 +1582,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$this->assertArrayHasKey( '_debug', $response );
 			$debug = $response['_debug'];
 			$this->assertSame( 1, $debug['plan']['applied'] );
-			$this->assertSame( 0, $debug['plan']['escalated'] );
+			$this->assertSame( 0, $debug['plan']['held'] );
 			$this->assertFalse( $debug['checkpoint'] );
 			$this->assertArrayHasKey( 'lock_wait_ms', $debug );
 			$this->assertArrayHasKey( 'head_seq', $debug );
@@ -1634,10 +1634,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => self::paragraph_id(),
-							'key'             => 'align',
-							'value'           => 'wide',
-							'observedVersion' => 0,
+							'syncId'      => self::paragraph_id(),
+							'key'         => 'align',
+							'value'       => 'wide',
+							'seenVersion' => 0,
 						),
 					)
 				),
@@ -1775,7 +1775,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
-	 * Parked rows currently in the room feed, decoded.
+	 * Held rows currently in the room feed, decoded.
 	 *
 	 * @param int $client_id Polling client.
 	 * @return array Decoded proposal payloads.
@@ -1784,7 +1784,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$catchup = $this->poll( array(), array( 'client_id' => $client_id ) );
 		$rows    = array();
 		foreach ( $catchup['updates'] as $update ) {
-			if ( WP_Intent_Log_Engine::UPDATE_TYPE_PARKED === $update['type'] ) {
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $update['type'] ) {
 				$rows[] = json_decode( $update['data'], true );
 			}
 		}
@@ -1898,35 +1898,35 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$this->assertSame(
 			array(
 				'intentId' => 'kses-1',
-				'status'   => 'escalated',
-				'reason'   => WP_Intent_Log_Engine::ESCALATION_REQUIRES_APPROVAL,
+				'status'   => 'held',
+				'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
 			),
-			$response['dispositions'][0]
+			$response['verdicts'][0]
 		);
 
-		// The parked proposal is delivered like any other, with the reason,
+		// The held proposal is delivered like any other, with the reason,
 		// server-side attribution, and review context.
 		$proposals = $this->proposal_rows();
 		$this->assertCount( 1, $proposals );
 		$this->assertSame( 'requires-approval', $proposals[0]['reason'] );
-		$this->assertSame( 'u' . self::$editor_id . 'c101', $proposals[0]['actorId'] );
-		$this->assertArrayHasKey( 'at', $proposals[0] );
-		$this->assertArrayHasKey( 'time', $proposals[0] );
+		$this->assertSame( 'u' . self::$editor_id . 'c101', $proposals[0]['authorTabId'] );
+		$this->assertArrayHasKey( 'heldAtSeq', $proposals[0] );
+		$this->assertArrayHasKey( 'heldAtTime', $proposals[0] );
 
 		// Nothing reached the document.
 		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 		$this->assertStringNotContainsString( '<script>', (string) $engine->materialize( $this->room() ) );
 
-		// Redelivery acks identically without a second parked row.
+		// Redelivery acks identically without a second held row.
 		$again = $this->poll(
 			array( self::object_block_intent( 'kses-1', '<script>alert(1)</script>' ) )
 		);
-		$this->assertSame( 'escalated', $again['dispositions'][0]['status'] );
+		$this->assertSame( 'held', $again['verdicts'][0]['status'] );
 		$this->assertCount( 1, $this->proposal_rows( 910 ) );
 
 		// The proposal resolves like any other (a discard here).
-		$resolve = $this->poll( array( self::resolution_update( 'kses-1', 'dismissed' ) ) );
-		$this->assertSame( 'resolved', $resolve['dispositions'][0]['status'] );
+		$resolve = $this->poll( array( self::decision_update( 'kses-1', 'dismissed' ) ) );
+		$this->assertSame( 'decided', $resolve['verdicts'][0]['status'] );
 	}
 
 	public function test_benign_formats_from_filtered_author_apply() {
@@ -1935,7 +1935,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$response = $this->poll(
 			array( self::format_intent( 'kses-ok', 'a|{"href":"https://example.com/"}' ) )
 		);
-		$this->assertSame( 'applied', $response['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'] );
 
 		$engine  = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 		$content = $engine->materialize( $this->room() );
@@ -1949,7 +1949,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$applied = $this->poll(
 			array( self::object_block_intent( 'kses-app', '<script>alert(1)</script>' ) )
 		);
-		$this->assertSame( 'applied', $applied['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $applied['verdicts'][0]['status'] );
 
 		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 		$this->assertStringContainsString( '<script>alert(1)</script>', (string) $engine->materialize( $this->room() ) );
@@ -1985,10 +1985,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$this->assertSame(
 			array(
 				'intentId' => 'kses-off',
-				'status'   => 'escalated',
-				'reason'   => WP_Intent_Log_Engine::ESCALATION_REQUIRES_APPROVAL,
+				'status'   => 'held',
+				'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
 			),
-			$off['dispositions'][0]
+			$off['verdicts'][0]
 		);
 
 		// The approved markup is still in the canonical document.
@@ -2010,9 +2010,9 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				'baseSeq'  => 0,
 				'type'     => 'set_property',
 				'payload'  => array(
-					'name'            => $name,
-					'value'           => $value,
-					'observedVersion' => 0,
+					'name'        => $name,
+					'value'       => $value,
+					'seenVersion' => 0,
 				),
 			)
 		);
@@ -2033,10 +2033,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$this->assertSame(
 			array(
 				'intentId' => 'kses-prop',
-				'status'   => 'escalated',
-				'reason'   => WP_Intent_Log_Engine::ESCALATION_REQUIRES_APPROVAL,
+				'status'   => 'held',
+				'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
 			),
-			$response['dispositions'][0]
+			$response['verdicts'][0]
 		);
 	}
 
@@ -2060,7 +2060,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$statuses = wp_list_pluck( $response['dispositions'], 'status' );
+		$statuses = wp_list_pluck( $response['verdicts'], 'status' );
 		$this->assertSame( array( 'applied', 'applied', 'applied', 'applied' ), $statuses );
 	}
 
@@ -2076,10 +2076,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'escalated', $response['dispositions'][0]['status'] );
+		$this->assertSame( 'held', $response['verdicts'][0]['status'] );
 		$this->assertSame(
-			WP_Intent_Log_Engine::ESCALATION_REQUIRES_APPROVAL,
-			$response['dispositions'][0]['reason']
+			WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
+			$response['verdicts'][0]['reason']
 		);
 	}
 
@@ -2098,7 +2098,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'applied', $response['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'] );
 
 		$engine  = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 		$content = $engine->materialize( $this->room() );
@@ -2124,9 +2124,9 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			)
 		);
 
-		// The WHOLE unit parks: the benign member depends on the escalated
+		// The WHOLE unit parks: the benign member depends on the held
 		// block existing, so applying it alone would be meaningless.
-		$reasons = array_column( $response['dispositions'], 'reason' );
+		$reasons = array_column( $response['verdicts'], 'reason' );
 		$this->assertSame( array( 'requires-approval', 'requires-approval' ), $reasons );
 		$this->assertCount( 2, $this->proposal_rows() );
 
@@ -2145,20 +2145,20 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => self::paragraph_id(),
-							'key'             => '_wrapper',
-							'value'           => array(
+							'syncId'      => self::paragraph_id(),
+							'key'         => '_wrapper',
+							'value'       => array(
 								'open'  => '<script>',
 								'close' => '</script>',
 							),
-							'observedVersion' => 0,
+							'seenVersion' => 0,
 						),
 					)
 				),
 			)
 		);
-		$this->assertSame( 'escalated', $response['dispositions'][0]['status'] );
-		$this->assertSame( 'requires-approval', $response['dispositions'][0]['reason'] );
+		$this->assertSame( 'held', $response['verdicts'][0]['status'] );
+		$this->assertSame( 'requires-approval', $response['verdicts'][0]['reason'] );
 
 		// A benign wrapper (the codec's own shape for wrapped blocks) is
 		// fine.
@@ -2170,19 +2170,19 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => self::paragraph_id(),
-							'key'             => '_wrapper',
-							'value'           => array(
+							'syncId'      => self::paragraph_id(),
+							'key'         => '_wrapper',
+							'value'       => array(
 								'open'  => '<pre class="wp-block-code">',
 								'close' => '</pre>',
 							),
-							'observedVersion' => 0,
+							'seenVersion' => 0,
 						),
 					)
 				),
 			)
 		);
-		$this->assertSame( 'applied', $benign['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $benign['verdicts'][0]['status'] );
 	}
 
 	public function test_unfiltered_html_users_author_protected_markup_directly() {
@@ -2191,7 +2191,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$response = $this->poll(
 			array( self::object_block_intent( 'kses-priv', '<script>x</script>' ) )
 		);
-		$this->assertSame( 'applied', $response['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'] );
 
 		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 		$this->assertStringContainsString( '<script>x</script>', (string) $engine->materialize( $this->room() ) );
@@ -2226,8 +2226,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'escalated', $response['dispositions'][0]['status'] );
-		$this->assertSame( 'requires-approval', $response['dispositions'][0]['reason'] );
+		$this->assertSame( 'held', $response['verdicts'][0]['status'] );
+		$this->assertSame( 'requires-approval', $response['verdicts'][0]['reason'] );
 
 		// Editing an existing block's raw attr is gated the same way.
 		$set_attr = $this->poll(
@@ -2238,17 +2238,17 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => self::paragraph_id(),
-							'key'             => 'content',
-							'value'           => '<script>alert(2)</script>',
-							'observedVersion' => 0,
+							'syncId'      => self::paragraph_id(),
+							'key'         => 'content',
+							'value'       => '<script>alert(2)</script>',
+							'seenVersion' => 0,
 						),
 					)
 				),
 			)
 		);
-		$this->assertSame( 'escalated', $set_attr['dispositions'][0]['status'] );
-		$this->assertSame( 'requires-approval', $set_attr['dispositions'][0]['reason'] );
+		$this->assertSame( 'held', $set_attr['verdicts'][0]['status'] );
+		$this->assertSame( 'requires-approval', $set_attr['verdicts'][0]['reason'] );
 
 		// Benign attr strings — including kses-allowed markup and nested
 		// values — still apply for filtered users.
@@ -2260,19 +2260,19 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => self::paragraph_id(),
-							'key'             => 'metadata',
-							'value'           => array(
+							'syncId'      => self::paragraph_id(),
+							'key'         => 'metadata',
+							'value'       => array(
 								'name'    => 'My block',
 								'caption' => '<em>fine</em>',
 							),
-							'observedVersion' => 0,
+							'seenVersion' => 0,
 						),
 					)
 				),
 			)
 		);
-		$this->assertSame( 'applied', $benign['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $benign['verdicts'][0]['status'] );
 	}
 
 	public function test_attr_value_transitions_are_judged_whole_not_as_deltas() {
@@ -2301,7 +2301,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'applied', $near['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $near['verdicts'][0]['status'] );
 
 		/*
 		 * Another (filtered) user swaps the square brackets for angle
@@ -2318,18 +2318,18 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 1,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => 'kses-t-nb',
-							'key'             => 'content',
-							'value'           => '<script>alert(1);</script>',
-							'observedVersion' => 0,
+							'syncId'      => 'kses-t-nb',
+							'key'         => 'content',
+							'value'       => '<script>alert(1);</script>',
+							'seenVersion' => 0,
 						),
 					)
 				),
 			),
 			array( 'client_id' => 202 )
 		);
-		$this->assertSame( 'escalated', $swapped['dispositions'][0]['status'] );
-		$this->assertSame( 'requires-approval', $swapped['dispositions'][0]['reason'] );
+		$this->assertSame( 'held', $swapped['verdicts'][0]['status'] );
+		$this->assertSame( 'requires-approval', $swapped['verdicts'][0]['reason'] );
 
 		// The document still holds the benign value.
 		$engine  = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
@@ -2347,17 +2347,17 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						'baseSeq'  => 1,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => 'kses-t-nb',
-							'key'             => 'content',
-							'value'           => '<script]alert(1);[/script]',
-							'observedVersion' => 0,
+							'syncId'      => 'kses-t-nb',
+							'key'         => 'content',
+							'value'       => '<script]alert(1);[/script]',
+							'seenVersion' => 0,
 						),
 					)
 				),
 			),
 			array( 'client_id' => 303 )
 		);
-		$this->assertSame( 'escalated', $partial['dispositions'][0]['status'] );
+		$this->assertSame( 'held', $partial['verdicts'][0]['status'] );
 	}
 
 	public function test_classic_content_syncs_as_freeform_and_materializes_bare() {
@@ -2425,7 +2425,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'invalid-payload', $insert['dispositions'][0]['reason'] );
+		$this->assertSame( 'invalid-payload', $insert['verdicts'][0]['reason'] );
 
 		$transform = $this->poll(
 			array(
@@ -2442,6 +2442,6 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		$this->assertSame( 'invalid-payload', $transform['dispositions'][0]['reason'] );
+		$this->assertSame( 'invalid-payload', $transform['verdicts'][0]['reason'] );
 	}
 }

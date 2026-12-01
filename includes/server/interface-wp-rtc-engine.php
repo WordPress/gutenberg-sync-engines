@@ -80,12 +80,12 @@ if ( ! interface_exists( 'WP_RTC_Engine' ) ) {
 		 * @param array<string, mixed>                          $context   Transport context. Currently:
 		 *                                                                 'awareness' => array<int, mixed> merged
 		 *                                                                 awareness map (client_id => state).
-		 * @return array{dispositions: array<int, mixed>|null}|WP_Error Ingest result. `dispositions`
+		 * @return array{verdicts: array<int, mixed>|null}|WP_Error Ingest result. `verdicts`
 		 *                                                             is a per-update outcome list for
 		 *                                                             engines that produce one (e.g.
-		 *                                                             applied/escalated/voided), or null
+		 *                                                             applied/held/discarded), or null
 		 *                                                             for engines that do not. An engine
-		 *                                                             may add `for_sender`: the outcomes
+		 *                                                             may add `verdicts_for_sender`: the outcomes
 		 *                                                             among them that the sender must be
 		 *                                                             sent. A transport sends that list
 		 *                                                             when it is there, and sends nothing

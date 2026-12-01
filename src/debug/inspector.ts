@@ -53,7 +53,7 @@ export interface PollRecord {
 	cursorBefore?: number;
 	cursorAfter?: number;
 	rows: DecodedRow[];
-	dispositions: Array< Record< string, unknown > >;
+	verdicts: Array< Record< string, unknown > >;
 	serverDebug?: Record< string, unknown >;
 	error?: string;
 }
@@ -142,12 +142,12 @@ function summarizeIntentPayload(
 		case 'set_attr':
 			return `${ payload.syncId } ${ payload.key }=${ JSON.stringify(
 				payload.value
-			) } (v${ payload.observedVersion })`;
+			) } (v${ payload.seenVersion })`;
 		case 'remove_attr':
 			return `${ payload.syncId } -${ payload.key }`;
 		case 'set_property':
 			return `${ payload.name }=${ JSON.stringify( payload.value ) } (v${
-				payload.observedVersion
+				payload.seenVersion
 			})`;
 		case 'insert_block': {
 			const block = payload.block as
@@ -203,9 +203,9 @@ function decodeUpdate(
 	}
 	let summary = update.type;
 	if ( 'intent' === update.type && 'string' === typeof decoded.type ) {
-		// An edit this tab sent has no `actorId`, and no `baseSeq` when
+		// An edit this tab sent has no `authorTabId`, and no `baseSeq` when
 		// it equals the one of the edit before it in the request.
-		const actor = decoded.actorId ?? 'sent';
+		const actor = decoded.authorTabId ?? 'sent';
 		const baseSeq = decoded.baseSeq ?? 'same';
 
 		summary = `${ decoded.type } ${ summarizeIntentPayload(
@@ -215,29 +215,29 @@ function decodeUpdate(
 			0,
 			12
 		) } @${ baseSeq })`;
-	} else if ( 'parked' === update.type ) {
-		// intent-log parks one intent (`intent`, `actorId`). Another
-		// engine may park a proposal (`proposalId`, `authorClientId`,
+	} else if ( 'held' === update.type ) {
+		// intent-log parks one intent (`intent`, `authorTabId`). Another
+		// engine may park a proposal (`heldEditId`, `authorClientId`,
 		// `excerpt`).
 		const intent = decoded.intent as
 			| { type?: string; intentId?: string }
 			| undefined;
 		summary = intent
-			? `parked ${ intent.type } ${ intent.intentId } (${ decoded.reason }, by ${ decoded.actorId })`
-			: `parked ${ decoded.proposalId } (${ decoded.reason }, by client ${
+			? `held ${ intent.type } ${ intent.intentId } (${ decoded.reason }, by ${ decoded.authorTabId })`
+			: `held ${ decoded.heldEditId } (${ decoded.reason }, by client ${
 					decoded.authorClientId
 			  })${ decoded.excerpt ? ` "${ decoded.excerpt }"` : '' }`;
-	} else if ( 'resolved' === update.type ) {
-		summary = `resolved ${ decoded.proposalId } ${ decoded.resolution }${
-			decoded.resolvedBy ? ` by ${ decoded.resolvedBy }` : ''
+	} else if ( 'decided' === update.type ) {
+		summary = `resolved ${ decoded.heldEditId } ${ decoded.decision }${
+			decoded.decidedBy ? ` by ${ decoded.decidedBy }` : ''
 		}`;
 	} else if ( 'snapshot' === update.type ) {
 		const doc = decoded.doc as { root?: unknown[] } | undefined;
 		summary = `snapshot seq ${ decoded.seq ?? 0 }, ${
 			doc?.root?.length ?? 0
 		} root blocks${ decoded.checkpoint ? ' (checkpoint)' : '' }`;
-	} else if ( 'voided' === update.type ) {
-		summary = `voided ${ decoded.intentId } (${ decoded.reason })`;
+	} else if ( 'discarded' === update.type ) {
+		summary = `discarded ${ decoded.intentId } (${ decoded.reason })`;
 	}
 	return { direction, type: update.type, summary, detail: decoded };
 }
@@ -264,7 +264,7 @@ function printPoll( record: PollRecord ): void {
 	const label = `sync ⇅ #${ record.id } ${ record.room }  sent ${
 		sent.length
 	} → recv ${ received.length } rows + ${
-		record.dispositions.length
+		record.verdicts.length
 	} acks${ cursor }${ timing }${
 		record.error ? `  ✗ ${ record.error }` : ''
 	}`;
@@ -276,7 +276,7 @@ function printPoll( record: PollRecord ): void {
 			row.detail ?? ''
 		);
 	}
-	for ( const ack of record.dispositions ) {
+	for ( const ack of record.verdicts ) {
 		console.log(
 			`✓ ack ${ ack.intentId } ${ ack.status }${
 				ack.reason ? ` (${ ack.reason })` : ''
@@ -294,7 +294,7 @@ interface PollEntry {
 	room: string;
 	sent: WireUpdate[];
 	received: WireUpdate[];
-	dispositions?: Array< Record< string, unknown > >;
+	verdicts?: Array< Record< string, unknown > >;
 	cursorBefore?: number;
 	cursorAfter?: number;
 	durationMs?: number;
@@ -318,7 +318,7 @@ export function recordPoll( entry: PollEntry ): void {
 	// Empty polls are the stream's noise floor: not buffered, not printed.
 	if (
 		0 === rows.length &&
-		0 === ( entry.dispositions?.length ?? 0 ) &&
+		0 === ( entry.verdicts?.length ?? 0 ) &&
 		! entry.error
 	) {
 		return;
@@ -331,7 +331,7 @@ export function recordPoll( entry: PollEntry ): void {
 		cursorBefore: entry.cursorBefore,
 		cursorAfter: entry.cursorAfter,
 		rows,
-		dispositions: entry.dispositions ?? [],
+		verdicts: entry.verdicts ?? [],
 		serverDebug: entry.serverDebug,
 		error: entry.error,
 	};
@@ -404,7 +404,7 @@ function filteredRecords( filter: LogFilter = {} ): PollRecord[] {
 				) {
 					return false;
 				}
-				if ( filter.actor && detail?.actorId !== filter.actor ) {
+				if ( filter.actor && detail?.authorTabId !== filter.actor ) {
 					return false;
 				}
 				return true;

@@ -152,8 +152,8 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 		 * @param int                                           $cursor    Client cursor.
 		 * @param array<int, array{data: string, type: string}> $updates   Updates to ingest.
 		 * @param array<string, mixed>                          $context   Transport context (unused by the relay).
-		 * @return array{dispositions: null}|WP_Error Ingest result. The relay produces no
-		 *                                            per-update dispositions.
+		 * @return array{verdicts: null}|WP_Error Ingest result. The relay produces no
+		 *                                            per-update verdicts.
 		 */
 		public function handle_updates( string $room, int $client_id, int $cursor, array $updates, array $context ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- $context is part of the WP_RTC_Engine contract.
 			foreach ( $updates as $update ) {
@@ -163,7 +163,7 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 				}
 			}
 
-			return array( 'dispositions' => null );
+			return array( 'verdicts' => null );
 		}
 
 		/**

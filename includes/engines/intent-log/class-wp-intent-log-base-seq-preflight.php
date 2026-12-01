@@ -12,7 +12,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 	 * pages) passes `intent_log_base_seq` — the room seq whose
 	 * materialization it read before editing — and its save is DIFFED
 	 * against the document at that seq and authored as ordinary typed
-	 * intents through the engine: transforms, per-intent dispositions, the
+	 * intents through the engine: transforms, per-intent verdicts, the
 	 * kses lane, and the review lane all apply exactly as they do to a
 	 * browser session's edits. The saved `post_content` is then replaced
 	 * with the merged canonical materialization (identity metadata
@@ -56,11 +56,11 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		private static $last_error = null;
 
 		/**
-		 * Dispositions of the last preflighted save's intents.
+		 * Verdicts of the last preflighted save's intents.
 		 *
 		 * @var array|null
 		 */
-		private static $last_dispositions = null;
+		private static $last_verdicts = null;
 
 		/**
 		 * Hooks the preflight.
@@ -90,15 +90,15 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		}
 
 		/**
-		 * Per-intent dispositions of the last preflighted save — how each
-		 * of the writer's edits settled (applied / escalated / voided).
+		 * Per-intent verdicts of the last preflighted save — how each
+		 * of the writer's edits settled (applied / held / discarded).
 		 *
 		 * @since 0.5.0
 		 *
-		 * @return array|null Dispositions.
+		 * @return array|null Verdicts.
 		 */
-		public static function last_dispositions(): ?array {
-			return self::$last_dispositions;
+		public static function last_verdicts(): ?array {
+			return self::$last_verdicts;
 		}
 
 		/**
@@ -136,8 +136,8 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 				return $maybe_empty;
 			}
 
-			self::$last_error        = null;
-			self::$last_dispositions = null;
+			self::$last_error    = null;
+			self::$last_verdicts = null;
 
 			$post_type = isset( $postarr['post_type'] ) ? (string) $postarr['post_type'] : (string) get_post_type( $post_id );
 			$room      = 'postType/' . $post_type . ':' . $post_id;
@@ -187,11 +187,11 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 					self::$last_error = $result;
 					return true;
 				}
-				self::$last_dispositions = $result['dispositions'];
+				self::$last_verdicts = $result['verdicts'];
 			}
 
 			// The save lands as the merged canonical (identity metadata
-			// included) — post and room stay convergent, and any parked
+			// included) — post and room stay convergent, and any held
 			// collisions surface in the review lane rather than the post.
 			$merged = $engine->materialize( $room );
 			if ( is_string( $merged ) ) {
@@ -345,10 +345,10 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 					$intents[] = array(
 						'type'    => 'replace_attr_content',
 						'payload' => array(
-							'syncId'          => $id,
-							'field'           => 'content',
-							'newText'         => (string) $new_field['text'],
-							'observedVersion' => (int) ( $versions['content'] ?? 0 ),
+							'syncId'      => $id,
+							'field'       => 'content',
+							'newText'     => (string) $new_field['text'],
+							'seenVersion' => (int) ( $versions['content'] ?? 0 ),
 						),
 					);
 					foreach ( is_array( $new_field['formats'] ?? null ) ? $new_field['formats'] : array() as $span ) {
@@ -381,10 +381,10 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 					$intents[] = array(
 						'type'    => 'set_attr',
 						'payload' => array(
-							'syncId'          => $id,
-							'key'             => (string) $key,
-							'value'           => $value,
-							'observedVersion' => (int) ( $versions[ $key ] ?? 0 ),
+							'syncId'      => $id,
+							'key'         => (string) $key,
+							'value'       => $value,
+							'seenVersion' => (int) ( $versions[ $key ] ?? 0 ),
 						),
 					);
 				}
@@ -395,9 +395,9 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 					$intents[] = array(
 						'type'    => 'remove_attr',
 						'payload' => array(
-							'syncId'          => $id,
-							'key'             => (string) $key,
-							'observedVersion' => (int) ( $versions[ $key ] ?? 0 ),
+							'syncId'      => $id,
+							'key'         => (string) $key,
+							'seenVersion' => (int) ( $versions[ $key ] ?? 0 ),
 						),
 					);
 				}

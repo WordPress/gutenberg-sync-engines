@@ -31,7 +31,11 @@ for ( const blocks of [ 1, 10, 100 ] ) {
 					offset: 1000 / blocks,
 					newSyncId: `p${ i }`,
 				},
-				{ actorId: 'alice', intentId: `split-${ i }`, baseSeq: i - 1 }
+				{
+					authorTabId: 'alice',
+					intentId: `split-${ i }`,
+					baseSeq: i - 1,
+				}
 			),
 		] );
 	}
@@ -49,12 +53,12 @@ for ( const blocks of [ 1, 10, 100 ] ) {
 		const edit = createIntent(
 			'format_text',
 			{ syncId: 'p0', start: 0, end: 1000, format: 'bold', on: true },
-			{ actorId: 'bob', intentId: 'format', baseSeq: 0 }
+			{ authorTabId: 'bob', intentId: 'format', baseSeq: 0 }
 		);
 		const beforeHeap = process.memoryUsage().heapUsed;
 		const beforeCpu = process.cpuUsage();
 		const start = performance.now();
-		const [ disposition ] = serverIngestBatch( server, [ edit ] );
+		const [ verdict ] = serverIngestBatch( server, [ edit ] );
 		wall += performance.now() - start;
 		const used = process.cpuUsage( beforeCpu );
 		cpu += ( used.user + used.system ) / 1000;
@@ -62,7 +66,7 @@ for ( const blocks of [ 1, 10, 100 ] ) {
 			maxHeapDelta,
 			process.memoryUsage().heapUsed - beforeHeap
 		);
-		assert.equal( disposition.status, 'applied' );
+		assert.equal( verdict.status, 'applied' );
 		const result = serverDocAt( server, server.log.length );
 		assert.equal( result.root.length, blocks );
 		for ( const block of result.root ) {
@@ -72,7 +76,7 @@ for ( const blocks of [ 1, 10, 100 ] ) {
 		}
 		rowBytes = Buffer.byteLength( JSON.stringify( server.log.at( -1 ) ) );
 		snapshotBytes = Buffer.byteLength( JSON.stringify( result ) );
-		assert.ok( ! JSON.stringify( result ).includes( 'textSlices' ) );
+		assert.ok( ! JSON.stringify( result ).includes( 'payloadParts' ) );
 	}
 	report.push( {
 		blocks,

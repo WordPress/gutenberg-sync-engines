@@ -9,7 +9,7 @@
  * `wp_rtc_bench_authoring_profiles` filter. An engine with no profile
  * gets the opaque-relay fallback — meaningful for relay-style engines,
  * honest about everything else (unobservable quality; an engine that
- * rejects the generic updates shows it in the dispositions/storage
+ * rejects the generic updates shows it in the verdicts/storage
  * counts).
  *
  * @package gutenberg

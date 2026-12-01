@@ -6,11 +6,11 @@
  * through a real client. No pair gets a hand-written expected document —
  * instead every pair must uphold the engine's universal guarantees:
  *
- * - termination: both intents end applied, voided (with reason), or
- *   escalated (with a documented reason, present in the proposal lane,
+ * - termination: both intents end applied, discarded (with reason), or
+ *   held (with a documented reason, present in the proposal lane,
  *   correctly attributed);
  * - determinism: the head document equals a fresh replay of the log;
- * - prediction parity: B's client predicted the server's disposition
+ * - prediction parity: B's client predicted the server's verdict
  *   exactly, whether B's tab had A's row when it sent its edit (the tab
  *   adjusts the edit, or sets it aside with a mark) or had not (the server
  *   adjusts it, and the tab forecasts that);
@@ -36,7 +36,7 @@ import {
 } from '../../../../src/engines/intent-log/intents.js';
 import { replay } from '../../../../src/engines/intent-log/reducer.js';
 import {
-	ESCALATION_REASONS,
+	HOLD_REASONS,
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
@@ -46,7 +46,7 @@ import {
 	catchUp,
 	createClient,
 	flushClient,
-	predictedDisposition,
+	predictedVerdict,
 	takeAnswers,
 	takeToSend,
 } from '../../../../src/engines/intent-log/client.js';
@@ -146,11 +146,11 @@ const FACTORIES = {
 	],
 	'set_attr align': () => [
 		IntentTypes.SET_ATTR,
-		{ syncId: 'p1', key: 'align', value: 'wide', observedVersion: 0 },
+		{ syncId: 'p1', key: 'align', value: 'wide', seenVersion: 0 },
 	],
 	'remove_attr align': () => [
 		IntentTypes.REMOVE_ATTR,
-		{ syncId: 'p1', key: 'align', observedVersion: 0 },
+		{ syncId: 'p1', key: 'align', seenVersion: 0 },
 	],
 	'transform_block heading': () => [
 		IntentTypes.TRANSFORM_BLOCK,
@@ -158,7 +158,7 @@ const FACTORIES = {
 	],
 	'replace_attr_content p1': () => [
 		IntentTypes.REPLACE_ATTR_CONTENT,
-		{ syncId: 'p1', newText: 'Rewritten.', observedVersion: 0 },
+		{ syncId: 'p1', newText: 'Rewritten.', seenVersion: 0 },
 	],
 	'split_block nested': ( actor ) => [
 		IntentTypes.SPLIT_BLOCK,
@@ -178,12 +178,12 @@ const FACTORIES = {
 			syncId: 'p3',
 			field: 'citation',
 			newText: 'Anon.',
-			observedVersion: 0,
+			seenVersion: 0,
 		},
 	],
 };
 
-const TERMINAL = new Set( [ 'applied', 'voided', 'escalated' ] );
+const TERMINAL = new Set( [ 'applied', 'discarded', 'held' ] );
 
 // The share of ordered pairs whose second edit may go to review. Measured:
 // 46 of the 529 pairs (8.7 percent).
@@ -213,7 +213,7 @@ function runPair( nameA, nameB, sendFirst = false ) {
 	authorIntent(
 		clientA,
 		createIntent( typeA, payloadA, {
-			actorId: 'alice',
+			authorTabId: 'alice',
 			baseSeq: 0,
 			intentId: 'alice#0',
 		} )
@@ -221,7 +221,7 @@ function runPair( nameA, nameB, sendFirst = false ) {
 	authorIntent(
 		clientB,
 		createIntent( typeB, payloadB, {
-			actorId: 'bob',
+			authorTabId: 'bob',
 			baseSeq: 0,
 			intentId: 'bob#0',
 		} )
@@ -236,11 +236,11 @@ function runPair( nameA, nameB, sendFirst = false ) {
 		catchUp( server, clientB );
 		reportB = batch.map( ( intent ) => ( {
 			intentId: intent.intentId,
-			predicted: predictedDisposition( clientB, intent.intentId ),
+			predicted: predictedVerdict( clientB, intent.intentId ),
 		} ) );
-		const dispositions = serverIngestBatch( server, batch );
+		const verdicts = serverIngestBatch( server, batch );
 		reportB.forEach( ( row, index ) => {
-			row.actual = dispositions[ index ];
+			row.actual = verdicts[ index ];
 		} );
 		takeAnswers( server, clientB );
 	} else {
@@ -249,11 +249,11 @@ function runPair( nameA, nameB, sendFirst = false ) {
 	}
 	// An edit with nothing left to do never leaves B's tab.
 	for ( const { intent, reason } of clientB.dropped ) {
-		const disposition = { status: 'voided', reason };
+		const verdict = { status: 'discarded', reason };
 		reportB.push( {
 			intentId: intent.intentId,
-			predicted: disposition,
-			actual: disposition,
+			predicted: verdict,
+			actual: verdict,
 			dropped: true,
 		} );
 	}
@@ -268,7 +268,7 @@ function assertInvariants(
 	for ( const row of [ ...reportA, ...reportB ] ) {
 		assert.ok(
 			TERMINAL.has( row.actual.status ),
-			`${ label }: ${ row.intentId } lacks a terminal disposition`
+			`${ label }: ${ row.intentId } lacks a terminal verdict`
 		);
 		assert.deepEqual(
 			row.predicted,
@@ -281,9 +281,9 @@ function assertInvariants(
 				`${ label }: ${ row.intentId } non-applied without reason`
 			);
 		}
-		if ( row.actual.status === 'escalated' ) {
+		if ( row.actual.status === 'held' ) {
 			assert.ok(
-				ESCALATION_REASONS.has( row.actual.reason ),
+				HOLD_REASONS.has( row.actual.reason ),
 				`${ label }: undocumented escalation reason ${ row.actual.reason }`
 			);
 			const proposal = server.proposals.find(
@@ -294,7 +294,7 @@ function assertInvariants(
 				`${ label }: escalation missing from proposals`
 			);
 			assert.equal(
-				proposal.actorId,
+				proposal.authorTabId,
 				row.intentId.startsWith( 'alice' ) ? 'alice' : 'bob',
 				`${ label }: proposal misattributed`
 			);
@@ -321,19 +321,19 @@ function assertInvariants(
 		assert.equal(
 			canonicalJson( client.baseDoc ),
 			canonicalJson( head ),
-			`${ label }: ${ client.actorId } acked state diverged`
+			`${ label }: ${ client.authorTabId } acked state diverged`
 		);
 		assert.equal(
 			canonicalJson( client.doc ),
 			canonicalJson( head ),
-			`${ label }: ${ client.actorId } optimistic state diverged`
+			`${ label }: ${ client.authorTabId } optimistic state diverged`
 		);
 	}
 
 	// Verifiable effects for every applied log entry.
 	for ( let seq = 0; seq < server.log.length; seq++ ) {
 		const entry = server.log[ seq ];
-		if ( server.dispositions.get( entry.intentId )?.status !== 'applied' ) {
+		if ( server.verdicts.get( entry.intentId )?.status !== 'applied' ) {
 			continue;
 		}
 		const problem = verifyEffect(
@@ -349,7 +349,7 @@ function assertInvariants(
 		assert.equal(
 			client.outbox.length,
 			0,
-			`${ label }: ${ client.actorId } has unanswered edits`
+			`${ label }: ${ client.authorTabId } has unanswered edits`
 		);
 		assert.equal( client.sent, null, `${ label }: group not answered` );
 	}
@@ -357,8 +357,8 @@ function assertInvariants(
 
 const names = Object.keys( FACTORIES );
 test( `merge matrix: ${ names.length }×${ names.length } ordered pairs uphold every invariant`, () => {
-	let escalated = 0;
-	let voided = 0;
+	let held = 0;
+	let discarded = 0;
 	for ( const nameA of names ) {
 		for ( const nameB of names ) {
 			const label = `[${ nameA }] then [${ nameB }]`;
@@ -366,11 +366,11 @@ test( `merge matrix: ${ names.length }×${ names.length } ordered pairs uphold e
 			assertInvariants( label, result );
 			assert.equal( result.reportB.length, 1, label );
 			const status = result.reportB[ 0 ].actual.status;
-			if ( status === 'escalated' ) {
-				escalated++;
+			if ( status === 'held' ) {
+				held++;
 			}
-			if ( status === 'voided' ) {
-				voided++;
+			if ( status === 'discarded' ) {
+				discarded++;
 			}
 		}
 	}
@@ -378,14 +378,14 @@ test( `merge matrix: ${ names.length }×${ names.length } ordered pairs uphold e
 	// The matrix must stay mostly-mergeable: escalation is the exception
 	// lane, not the default outcome. (Exact per-pair outcomes are pinned in
 	// scenarios.test.js; this guards against a regression that flips broad
-	// classes of merges into escalations or silent voids.)
+	// classes of merges into escalations or silent discards.)
 	assert.ok(
-		escalated < total * REVIEW_BOUND,
-		`escalation rate too high: ${ escalated }/${ total }`
+		held < total * REVIEW_BOUND,
+		`escalation rate too high: ${ held }/${ total }`
 	);
 	assert.ok(
-		voided < total * 0.1,
-		`void rate too high: ${ voided }/${ total }`
+		discarded < total * 0.1,
+		`void rate too high: ${ discarded }/${ total }`
 	);
 } );
 
@@ -417,12 +417,12 @@ test( 'merge matrix: the tab and the server decide every pair the same way', () 
 				byServer.server.proposals.map( ( proposal ) => [
 					proposal.intent.intentId,
 					proposal.reason,
-					proposal.atSeq,
+					proposal.clashSeq,
 				] ),
 				byTab.server.proposals.map( ( proposal ) => [
 					proposal.intent.intentId,
 					proposal.reason,
-					proposal.atSeq,
+					proposal.clashSeq,
 				] ),
 				`${ label }: the two ways give different review items`
 			);
@@ -441,14 +441,14 @@ test( 'merge matrix: three-way — every pair with a coarse agent rewrite interl
 			createIntent(
 				IntentTypes.EDIT_TEXT,
 				{ syncId: 'p3', ops: textOps( 0, 0, 'A: ' ) },
-				{ actorId: 'alice', baseSeq: 0, intentId: 'alice#0' }
+				{ authorTabId: 'alice', baseSeq: 0, intentId: 'alice#0' }
 			)
 		);
 		const [ typeB, payloadB ] = FACTORIES[ nameB ]( 'bob' );
 		authorIntent(
 			clientB,
 			createIntent( typeB, payloadB, {
-				actorId: 'bob',
+				authorTabId: 'bob',
 				baseSeq: 0,
 				intentId: 'bob#0',
 			} )
@@ -461,8 +461,12 @@ test( 'merge matrix: three-way — every pair with a coarse agent rewrite interl
 			agent,
 			createIntent(
 				IntentTypes.REPLACE_ATTR_CONTENT,
-				{ syncId: 'p1', newText: 'Agent.', observedVersion: 0 },
-				{ actorId: 'agent', baseSeq: agent.cursor, intentId: 'agent#0' }
+				{ syncId: 'p1', newText: 'Agent.', seenVersion: 0 },
+				{
+					authorTabId: 'agent',
+					baseSeq: agent.cursor,
+					intentId: 'agent#0',
+				}
 			)
 		);
 		const reportAgent = flushClient( server, agent );

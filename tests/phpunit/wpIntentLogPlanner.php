@@ -116,18 +116,18 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 
 			$name = $case['name'];
 			$this->assertEquals(
-				$case['expected']['dispositions'],
-				$server['dispositions'],
-				"$name: dispositions diverged"
+				$case['expected']['verdicts'],
+				$server['verdicts'],
+				"$name: verdicts diverged"
 			);
 			$this->assertEquals(
 				$case['expected']['proposals'],
 				array_map(
 					static function ( $proposal ) {
 						return array(
-							'intentId' => $proposal['intent']['intentId'],
-							'actorId'  => $proposal['actorId'],
-							'reason'   => $proposal['reason'],
+							'intentId'    => $proposal['intent']['intentId'],
+							'authorTabId' => $proposal['authorTabId'],
+							'reason'      => $proposal['reason'],
 						);
 					},
 					$server['proposals']
@@ -168,7 +168,7 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		}
 		$this->assertCount( $log_length, $server['log'] );
 		$this->assertCount( $proposal_count, $server['proposals'] );
-		$this->assertEquals( $case['expected']['dispositions'], $server['dispositions'] );
+		$this->assertEquals( $case['expected']['verdicts'], $server['verdicts'] );
 	}
 
 	public function test_final_document_equals_fresh_replay_of_accepted_log() {
@@ -202,12 +202,12 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 	 */
 	private static function intent( string $actor, string $id, int $base_seq, string $type, array $payload, ?string $txn = null ): array {
 		return array(
-			'intentId' => $id,
-			'actorId'  => $actor,
-			'baseSeq'  => $base_seq,
-			'txnId'    => $txn,
-			'type'     => $type,
-			'payload'  => $payload,
+			'intentId'    => $id,
+			'authorTabId' => $actor,
+			'baseSeq'     => $base_seq,
+			'txnId'       => $txn,
+			'type'        => $type,
+			'payload'     => $payload,
 		);
 	}
 
@@ -246,9 +246,9 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		);
 
 		// bob, offline from seq 0: inserts a numeric-id block INTO the
-		// deleted group (escalates target-deleted, so block '333' exists
+		// deleted group (holds target-deleted, so block '333' exists
 		// only in his view), then types into that block.
-		$dispositions = WP_Intent_Log_Planner::server_ingest_batch(
+		$verdicts = WP_Intent_Log_Planner::server_ingest_batch(
 			$server,
 			array(
 				self::intent(
@@ -279,10 +279,10 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 			)
 		);
 
-		$this->assertSame( 'escalated', $dispositions[0]['status'] );
-		$this->assertSame( 'target-deleted', $dispositions[0]['reason'] );
-		$this->assertSame( 'escalated', $dispositions[1]['status'] );
-		$this->assertSame( 'dependent-on-escalated', $dispositions[1]['reason'] );
+		$this->assertSame( 'held', $verdicts[0]['status'] );
+		$this->assertSame( 'target-deleted', $verdicts[0]['reason'] );
+		$this->assertSame( 'held', $verdicts[1]['status'] );
+		$this->assertSame( 'dependent-on-held', $verdicts[1]['reason'] );
 	}
 
 	/**
@@ -316,11 +316,11 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 			)
 		);
 
-		// bob, offline from seq 0: merges 222 into 111 (escalates
+		// bob, offline from seq 0: merges 222 into 111 (holds
 		// target-deleted; the merge wrote the whole of block '222'), then
 		// edits 222's content. That edit was made on a document that held
 		// the merge, so it must follow it into review.
-		$dispositions = WP_Intent_Log_Planner::server_ingest_batch(
+		$verdicts = WP_Intent_Log_Planner::server_ingest_batch(
 			$server,
 			array(
 				self::intent(
@@ -349,9 +349,9 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 			)
 		);
 
-		$this->assertSame( 'escalated', $dispositions[0]['status'] );
-		$this->assertSame( 'target-deleted', $dispositions[0]['reason'] );
-		$this->assertSame( 'escalated', $dispositions[1]['status'] );
-		$this->assertSame( 'dependent-on-escalated', $dispositions[1]['reason'] );
+		$this->assertSame( 'held', $verdicts[0]['status'] );
+		$this->assertSame( 'target-deleted', $verdicts[0]['reason'] );
+		$this->assertSame( 'held', $verdicts[1]['status'] );
+		$this->assertSame( 'dependent-on-held', $verdicts[1]['reason'] );
 	}
 }

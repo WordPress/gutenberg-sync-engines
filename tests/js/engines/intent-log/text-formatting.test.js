@@ -60,27 +60,27 @@ const docWith = ( formats = [] ) =>
 const contentOf = ( doc ) => getBlock( doc, 'p1' ).fields.content;
 const headDoc = ( server ) => serverDocAt( server, server.log.length );
 
-const textEdit = ( actorId, ops ) =>
+const textEdit = ( authorTabId, ops ) =>
 	createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: 'p1', ops },
-		{ actorId, baseSeq: 0, intentId: `${ actorId }#0` }
+		{ authorTabId, baseSeq: 0, intentId: `${ authorTabId }#0` }
 	);
 
-const boldQuick = ( actorId ) =>
+const boldQuick = ( authorTabId ) =>
 	createIntent(
 		IntentTypes.FORMAT_TEXT,
 		{ syncId: 'p1', start: 4, end: 9, format: 'bold', on: true },
-		{ actorId, baseSeq: 0, intentId: `${ actorId }#0` }
+		{ authorTabId, baseSeq: 0, intentId: `${ authorTabId }#0` }
 	);
 
 // The field after one text edit of the paragraph with "quick" bold.
 const afterEdit = ( ops ) => {
-	const { doc, disposition } = applyIntent(
+	const { doc, verdict } = applyIntent(
 		docWith( [ BOLD_QUICK ] ),
 		textEdit( 'alice', ops )
 	);
-	assert.deepEqual( disposition, { status: 'applied' } );
+	assert.deepEqual( verdict, { status: 'applied' } );
 	return contentOf( doc );
 };
 
@@ -233,8 +233,8 @@ describe( 'one person makes a word bold while the other types in it', () => {
 			// The server alone.
 			const server = createServer( docWith() );
 			for ( const intent of order ) {
-				const [ disposition ] = serverIngestBatch( server, [ intent ] );
-				assert.deepEqual( disposition, { status: 'applied' } );
+				const [ verdict ] = serverIngestBatch( server, [ intent ] );
+				assert.deepEqual( verdict, { status: 'applied' } );
 			}
 			fields.push( contentOf( headDoc( server ) ) );
 
@@ -247,7 +247,10 @@ describe( 'one person makes a word bold while the other types in it', () => {
 			authorIntent( tabs.alice, typed );
 			authorIntent( tabs.bob, bold );
 			for ( const intent of order ) {
-				const report = flushClient( tabServer, tabs[ intent.actorId ] );
+				const report = flushClient(
+					tabServer,
+					tabs[ intent.authorTabId ]
+				);
 				assert.deepEqual( report[ 0 ].actual, { status: 'applied' } );
 				assert.deepEqual( report[ 0 ].predicted, report[ 0 ].actual );
 			}
