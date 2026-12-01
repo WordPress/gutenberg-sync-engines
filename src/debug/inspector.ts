@@ -203,13 +203,18 @@ function decodeUpdate(
 	}
 	let summary = update.type;
 	if ( 'intent' === update.type && 'string' === typeof decoded.type ) {
+		// An edit this tab sent has no `actorId`, and no `baseSeq` when
+		// it equals the one of the edit before it in the request.
+		const actor = decoded.actorId ?? 'sent';
+		const baseSeq = decoded.baseSeq ?? 'same';
+
 		summary = `${ decoded.type } ${ summarizeIntentPayload(
 			decoded.type,
 			( decoded.payload as Record< string, unknown > ) ?? {}
-		) } (${ decoded.actorId }#${ String( decoded.intentId ).slice(
+		) } (${ actor }#${ String( decoded.intentId ).slice(
 			0,
 			12
-		) } @${ decoded.baseSeq })`;
+		) } @${ baseSeq })`;
 	} else if ( 'parked' === update.type ) {
 		// intent-log parks one intent (`intent`, `actorId`). Another
 		// engine may park a proposal (`proposalId`, `authorClientId`,

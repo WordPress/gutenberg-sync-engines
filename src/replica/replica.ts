@@ -197,6 +197,13 @@ interface OutgoingEntry {
 	 * holds its current form.
 	 */
 	update: EngineUpdate | null;
+	/**
+	 * An edit as the core handed it out for sending. `update` is its form
+	 * when it is sent by itself. Behind another edit in a request it can
+	 * go without its `baseSeq` (see `sentEditUpdate`), and that form is
+	 * built for each request.
+	 */
+	edit?: IntentEnvelope;
 	/** Byte length of the update's data. */
 	dataSize: number;
 	/** What the update adds to a request: its JSON form plus a comma. */
@@ -205,7 +212,46 @@ interface OutgoingEntry {
 }
 
 /**
- * The update that carries an edit, with its sizes.
+ * The update that carries an edit, without the fields the server can
+ * fill in itself:
+ *
+ * - `actorId`: the server writes its own from the login and the tab.
+ * - `txnId` when it is null, which is what the server takes a missing
+ *   one to be.
+ * - `baseSeq` when the edit before it in the same request has the same
+ *   one. The server gives an edit with no `baseSeq` the one of the edit
+ *   before it. The first edit of a request always states its own.
+ *
+ * @param intent          The edit, as the core holds it.
+ * @param previousBaseSeq The `baseSeq` of the edit before it in the
+ *                        request, or null when it is the first.
+ * @return The update to send.
+ */
+function sentEditUpdate(
+	intent: IntentEnvelope,
+	previousBaseSeq: number | null
+): EngineUpdate {
+	const { intentId, actorId: _actorId, baseSeq, txnId, ...rest } = intent;
+	const sent: Record< string, unknown > = { intentId };
+
+	if ( baseSeq !== previousBaseSeq ) {
+		sent.baseSeq = baseSeq;
+	}
+
+	if ( null !== txnId ) {
+		sent.txnId = txnId;
+	}
+
+	return {
+		data: JSON.stringify( { ...sent, ...rest } ),
+		type: INTENT_LOG_UPDATE_TYPES.INTENT,
+	};
+}
+
+/**
+ * The update that carries an edit sent by itself, with its sizes. An edit
+ * that follows another one in a request can be a little shorter than
+ * this (see `sentEditUpdate`), so the sizes are never too small.
  *
  * @param intent The edit, as it goes to the server.
  * @return The update, the byte length of its data, and what it adds to a
@@ -216,10 +262,7 @@ function editUpdate( intent: IntentEnvelope ): {
 	dataSize: number;
 	cost: number;
 } {
-	const update: EngineUpdate = {
-		data: JSON.stringify( intent ),
-		type: INTENT_LOG_UPDATE_TYPES.INTENT,
-	};
+	const update = sentEditUpdate( intent, null );
 
 	return {
 		update,
@@ -1561,6 +1604,7 @@ export function createReplica(
 
 		takeToSend: ( { maxBytes } ) => {
 			const updates: EngineUpdate[] = [];
+			const taken: OutgoingEntry[] = [];
 			let used = 0;
 
 			if ( ! client ) {
@@ -1612,10 +1656,7 @@ export function createReplica(
 				}
 
 				entry.mark = 'in-flight';
-
-				if ( entry.update ) {
-					updates.push( entry.update );
-				}
+				taken.push( entry );
 			}
 
 			if ( groupClosed && group.length > 0 ) {
@@ -1654,13 +1695,39 @@ export function createReplica(
 					const sized = editUpdate( member );
 
 					entry.update = sized.update;
+					entry.edit = member;
 					entry.dataSize = sized.dataSize;
 					entry.cost = sized.cost;
 					entry.mark = 'in-flight';
-					updates.push( sized.update );
+					taken.push( entry );
 				} );
 
 				wasGroupOpen = true;
+			}
+
+			// An edit states its `baseSeq` only where it differs from the
+			// edit before it in this request.
+			let previousBaseSeq: number | null = null;
+
+			for ( const entry of taken ) {
+				if ( ! entry.update ) {
+					continue;
+				}
+
+				if ( ! entry.edit ) {
+					updates.push( entry.update );
+					continue;
+				}
+
+				if ( entry.edit.baseSeq === previousBaseSeq ) {
+					updates.push(
+						sentEditUpdate( entry.edit, previousBaseSeq )
+					);
+				} else {
+					updates.push( entry.update );
+				}
+
+				previousBaseSeq = entry.edit.baseSeq;
 			}
 
 			return updates;

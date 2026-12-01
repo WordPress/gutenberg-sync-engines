@@ -31,6 +31,7 @@ import {
 	makeGenesisDoc,
 	mulberry32,
 } from '../engines/intent-log/simulator.js';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * The engine's simulator (tests/js/engines/intent-log/simulator.js) proves
@@ -78,13 +79,12 @@ function makeRoom() {
 		 * Takes one request. An edit the server has already is answered
 		 * with its first outcome and stores nothing.
 		 *
-		 * @param sent The request's updates.
+		 * @param sent    The request's updates.
+		 * @param actorId Who sent the request.
 		 * @return One answer per update.
 		 */
-		ingest( sent: EngineUpdate[] ): EngineDisposition[] {
-			const intents: IntentEnvelope[] = sent.map( ( update ) =>
-				JSON.parse( update.data )
-			);
+		ingest( sent: EngineUpdate[], actorId: string ): EngineDisposition[] {
+			const intents: IntentEnvelope[] = readSentUpdates( sent, actorId );
 			const logBefore = server.log.length;
 			const proposalsBefore = server.proposals.length;
 			const outcomes: IntentDisposition[] = serverIngestBatch(
@@ -243,7 +243,7 @@ function answerOldest( room: Room, tab: Tab ): void {
 		return;
 	}
 
-	const answers = room.ingest( request );
+	const answers = room.ingest( request, tab.actorId );
 
 	deliverRows( room, tab );
 	tab.replica.receiveAnswers( answers );
@@ -261,7 +261,7 @@ function loseConnection( room: Room, tab: Tab, rng: () => number ): void {
 	const arrived = Math.floor( rng() * ( tab.onTheirWay.length + 1 ) );
 
 	for ( const request of tab.onTheirWay.slice( 0, arrived ) ) {
-		room.ingest( request );
+		room.ingest( request, tab.actorId );
 	}
 
 	tab.onTheirWay = [];
@@ -337,7 +337,7 @@ function run( seed: number ): string[] {
 					client.predictions.get( JSON.parse( update.data ).intentId )
 			  )
 			: null;
-		const answers = room.ingest( updates );
+		const answers = room.ingest( updates, tab.actorId );
 
 		tab.onTheirWay = [];
 		deliverRows( room, tab );

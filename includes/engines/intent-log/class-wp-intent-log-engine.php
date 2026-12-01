@@ -1208,6 +1208,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$refusals    = array();
 			$seen        = array();
 			$refused     = 0;
+			// The position the last edit of this request was made at.
+			$last_base_seq = null;
 
 			$refuse = static function ( int $row, ?string $id, string $reason ) use ( &$answers, &$refused ): void {
 				$verdict = array(
@@ -1269,7 +1271,17 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					continue;
 				}
 
-				$intent    = $decoded;
+				$intent = $decoded;
+
+				// A tab states the position an edit was made at once, on
+				// the first edit of a request, and again only where it
+				// changes. An edit without one has the one before it.
+				if ( is_int( $intent['baseSeq'] ?? null ) ) {
+					$last_base_seq = $intent['baseSeq'];
+				} elseif ( ! array_key_exists( 'baseSeq', $intent ) && null !== $last_base_seq ) {
+					$intent['baseSeq'] = $last_base_seq;
+				}
+
 				$intent_id = self::readable_id( $intent, 'intentId' );
 				if ( null === $intent_id ) {
 					$refuse( $row, null, 'invalid-payload' );

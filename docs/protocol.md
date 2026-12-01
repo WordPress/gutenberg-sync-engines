@@ -107,6 +107,20 @@ Protocol 4 changed how text edits are sent and combined:
   and on the edits before it in the same request. An edit that names a
   position with a row by the same tab after it was sent too early. It is
   refused as `stale-base`, and the tab builds its work again.
+- **What a tab leaves out.** A tab does not send what the server can
+  fill in itself. It sends no `actorId`: the server writes its own from
+  the login and the tab. It sends no `txnId` when there is none. And it
+  states `baseSeq` on the first edit of a request, and again only where
+  it changes: an edit with no `baseSeq` has the one of the edit before
+  it in the request. A first edit with no `baseSeq` is refused as
+  `invalid-payload`. A stored row always holds all three fields.
+
+  ```json
+  [ { "type": "intent", "data": "{\"intentId\":\"a\",\"baseSeq\":41,\"type\":\"edit_text\",\"payload\":{}}" },
+    { "type": "intent", "data": "{\"intentId\":\"b\",\"type\":\"edit_text\",\"payload\":{}}" } ]
+  ```
+
+  The second edit was made at position 41 too.
 - **The set-aside mark.** A tab adjusts its unsent edits around the rows
   it receives. When one clashes with such a row, the server would never
   see the clash, so the tab marks the edit:

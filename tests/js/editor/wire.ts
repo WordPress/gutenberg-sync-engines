@@ -20,6 +20,7 @@ import type {
 	EngineDisposition,
 	EngineUpdate,
 } from '../../../src/registry/types';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * A stand-in for the server and the transport, for tests of the browser
@@ -32,7 +33,7 @@ import type {
 /** The server side of one room. */
 export interface WireServer {
 	/** Takes what one tab sent and returns the answer for each edit. */
-	ingest: ( sent: EngineUpdate[] ) => EngineDisposition[];
+	ingest: ( sent: EngineUpdate[], actorId: string ) => EngineDisposition[];
 	/** The rows after a position. */
 	rowsAfter: ( cursor: number ) => EngineUpdate[];
 	/** How many rows the room holds. */
@@ -65,7 +66,7 @@ export function createWireServer(
 	const answered = new Set< string >();
 
 	return {
-		ingest( sent ) {
+		ingest( sent, actorId ) {
 			const cancelAnswers: EngineDisposition[] = [];
 			const cancelledIds = new Set< string >();
 
@@ -104,11 +105,12 @@ export function createWireServer(
 				} );
 			}
 
-			const parsed: IntentEnvelope[] = sent
-				.filter(
+			const parsed: IntentEnvelope[] = readSentUpdates(
+				sent.filter(
 					( update ) => INTENT_LOG_UPDATE_TYPES.INTENT === update.type
-				)
-				.map( ( update ) => JSON.parse( update.data ) );
+				),
+				actorId
+			);
 			const dropped = parsed.filter( ( intent ) =>
 				cancelledIds.has( intent.intentId )
 			);
@@ -229,7 +231,8 @@ export function connectToWire(
 		}
 
 		const sent = queue.splice( 0 );
-		const dispositions = sent.length > 0 ? wire.ingest( sent ) : null;
+		const dispositions =
+			sent.length > 0 ? wire.ingest( sent, session.actorId ) : null;
 		const updates = wire.rowsAfter( cursor );
 
 		cursor = wire.rowCount();

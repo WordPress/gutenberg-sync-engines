@@ -25,6 +25,7 @@ import {
 	documentFromBlocks,
 	paragraph,
 } from '../known-defects/helpers';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * Edits made together with one `txnId` are one unit: all of it is stored,
@@ -65,9 +66,7 @@ function tabThatSendsAtOnce(): {
 			const updates = replica.takeToSend( NO_LIMIT );
 
 			if ( updates.length > 0 ) {
-				requests.push(
-					updates.map( ( update ) => JSON.parse( update.data ) )
-				);
+				requests.push( readSentUpdates( updates, ACTOR ) );
 			}
 		},
 		acceptedRows: () => {},

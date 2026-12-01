@@ -35,6 +35,7 @@ import type {
 } from '../../../src/engines/intent-log/engine-types';
 import type { EngineUpdate } from '../../../src/registry/types';
 import { contentText } from '../known-defects/helpers';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * One room's state in the browser: what each event does in each state.
@@ -118,7 +119,7 @@ function ownRow( edit: IntentEnvelope, seq: number ): EngineUpdate {
  * @return The edits.
  */
 function editsIn( updates: EngineUpdate[] ): IntentEnvelope[] {
-	return updates.map( ( update ) => JSON.parse( update.data ) );
+	return readSentUpdates( updates, ACTOR );
 }
 
 /**

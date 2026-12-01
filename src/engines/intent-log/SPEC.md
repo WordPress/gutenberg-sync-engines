@@ -80,6 +80,11 @@ merge keeps the survivor's ID.
   type, payload }
 ```
 
+On the wire a tab leaves out what the server fills in: `actorId` always,
+`txnId` when it is null, and `baseSeq` on an edit whose `baseSeq` equals the
+one of the edit before it in the same request (`docs/protocol.md`, "What a
+tab leaves out"). The core and the stored rows always hold the full envelope.
+
 Attribution model: `actorId` is a server-side fact about log rows (stamped
 from the authenticated request), never stored in document content, and is the
 only attribution usable for authorization. An optional advisory

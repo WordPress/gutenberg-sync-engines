@@ -1168,6 +1168,77 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A tab leaves out what the server can fill in itself. An edit with
+	 * no `baseSeq` has the one of the edit before it in the request, a
+	 * missing `txnId` is null, and the server writes `actorId` itself.
+	 * The first edit of a request has no edit before it, so it must state
+	 * its `baseSeq`.
+	 */
+	public function test_an_edit_without_a_position_has_the_one_of_the_edit_before_it() {
+		list( , $room, $block ) = $this->make_room();
+
+		$short = static function ( string $id, int $offset, string $text ) use ( $block ): array {
+			return array(
+				'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+				'data' => wp_json_encode(
+					array(
+						'intentId' => $id,
+						'type'     => 'edit_text',
+						'payload'  => array(
+							'syncId' => $block,
+							'field'  => 'content',
+							'ops'    => WP_Intent_Log_Text_Ops::change_ops( $offset, 0, $text ),
+						),
+					)
+				),
+			);
+		};
+
+		$answer = self::commit(
+			self::engine(),
+			$room,
+			101,
+			array( self::text_edit( 'short-1', $block, 0, 'a', 0 ), $short( 'short-2', 1, 'b' ) )
+		);
+
+		$this->assertSame(
+			array(
+				array(
+					'intentId' => 'short-1',
+					'status'   => 'applied',
+				),
+				array(
+					'intentId' => 'short-2',
+					'status'   => 'applied',
+				),
+			),
+			$answer['dispositions']
+		);
+
+		$stored = self::stored_rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT );
+		$this->assertSame( array( 'short-1', 'short-2' ), array_column( $stored, 'intentId' ) );
+		$this->assertSame( array( 0, 0 ), array_column( $stored, 'baseSeq' ), 'The second edit has the first one\'s position.' );
+		$this->assertNull( $stored[1]['txnId'] );
+		$this->assertSame( $stored[0]['actorId'], $stored[1]['actorId'] );
+		$this->assertNotSame( '', $stored[1]['actorId'] );
+
+		// With no edit before it, there is no position to take.
+		$answer = self::commit( self::engine(), $room, 101, array( $short( 'short-3', 0, 'c' ) ) );
+
+		$this->assertSame(
+			array(
+				array(
+					'intentId' => 'short-3',
+					'status'   => 'voided',
+					'reason'   => 'invalid-payload',
+				),
+			),
+			$answer['dispositions']
+		);
+		$this->assertSame( array( 'short-1', 'short-2' ), self::stored_edit_ids( $room ) );
+	}
+
+	/**
 	 * An edit refused as `stale-base` gets the same answer when it is
 	 * sent again, with no stored marker: the start of the stored history
 	 * only moves forward. A marker row would reach the author's tab

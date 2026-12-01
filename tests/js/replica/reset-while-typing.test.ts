@@ -27,6 +27,7 @@ import type {
 	IntentEnvelope,
 } from '../../../src/engines/intent-log/engine-types';
 import { contentText } from '../known-defects/helpers';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * The server can replace a room's history with one fresh copy of the
@@ -111,9 +112,10 @@ describe( 'a reset while the person keeps typing', () => {
 		 * @return The edits that are now on their way.
 		 */
 		const send = (): IntentEnvelope[] =>
-			session
-				.takeUpdatesToSend( { maxBytes: Infinity } )
-				.map( ( update ) => JSON.parse( update.data ) );
+			readSentUpdates(
+				session.takeUpdatesToSend( { maxBytes: Infinity } ),
+				session.actorId
+			);
 
 		// One edit is waiting for its answer when the reset arrives.
 		typeOneLetter();

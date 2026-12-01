@@ -391,12 +391,15 @@ describe( 'undo: the reverse edits', () => {
 
 		// The intent reaches the server out-of-band (its POST was already
 		// in flight when the user pressed undo).
-		wire.ingest( [
-			{
-				data: JSON.stringify( envelopes[ 0 ] ),
-				type: INTENT_LOG_UPDATE_TYPES.INTENT,
-			},
-		] );
+		wire.ingest(
+			[
+				{
+					data: JSON.stringify( envelopes[ 0 ] ),
+					type: INTENT_LOG_UPDATE_TYPES.INTENT,
+				},
+			],
+			envelopes[ 0 ].actorId
+		);
 
 		// Local cancel still succeeds (no ack processed yet)…
 		expect( undo.undo() ).toBe( true );

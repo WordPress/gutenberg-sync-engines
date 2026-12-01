@@ -28,6 +28,7 @@ import {
 	documentFromBlocks,
 	paragraph,
 } from '../known-defects/helpers';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * A person's letters are written against their own text: the text they
@@ -191,9 +192,7 @@ function sendEverything(
 
 		requests++;
 
-		const edits: IntentEnvelope[] = updates.map( ( update ) =>
-			JSON.parse( update.data )
-		);
+		const edits: IntentEnvelope[] = readSentUpdates( updates, BOB );
 		const outcomes: IntentDisposition[] = serverIngestBatch(
 			server,
 			edits

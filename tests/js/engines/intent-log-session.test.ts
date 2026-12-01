@@ -25,6 +25,7 @@ import {
 	createDocument,
 } from '../../../src/engines/intent-log/document.js';
 import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+import { readSentUpdates } from '../sent-updates';
 
 const GENESIS_BLOCKS = [
 	{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello world' },
@@ -55,8 +56,8 @@ function makeWireServer() {
 	];
 
 	return {
-		ingest( sent: EngineUpdate[] ) {
-			const intents = sent.map( ( update ) => JSON.parse( update.data ) );
+		ingest( sent: EngineUpdate[], actorId: string ) {
+			const intents = readSentUpdates( sent, actorId );
 			const logBefore = server.log.length;
 			const proposalsBefore = server.proposals.length;
 			const results = serverIngestBatch( server, intents );
@@ -124,7 +125,9 @@ function connect(
 	return {
 		poll() {
 			const sent = queue.splice( 0 );
-			const dispositions = sent.length ? wire.ingest( sent ) : null;
+			const dispositions = sent.length
+				? wire.ingest( sent, session.actorId )
+				: null;
 			const updates = wire.rowsAfter( this.cursor );
 			this.cursor = wire.rowCount();
 			for ( const update of updates ) {
@@ -904,12 +907,20 @@ describe( 'intent-log session codec', () => {
 		session.receiveUpdate( wire.rowsAfter( 0 )[ 0 ] );
 
 		const intent = session.author( 'edit_text', insertAt( 'p1', 5, '!' ) );
-		const listener = jest.fn();
+		const listener = jest.fn< ( updates: EngineUpdate[] ) => void >();
 
 		session.onDiscard( listener );
 		session.onUpdatesDiscarded();
-		expect( listener ).toHaveBeenCalledWith( [
-			{ type: 'intent', data: JSON.stringify( intent ) },
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+
+		// The edit, in the form a tab sends it.
+		const [ updates ] = listener.mock.calls[ 0 ];
+
+		expect(
+			updates.map( ( update: EngineUpdate ) => update.type )
+		).toEqual( [ 'intent' ] );
+		expect( readSentUpdates( updates, session.actorId ) ).toEqual( [
+			intent,
 		] );
 
 		// destroy() detaches listeners; later discards are no-ops.
