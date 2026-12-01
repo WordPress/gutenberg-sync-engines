@@ -446,14 +446,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 		$room      = (string) $room_request['room'];
 		$updates   = $room_request['updates'] ?? array();
 
-		/*
-		 * Room lifetime: a tab's FIRST request carrying its presence token
-		 * is its join. If nobody else is in this per-post room, the
-		 * room's unsaved content belongs to no one still here and is
-		 * reset to the saved post before anything else happens (lineage
-		 * included, so the mismatch check below sees a fresh room). See
-		 * docs/transports.md.
-		 */
+		// Record presence independently of the lifetime of stored content.
 		$presence_token = $room_request['presence_token'] ?? '';
 		if ( null !== $this->presence && is_string( $presence_token ) && '' !== $presence_token ) {
 			$this->presence->note_sync_request( $room, $presence_token, $client_id );

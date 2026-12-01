@@ -42,7 +42,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	public function set_up() {
 		parent::set_up();
 		wp_set_current_user( self::$editor_id );
-		update_option( 'wp_rtc_engine', 'intent-log' );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => 'intent-log' );
 
 		global $wp_rest_server;
 		$wp_rest_server = new Spy_REST_Server();
@@ -50,7 +50,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	public function tear_down() {
-		delete_option( 'wp_rtc_engine' );
+		remove_all_filters( 'wp_rtc_engine_for_room' );
 		global $wp_rest_server;
 		$wp_rest_server = null;
 		parent::tear_down();
@@ -1576,7 +1576,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		update_option( 'wp_rtc_engine', Test_Opaque_Relay_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => Test_Opaque_Relay_Engine::SLUG );
 
 		// The routes were built in set_up(), before the fixture engine was
 		// registered. Build them again so the server knows the engine.

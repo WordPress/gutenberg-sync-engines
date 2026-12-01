@@ -76,8 +76,6 @@ class Tests_Collaboration_WpSyncTransportRegistry extends WP_UnitTestCase {
 	}
 
 	public function test_announcement_lists_registered_transports() {
-		add_filter( 'wp_rtc_engine', '__return_null' );
-
 		$fake = new class() implements WP_RTC_Transport {
 			public function get_slug(): string {
 				return 'x-transport';

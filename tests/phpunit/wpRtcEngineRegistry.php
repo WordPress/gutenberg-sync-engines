@@ -41,7 +41,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 		// Register the opaque-relay TEST FIXTURE engine and make it the
 		// site's active engine: the lineage/fencing machinery under test is
 		// engine-agnostic and needs an engine that accepts arbitrary opaque
-		// bytes. The filter and option are rolled back per-test by the WP
+		// bytes. The filters are rolled back per-test by the WP
 		// test framework.
 		add_filter(
 			'wp_rtc_engines',
@@ -52,7 +52,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 			10,
 			2
 		);
-		update_option( 'wp_rtc_engine', Test_Opaque_Relay_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => Test_Opaque_Relay_Engine::SLUG );
 
 		global $wp_rest_server;
 		$wp_rest_server = new Spy_REST_Server();
@@ -94,25 +94,26 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 		return $request;
 	}
 
-	public function test_registry_defaults_to_intent_log_when_option_unset() {
-		delete_option( 'wp_rtc_engine' );
+	public function test_registry_ignores_the_removed_engine_option() {
+		remove_all_filters( 'wp_rtc_engine_for_room' );
+		update_option( 'wp_rtc_engine', 'removed-engine' );
 		$registry = new WP_RTC_Engine_Registry( new WP_RTC_Table_Storage() );
 
 		$engine = $registry->get_engine( WP_Intent_Log_Engine::SLUG );
 		$this->assertInstanceOf( 'WP_Intent_Log_Engine', $engine );
 		// The framework's conventional default slug (intent-log) is
-		// registered by this plugin, so it wins with no option set.
+		// registered by this plugin. A stored legacy option has no effect.
 		$this->assertSame( WP_Intent_Log_Engine::SLUG, $registry->get_engine_slug_for_room( 'postType/post:1' ) );
 	}
 
 	public function test_registry_falls_back_to_first_registered_for_unknown_configured_engine() {
-		update_option( 'wp_rtc_engine', 'engine-that-does-not-exist' );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => 'engine-that-does-not-exist' );
 		$registry = new WP_RTC_Engine_Registry( new WP_RTC_Table_Storage() );
 
 		// A configured-but-unregistered slug degrades to the FIRST
 		// registered engine, which is intent-log.
 		$this->assertSame( WP_Intent_Log_Engine::SLUG, $registry->get_engine_slug_for_room( 'postType/post:1' ) );
-		delete_option( 'wp_rtc_engine' );
+		remove_all_filters( 'wp_rtc_engine_for_room' );
 	}
 
 	public function test_registry_accepts_engines_from_filter_and_room_override() {
@@ -227,7 +228,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 		// The site switches engines. A client speaking the NEW engine must
 		// not be fenced forever on this global, rebuildable room: it resets
 		// and re-derives under intent-log instead.
-		update_option( 'wp_rtc_engine', WP_Intent_Log_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => WP_Intent_Log_Engine::SLUG );
 		try {
 			$response = rest_get_server()->dispatch(
 				$this->build_request(
@@ -251,7 +252,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 				$this->assertNotSame( Test_Opaque_Relay_Engine::UPDATE_TYPE_SYNC_STEP1, $row['type'] );
 			}
 		} finally {
-			delete_option( 'wp_rtc_engine' );
+			remove_all_filters( 'wp_rtc_engine_for_room' );
 		}
 	}
 
@@ -267,7 +268,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 		// After the switch, even a client speaking the new engine is fenced:
 		// per-post rooms can hold unsaved collaborative content and degrade
 		// to the post lock by design.
-		update_option( 'wp_rtc_engine', WP_Intent_Log_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => WP_Intent_Log_Engine::SLUG );
 		try {
 			$response = rest_get_server()->dispatch(
 				$this->build_request(
@@ -285,7 +286,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 				( new WP_RTC_Table_Storage() )->get_room_engine( $room )
 			);
 		} finally {
-			delete_option( 'wp_rtc_engine' );
+			remove_all_filters( 'wp_rtc_engine_for_room' );
 		}
 	}
 
@@ -304,7 +305,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 
 		// The site switched, but this tab still speaks the OLD engine: it is
 		// fenced by the client-stamp check and must not reset anything.
-		update_option( 'wp_rtc_engine', WP_Intent_Log_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => WP_Intent_Log_Engine::SLUG );
 		try {
 			$response = rest_get_server()->dispatch(
 				$this->build_request(
@@ -320,7 +321,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 				( new WP_RTC_Table_Storage() )->get_room_engine( $room )
 			);
 		} finally {
-			delete_option( 'wp_rtc_engine' );
+			remove_all_filters( 'wp_rtc_engine_for_room' );
 		}
 	}
 

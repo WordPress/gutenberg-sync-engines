@@ -115,8 +115,8 @@ const pollingContexts = new WeakSet< BrowserContext >();
 
 /**
  * In a mixed run, makes every second browser context the test opens fall
- * back to polling, starting with the first: its request for a socket token
- * is blocked, so its socket never opens. The test's own first tab is not
+ * back to polling, starting with the first: WebSocket connections
+ * are blocked, so its socket never opens. The test's own first tab is not
  * opened through here and stays on the socket.
  *
  * @param browser The test's browser.
@@ -133,7 +133,9 @@ function mixTransports( browser: Browser ): () => void {
 	) => {
 		const created = await newContext( ...args );
 		if ( opened % 2 === 0 ) {
-			await created.route( '**/*ws-token*', ( route ) => route.abort() );
+			await created.routeWebSocket( '**/*', ( socket ) =>
+				socket.close()
+			);
 			pollingContexts.add( created );
 		}
 		opened += 1;

@@ -13,20 +13,6 @@ const expected: Record< string, Record< string, string[] > > = {
 
 for ( const engine of [ 'intent-log' ] ) {
 	test.describe( `Text across a split - ${ engine }`, () => {
-		test.beforeEach( async ( { requestUtils } ) => {
-			await requestUtils.rest( {
-				method: 'POST',
-				path: '/wp/v2/settings',
-				data: { wp_rtc_engine: engine },
-			} );
-		} );
-		test.afterAll( async ( { requestUtils } ) => {
-			await requestUtils.rest( {
-				method: 'POST',
-				path: '/wp/v2/settings',
-				data: { wp_rtc_engine: 'intent-log' },
-			} );
-		} );
 		for ( const edit of [ 'append', 'format' ] ) {
 			test( `records delayed ${ edit } behavior across the split`, async ( {
 				collaborationUtils,

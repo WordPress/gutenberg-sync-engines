@@ -132,103 +132,6 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 		$this->assertSame( 22, $again['peers'][0]['client_id'] );
 	}
 
-	public function test_a_probe_with_a_block_keeps_it_on_the_token_and_answers_peers_with_theirs() {
-		$this->beat(
-			'tok-a',
-			array(
-				'client_id' => 11,
-				'block'     => 's-one',
-			)
-		);
-
-		// A probe without a block key (a tab not running slow awareness
-		// over Heartbeat) gets the plain discovery answer.
-		wp_set_current_user( self::$other_editor_id );
-		$plain = $this->beat( 'tok-b', array( 'client_id' => 22 ) );
-		$this->assertSame( array( 'token', 'client_id', 'user_id' ), array_keys( $plain['peers'][0] ) );
-
-		// A probe with one gets every other tab's block, name, and avatar.
-		$peers = $this->beat(
-			'tok-b',
-			array(
-				'client_id' => 22,
-				'block'     => null,
-			)
-		)['peers'];
-		$this->assertCount( 1, $peers );
-		$this->assertSame( 'tok-a', $peers[0]['token'] );
-		$this->assertSame( 's-one', $peers[0]['block'] );
-		$this->assertSame( 'Riley', $peers[0]['name'] );
-		$this->assertNotEmpty( $peers[0]['avatar'] );
-
-		// The block stays on the token across a probe without one, and a
-		// null block means present but in no block.
-		wp_set_current_user( self::$editor_id );
-		$this->beat( 'tok-a', array( 'client_id' => 11 ) );
-		$peers = $this->beat(
-			'tok-a',
-			array(
-				'client_id' => 11,
-				'block'     => 's-two',
-			)
-		)['peers'];
-		$this->assertNull( $peers[0]['block'], 'tok-b reported null' );
-		wp_set_current_user( self::$other_editor_id );
-		$peers = $this->beat(
-			'tok-b',
-			array(
-				'client_id' => 22,
-				'block'     => null,
-			)
-		)['peers'];
-		$this->assertSame( 's-two', $peers[0]['block'] );
-
-		// Unusable values are stored as null.
-		$cases = array( str_repeat( 'a', WP_RTC_Advisory_Presence::MAX_BLOCK_BYTES + 1 ), array( 'nested' => true ), '', 42 );
-		foreach ( $cases as $index => $bad ) {
-			wp_set_current_user( self::$editor_id );
-			$this->beat(
-				'tok-a',
-				array(
-					'client_id' => 11,
-					'block'     => $bad,
-				)
-			);
-			wp_set_current_user( self::$other_editor_id );
-			$peers = $this->beat(
-				'tok-b',
-				array(
-					'client_id' => 22,
-					'block'     => null,
-				)
-			)['peers'];
-			$this->assertNull( $peers[0]['block'], "case $index" );
-		}
-	}
-
-	public function test_the_heartbeat_interval_follows_the_awareness_setting_on_editor_screens_only() {
-		$GLOBALS['pagenow'] = 'post.php';
-		$this->assertSame( array( 'x' => 1 ), $this->presence->filter_heartbeat_settings( array( 'x' => 1 ) ), 'Off: untouched' );
-
-		update_option( WP_RTC_Settings::AWARENESS_INTERVAL_OPTION, 15 );
-		update_option( WP_RTC_Settings::AWARENESS_CHANNEL_OPTION, 'heartbeat' );
-		$this->assertSame( 15, $this->presence->filter_heartbeat_settings( array() )['interval'] );
-
-		$GLOBALS['pagenow'] = 'post-new.php';
-		$this->assertSame( 15, $this->presence->filter_heartbeat_settings( array() )['interval'] );
-
-		$GLOBALS['pagenow'] = 'index.php';
-		$this->assertArrayNotHasKey( 'interval', $this->presence->filter_heartbeat_settings( array() ) );
-
-		update_option( WP_RTC_Settings::AWARENESS_CHANNEL_OPTION, 'sync' );
-		$GLOBALS['pagenow'] = 'post.php';
-		$this->assertArrayNotHasKey( 'interval', $this->presence->filter_heartbeat_settings( array() ), 'Sync channel leaves Heartbeat alone' );
-
-		delete_option( WP_RTC_Settings::AWARENESS_INTERVAL_OPTION );
-		delete_option( WP_RTC_Settings::AWARENESS_CHANNEL_OPTION );
-		unset( $GLOBALS['pagenow'] );
-	}
-
 	public function test_heartbeat_ignores_probes_without_permission_or_for_non_post_rooms() {
 		wp_set_current_user( self::$subscriber_id );
 		$response = $this->presence->answer_heartbeat(
@@ -544,7 +447,7 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 			10,
 			2
 		);
-		update_option( 'wp_rtc_engine', Test_Opaque_Relay_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => Test_Opaque_Relay_Engine::SLUG );
 		$this->assertSame(
 			Test_Opaque_Relay_Engine::SLUG,
 			$this->presence->answer_probe(
@@ -554,7 +457,7 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 				)
 			)['engine']
 		);
-		delete_option( 'wp_rtc_engine' );
+		remove_all_filters( 'wp_rtc_engine_for_room' );
 
 		// Off on the settings screen: no answer, no token recorded.
 		update_option( WP_RTC_Settings::ADVISORY_OPTION, '' );
@@ -735,7 +638,7 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 			&& null === $storage->peek_room_engine( $this->room() );
 	}
 
-	public function test_leaving_as_the_last_tab_resets_the_room() {
+	public function test_leaving_as_the_last_tab_keeps_the_room() {
 		$storage  = new WP_RTC_Post_Meta_Storage();
 		$presence = new WP_RTC_Advisory_Presence( $storage );
 		$this->seed_room_row( $storage );
@@ -746,8 +649,8 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 			)
 		);
 
-		$this->assertTrue( $presence->leave( $this->room(), 'tab-a', 0 ) );
-		$this->assertTrue( $this->room_is_empty( $storage ) );
+		$this->assertFalse( $presence->leave( $this->room(), 'tab-a', 0 ) );
+		$this->assertFalse( $this->room_is_empty( $storage ) );
 		// The token is gone too: a following opener is alone.
 		$this->assertFalse(
 			$presence->answer_probe(
@@ -810,15 +713,15 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 		$this->assertSame( array( 777 ), array_column( $storage->get_awareness_state( $this->room() ), 'client_id' ) );
 	}
 
-	public function test_a_new_tabs_first_sync_request_resets_an_abandoned_room() {
+	public function test_a_new_tabs_first_sync_request_keeps_an_abandoned_room() {
 		$storage  = new WP_RTC_Post_Meta_Storage();
 		$presence = new WP_RTC_Advisory_Presence( $storage );
 		$this->seed_room_row( $storage );
 
 		// Nobody present (a crashed tab's token has expired): the newcomer's
-		// join wipes the leftovers.
-		$this->assertTrue( $presence->note_sync_request( $this->room(), 'tab-new', 1 ) );
-		$this->assertTrue( $this->room_is_empty( $storage ) );
+		// join keeps the shared working copy.
+		$this->assertFalse( $presence->note_sync_request( $this->room(), 'tab-new', 1 ) );
+		$this->assertFalse( $this->room_is_empty( $storage ) );
 	}
 
 	public function test_the_same_tabs_later_requests_never_reset() {
@@ -875,34 +778,19 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 		$this->assertNotEmpty( $storage->get_updates_after_cursor( $room, 0 ) );
 	}
 
-	public function test_the_keep_policy_and_the_filter_both_keep_empty_rooms() {
+	public function test_the_removed_discard_setting_cannot_delete_stored_edits() {
 		$storage  = new WP_RTC_Post_Meta_Storage();
 		$presence = new WP_RTC_Advisory_Presence( $storage );
 		$this->seed_room_row( $storage );
-
-		update_option( WP_RTC_Settings::UNSAVED_OPTION, WP_RTC_Settings::UNSAVED_KEEP );
+		// An existing installation may still have the old option and filter.
+		update_option( 'wp_rtc_unsaved_changes', 'discard' );
+		add_filter( 'wp_rtc_room_reset_when_empty', '__return_true' );
 		$this->assertFalse( $presence->note_sync_request( $this->room(), 'tab-new', 1 ) );
 		$this->assertFalse( $presence->leave( $this->room(), 'tab-new', 1 ) );
 		$this->assertFalse( $this->room_is_empty( $storage ) );
-		delete_option( WP_RTC_Settings::UNSAVED_OPTION );
-
-		add_filter( 'wp_rtc_room_reset_when_empty', '__return_false' );
-		try {
-			$this->assertFalse( $presence->note_sync_request( $this->room(), 'tab-other', 2 ) );
-			$this->assertFalse( $this->room_is_empty( $storage ) );
-		} finally {
-			remove_filter( 'wp_rtc_room_reset_when_empty', '__return_false' );
-		}
-
-		// Back on the default policy: the two tabs that joined meanwhile
-		// leave, and the last one out resets the room.
-		$this->assertFalse( $presence->leave( $this->room(), 'tab-new', 1 ) );
-		$this->assertFalse( $this->room_is_empty( $storage ) );
-		$this->assertTrue( $presence->leave( $this->room(), 'tab-other', 2 ) );
-		$this->assertTrue( $this->room_is_empty( $storage ) );
 	}
 
-	public function test_a_never_written_room_is_not_created_by_a_reset() {
+	public function test_a_never_written_room_is_not_created_by_a_join() {
 		$storage  = new WP_RTC_Post_Meta_Storage();
 		$presence = new WP_RTC_Advisory_Presence( $storage );
 		$this->assertFalse( $presence->note_sync_request( $this->room(), 'tab-new', 1 ) );
@@ -919,7 +807,7 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_leave_route_reports_the_reset() {
+	public function test_leave_route_keeps_content_and_reports_no_reset() {
 		$storage  = new WP_RTC_Post_Meta_Storage();
 		$presence = new WP_RTC_Advisory_Presence( $storage );
 		$this->seed_room_row( $storage );
@@ -935,8 +823,8 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 		$request->set_param( 'token', 'tab-a' );
 		$request->set_param( 'client_id', 0 );
 		$response = $presence->handle_leave( $request );
-		$this->assertSame( array( 'reset' => true ), $response->get_data() );
-		$this->assertTrue( $this->room_is_empty( $storage ) );
+		$this->assertSame( array( 'reset' => false ), $response->get_data() );
+		$this->assertFalse( $this->room_is_empty( $storage ) );
 	}
 
 	public function test_presence_reads_never_create_a_storage_post() {
@@ -963,24 +851,11 @@ class Tests_Collaboration_WpRtcAdvisoryPresence extends WP_UnitTestCase {
 		$this->assertFalse( $storage->peek_room( $this->room() )['found'] );
 	}
 
-	public function test_editor_settings_carry_the_chosen_link() {
-		// The default: WebRTC, with its ICE servers and peer cap.
+	public function test_editor_settings_carry_webrtc_configuration() {
 		$settings = $this->presence->editor_settings( get_post( self::$post_id ) );
-		$this->assertSame( 'webrtc-advisory', $settings['channel'] );
 		$this->assertNotEmpty( $settings['iceServers'] );
+		$this->assertGreaterThan( 0, $settings['maxPeers'] );
 		$this->assertArrayNotHasKey( 'socketUrl', $settings );
-
-		// The daemon relay: the socket URL the websocket transport
-		// announces, whichever transport the site selected.
-		update_option( WP_RTC_Settings::ADVISORY_OPTION, WP_RTC_Settings::ADVISORY_WEBSOCKET );
-		$settings = $this->presence->editor_settings( get_post( self::$post_id ) );
-		$this->assertSame( 'websocket-advisory', $settings['channel'] );
-		$this->assertStringStartsWith( 'ws://', $settings['socketUrl'] );
-		$this->assertArrayNotHasKey( 'iceServers', $settings );
-		$this->assertTrue( WP_RTC_Advisory_Presence::is_enabled() );
-
-		// Anything else is off.
-		$this->assertSame( '', WP_RTC_Settings::normalize_advisory( 'carrier-pigeon' ) );
-		delete_option( WP_RTC_Settings::ADVISORY_OPTION );
+		$this->assertArrayNotHasKey( 'channel', $settings );
 	}
 }

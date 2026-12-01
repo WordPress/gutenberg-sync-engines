@@ -17,10 +17,8 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 				WP_RTC_Settings::ADVISORY_OPTION,
 				WP_RTC_Settings::DELIVERY_FIELD,
 				WP_RTC_Settings::WEBSOCKET_URL_OPTION,
-				WP_RTC_Settings::ADVISORY_WEBSOCKET_URL_OPTION,
 				WP_RTC_Settings::POLLING_INTERVAL_OPTION,
 				WP_RTC_Settings::AWARENESS_INTERVAL_OPTION,
-				WP_RTC_Settings::AWARENESS_CHANNEL_OPTION,
 			) as $option
 		) {
 			delete_option( $option );
@@ -32,13 +30,13 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		$cases = array(
 			array( 'http-polling', '', WP_RTC_Settings::DELIVERY_POLLING ),
 			array( 'http-polling', 'webrtc-advisory', WP_RTC_Settings::DELIVERY_POLLING_WEBRTC ),
-			array( 'http-polling', 'websocket-advisory', WP_RTC_Settings::DELIVERY_POLLING_WEBSOCKET ),
+			array( 'http-polling', 'websocket-advisory', WP_RTC_Settings::DELIVERY_POLLING ),
 			// A preferred transport maps to its entry whatever fallback
 			// channel is stored.
 			array( 'websocket', '', WP_RTC_Settings::DELIVERY_WEBSOCKET ),
 			// A transport the site does not offer reads as polling, with
 			// the stored channel.
-			array( 'no-such-transport', 'websocket-advisory', WP_RTC_Settings::DELIVERY_POLLING_WEBSOCKET ),
+			array( 'no-such-transport', 'websocket-advisory', WP_RTC_Settings::DELIVERY_POLLING ),
 		);
 		foreach ( $cases as list( $transport, $advisory, $expected ) ) {
 			update_option( WP_RTC_Settings::TRANSPORT_OPTION, $transport );
@@ -60,9 +58,9 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 	public function test_saving_the_transport_list_writes_the_pair_and_stores_nothing_itself() {
 		$settings = new WP_RTC_Settings();
 
-		$this->assertSame( 'polling-websocket', $settings->sanitize_delivery( 'polling-websocket' ) );
+		$this->assertSame( 'polling-webrtc', $settings->sanitize_delivery( 'polling-webrtc' ) );
 		$this->assertSame( 'http-polling', get_option( WP_RTC_Settings::TRANSPORT_OPTION ) );
-		$this->assertSame( 'websocket-advisory', get_option( WP_RTC_Settings::ADVISORY_OPTION ) );
+		$this->assertSame( 'webrtc-advisory', get_option( WP_RTC_Settings::ADVISORY_OPTION ) );
 
 		// WebSocket keeps WebRTC as the fallback channel.
 		$settings->sanitize_delivery( 'websocket' );
@@ -100,20 +98,6 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		update_option( WP_RTC_Settings::TRANSPORT_OPTION, 'no-such-transport' );
 		$this->assertSame( 'http-polling', wp_rtc_get_transport_registry()->get_active_slug() );
 		$this->assertSame( 'http-polling', $settings->sanitize_transport( 'no-such-transport' ) );
-	}
-
-	public function test_the_advisory_server_url_falls_back_to_the_transport_server() {
-		$this->assertSame( WP_WebSocket_Sync_Transport::get_socket_url(), WP_RTC_Settings::advisory_websocket_url() );
-
-		update_option( WP_RTC_Settings::WEBSOCKET_URL_OPTION, 'wss://daemon.example.com' );
-		$this->assertSame( 'wss://daemon.example.com', WP_RTC_Settings::advisory_websocket_url() );
-
-		update_option( WP_RTC_Settings::ADVISORY_WEBSOCKET_URL_OPTION, 'wss://relay.example.com' );
-		$this->assertSame( 'wss://relay.example.com', WP_RTC_Settings::advisory_websocket_url() );
-		$this->assertSame( 'wss://daemon.example.com', WP_WebSocket_Sync_Transport::get_socket_url(), 'The transport keeps its own server' );
-
-		update_option( WP_RTC_Settings::ADVISORY_WEBSOCKET_URL_OPTION, 'https://not-a-socket.example.com' );
-		$this->assertSame( 'wss://daemon.example.com', WP_RTC_Settings::advisory_websocket_url(), 'A bad scheme means the default' );
 	}
 
 	/**
@@ -156,32 +140,35 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		$settings = new WP_RTC_Settings();
 
 		$this->assertSame( 0, WP_RTC_Settings::awareness_interval() );
-		$this->assertSame( 'sync', WP_RTC_Settings::awareness_channel() );
 
 		$this->assertSame( 0, $settings->sanitize_awareness_interval( -3 ) );
 		$this->assertSame( 5, $settings->sanitize_awareness_interval( '5' ) );
 		$this->assertSame( WP_RTC_Settings::AWARENESS_INTERVAL_MAX, $settings->sanitize_awareness_interval( 9999 ) );
 
-		$this->assertSame( 'heartbeat', $settings->sanitize_awareness_channel( 'heartbeat' ) );
-		$this->assertSame( 'sync', $settings->sanitize_awareness_channel( 'sync' ) );
-		$this->assertSame( 'sync', $settings->sanitize_awareness_channel( 'carrier-pigeon' ) );
-
 		update_option( WP_RTC_Settings::AWARENESS_INTERVAL_OPTION, 15 );
-		update_option( WP_RTC_Settings::AWARENESS_CHANNEL_OPTION, 'heartbeat' );
 		$this->assertSame( 15, WP_RTC_Settings::awareness_interval() );
-		$this->assertSame( 'heartbeat', WP_RTC_Settings::awareness_channel() );
 
 		// A stored value past the cap reads as the cap.
 		update_option( WP_RTC_Settings::AWARENESS_INTERVAL_OPTION, 9999 );
 		$this->assertSame( WP_RTC_Settings::AWARENESS_INTERVAL_MAX, WP_RTC_Settings::awareness_interval() );
 	}
 
-	public function test_the_awareness_settings_are_exposed_to_the_rest_api() {
-		( new WP_RTC_Settings() )->register_options();
+	public function test_only_current_settings_are_registered_and_rendered() {
+		$settings = new WP_RTC_Settings();
+		$settings->register_options();
 		$registered = get_registered_settings();
-		foreach ( array( WP_RTC_Settings::AWARENESS_INTERVAL_OPTION, WP_RTC_Settings::AWARENESS_CHANNEL_OPTION ) as $option ) {
-			$this->assertArrayHasKey( $option, $registered );
-			$this->assertTrue( $registered[ $option ]['show_in_rest'] );
+		$this->assertTrue( $registered[ WP_RTC_Settings::AWARENESS_INTERVAL_OPTION ]['show_in_rest'] );
+		$this->assertArrayNotHasKey( 'wp_rtc_engine', $registered );
+		$this->assertArrayNotHasKey( 'wp_rtc_awareness_channel', $registered );
+		$this->assertArrayNotHasKey( 'wp_rtc_unsaved_policy', $registered );
+		$this->assertSame( array( 'polling', 'polling-webrtc', 'websocket' ), array_keys( WP_RTC_Settings::delivery_choices() ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$settings->register_settings();
+		ob_start();
+		$settings->render_page();
+		$html = ob_get_clean();
+		foreach ( array( 'Sync engine', 'Polling with a WebSocket advisory channel', 'Awareness channel', 'Discard' ) as $removed ) {
+			$this->assertStringNotContainsString( $removed, $html );
 		}
 	}
 }

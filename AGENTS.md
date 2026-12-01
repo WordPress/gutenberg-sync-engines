@@ -73,8 +73,7 @@ shared editing session.
   four has a README.
 - `bin/` — `build-plugin-zip.sh` and `release.mjs` (humans only).
 - `blueprint.json` / `blueprint.local.json` — Playground blueprints.
-- `examples/advisory-relay/` — the bring-your-own relay a host copies,
-  with its protocol in its README.
+- `examples/wpvip/` — the WPVIP host adapter for the PHP sync daemon.
 
 ## Setup
 
@@ -180,8 +179,7 @@ Test traps:
 - The transport suite:
   - `websocket-only` under `test:e2e:websocket`:
     `tests/e2e/bin/rtc-real-ws-daemon.mjs` selects the transport,
-    publishes the daemon on host port 8787, runs the example relay on
-    8790, and restores the transport at teardown.
+    publishes host port 8787 and restores the transport at teardown.
   - The polling cadence rules have Jest coverage in
     `tests/js/transports/http-polling/polling-manager-cadence.test.ts`;
     iterate there first. Playwright cannot hide a tab, so the specs
@@ -246,6 +244,8 @@ before a big change. A durable lesson from an issue goes here.
   request or a socket was lost (`connectionLost`), and the session
   hands the same updates out again. A second copy of unsent work in a
   transport is how an edit sent on a dying socket used to be lost.
+- **The sync daemon never calls `wp_cache_flush()`**: with a shared
+  object cache it empties the whole site's cache (`docs/wpvip.md`).
 - **A change made inside `gutenberg/` is listed under `local_changes`
   in `gutenberg-pin.json`** until the Gutenberg branch has it too, and
   must be applied again when the folder is replaced. The list is empty
@@ -323,9 +323,7 @@ before a big change. A durable lesson from an issue goes here.
   field in every mode.** A peer can send the field at any time, and
   core-data throws on an unknown field.
 - **The block name for slow awareness is sent with the presence data
-  that already travels.** Under the Heartbeat channel an advisory
-  channel must be selected. The e2e spec turns the advisory channel off
-  for its duration.
+  that already travels.** It always uses the sync channel.
 - **A post admits five editor tabs, so the sixth is refused** ("Too
   many editors connected"), checked once on the page's first
   connection. Give extra test tabs their own post, or raise

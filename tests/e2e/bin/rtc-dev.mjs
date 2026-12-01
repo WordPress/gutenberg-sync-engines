@@ -730,10 +730,16 @@ async function runDoctorMode() {
 			],
 			{ configFile, allowFailure: true }
 		);
-		const engine = await runWpCli( [ 'option', 'get', 'wp_rtc_engine' ], {
-			configFile,
-			allowFailure: true,
-		} );
+		const engine = await runWpCli(
+			[
+				'eval',
+				"echo ( new WP_RTC_Engine_Registry( wp_rtc_get_storage() ) )->get_engine_slug_for_room( '' );",
+			],
+			{
+				configFile,
+				allowFailure: true,
+			}
+		);
 		const transport = await runWpCli(
 			[ 'option', 'get', TRANSPORT_OPTION ],
 			{ configFile, allowFailure: true }

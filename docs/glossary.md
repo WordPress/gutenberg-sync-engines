@@ -28,18 +28,9 @@ use these terms freely; none of them is standard outside this project
 - **Materialize** — turn the shared document back into ordinary
   `post_content` so WordPress can save it.
 - **Advisory channel** — the link between the tabs editing one post:
-  browser to browser over WebRTC (`webrtc-advisory`, the default) or
-  relayed by the sync daemon over a WebSocket (`websocket-advisory`). It
-  carries presence and "I landed rows, go and poll" notices, never
+  browser to browser over WebRTC (`webrtc-advisory`). It carries presence and "I landed rows, go and poll" notices, never
   content; nothing on it is trusted for anything but display and a
   decision to poll sooner.
-- **Access token** — a signed, two-minute pass WordPress hands an editor
-  tab for its socket handshake when a
-  `WP_RTC_WEBSOCKET_ACCESS_TOKEN_SECRET` is configured: it names the
-  user, the install, the site, and the rooms the tab may follow, and any
-  server sharing the secret can check it without asking WordPress. It is
-  what lets a host run its own relay (`examples/advisory-relay/`)
-  instead of the sync daemon.
 - **Generation** — the token a room carries that changes whenever the
   room is reset (its first row's id). A client that sees a different
   generation than it started with knows its rows and cursor are gone and

@@ -45,13 +45,12 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 		// Make the fixture the active engine. Committed here (outside the
 		// per-test transaction) so it holds for every test in the class.
-		update_option( 'wp_rtc_engine', Test_Opaque_Relay_Engine::SLUG );
 	}
 
 	public static function wpTearDownAfterClass() {
 		self::delete_user( self::$editor_id );
 		self::delete_user( self::$subscriber_id );
-		delete_option( 'wp_rtc_engine' );
+		remove_all_filters( 'wp_rtc_engine_for_room' );
 		wp_delete_post( self::$post_id, true );
 		wp_delete_term( self::$category_id, 'category' );
 		wp_delete_term( self::$tag_id, 'post_tag' );
@@ -68,6 +67,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		add_filter( 'wp_rtc_engines', array( self::class, 'register_fixture_engine' ), 10, 2 );
 
 		parent::set_up();
+		add_filter( 'wp_rtc_engine_for_room', static fn() => Test_Opaque_Relay_Engine::SLUG );
 	}
 
 	/**
@@ -1464,10 +1464,9 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 	/**
 	 * A new tab's first request, carrying its presence token, finds nobody
-	 * else in the room: the room's leftovers are reset before it is served,
-	 * and the generation token changes so any stale client notices.
+	 * else in the room: stored rows and their generation remain available.
 	 */
-	public function test_a_new_tabs_join_resets_an_abandoned_room_and_changes_the_generation(): void {
+	public function test_a_new_tabs_join_keeps_an_abandoned_room_and_its_generation(): void {
 		wp_set_current_user( self::$editor_id );
 		$room   = $this->get_post_room();
 		$update = array(
@@ -1494,16 +1493,14 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			)
 		);
 
-		// A new tab joins with its token and writes: the old row is gone.
+		// A new tab joins with its token and writes: the old row remains.
 		$join_room                   = $this->build_room( $room, 2, 0, array(), $update );
 		$join_room['presence_token'] = 'tab-new';
 		$joined                      = $this->dispatch_sync( array( $join_room ) )->get_data()['rooms'][0];
-		// The relay fixture never echoes a client's own rows, so the stale
-		// row's absence is what shows here; the storage holds the joiner's
-		// row alone.
-		$this->assertCount( 0, $joined['updates'], 'The earlier session\'s stale row is gone after the reset.' );
-		$this->assertSame( array( 2 ), array_column( $storage->get_updates_after_cursor( $room, 0 ), 'client_id' ) );
-		$this->assertNotSame( $first['generation'], $joined['generation'] );
+		// The fixture excludes the joiner's own row, but delivers the earlier one.
+		$this->assertCount( 1, $joined['updates'] );
+		$this->assertSame( array( 1, 2 ), array_column( $storage->get_updates_after_cursor( $room, 0 ), 'client_id' ) );
+		$this->assertSame( $first['generation'], $joined['generation'] );
 
 		// The same tab again (re-bootstrap from cursor 0): nothing resets.
 		$again = $this->dispatch_sync( array( $join_room ) )->get_data()['rooms'][0];

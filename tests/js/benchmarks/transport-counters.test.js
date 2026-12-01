@@ -12,7 +12,7 @@ it( 'maps the current settings radio choices', () => {
 	expect( deliveryTransport( 'polling-webrtc' ) ).toBe( 'http-polling' );
 } );
 
-it( 'does not confuse advisory socket traffic with the content transport', () => {
+it( 'does not treat refused socket messages as successful sync', () => {
 	const events = {};
 	const frames = {};
 	const page = {
@@ -26,8 +26,10 @@ it( 'does not confuse advisory socket traffic with the content transport', () =>
 			frames[ event ] = handler;
 		},
 	} );
-	frames.framesent( { payload: '{"type":"advisory"}' } );
-	frames.framereceived( { payload: '{"type":"advisory","event":"roster"}' } );
+	frames.framesent( { payload: '{"type":"unsupported"}' } );
+	frames.framereceived( {
+		payload: '{"type":"error","code":"websocket_invalid_message"}',
+	} );
 	expect( counters.snapshot().wsFramesSent ).toBe( 1 );
 	expect( observeTransport( counters ) ).toBe( 'none' );
 	events.request( {

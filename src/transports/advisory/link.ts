@@ -3,27 +3,9 @@
  */
 import type { DiscoveredPeer } from './signaling';
 
-/**
- * The advisory channel comes in two shapes, chosen on the settings screen
- * (`wp_rtc_advisory_channel`):
- *
- * - `webrtc-advisory` (default): a browser-to-browser mesh, one WebRTC
- *   data channel per discovered tab, negotiated through the heartbeat.
- * - `websocket-advisory`: one socket per tab to the plugin's sync daemon,
- *   which relays presence and notices between the tabs in a room and
- *   never carries rows. It reaches peers WebRTC cannot (a symmetric NAT
- *   without TURN, a blocking extension, tabs on different networks) and
- *   asks nothing of the daemon but a fan-out.
- *
- * Both are a LINK under the same channel: `channel.ts` owns what the
- * polling manager sees (presence overlay, notices, coverage, the on/off
- * switch); a link only moves messages and answers "who is reachable".
- */
-
-export type AdvisoryChannelSlug = 'webrtc-advisory' | 'websocket-advisory';
+export type AdvisoryChannelSlug = 'webrtc-advisory';
 
 export const WEBRTC_ADVISORY: AdvisoryChannelSlug = 'webrtc-advisory';
-export const WEBSOCKET_ADVISORY: AdvisoryChannelSlug = 'websocket-advisory';
 
 export interface PresenceEntry {
 	room: string;
@@ -51,7 +33,7 @@ export interface AdvisoryLinkHost {
 
 export interface AdvisoryLink {
 	readonly slug: AdvisoryChannelSlug;
-	/** Whether this page has what the link needs (a socket URL, WebRTC). */
+	/** Whether this page has what the link needs (WebRTC). */
 	isAvailable: () => boolean;
 	/** Whether the link stood itself down (the WebRTC peer cap). */
 	isStoodDown: () => boolean;

@@ -1,7 +1,7 @@
 <?php
 /**
  * Tests for the WebSocket transport's web-process half (registration,
- * token route, announced socket URL). The daemon itself is a long-running
+ * announced socket URL). The daemon itself is a long-running
  * process verified by a live smoke, not here.
  *
  * @package Gutenberg
@@ -33,9 +33,9 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 		$this->assertSame( 1, $transport->get_protocol_version() );
 	}
 
-	public function test_registers_the_one_time_token_route() {
+	public function test_registers_no_connection_token_route() {
 		$this->transport()->register_routes();
-		$this->assertArrayHasKey(
+		$this->assertArrayNotHasKey(
 			'/wp-rtc/v1/ws-token',
 			rest_get_server()->get_routes()
 		);
@@ -272,7 +272,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 		// instead of being fenced forever (there is no post lock to
 		// degrade to).
 		( new WP_RTC_Table_Storage() )->set_room_engine( $room, Test_Opaque_Relay_Engine::SLUG );
-		update_option( 'wp_rtc_engine', WP_Intent_Log_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => WP_Intent_Log_Engine::SLUG );
 
 		try {
 			$validated = $this->validate(
@@ -301,7 +301,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 			$this->assertNotEmpty( $result['updates'] );
 			$this->assertSame( WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT, $result['updates'][0]['type'] );
 		} finally {
-			delete_option( 'wp_rtc_engine' );
+			remove_all_filters( 'wp_rtc_engine_for_room' );
 			self::delete_user( $editor_id );
 		}
 	}
@@ -312,7 +312,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 		$room = 'taxonomy/wp_pattern_category';
 
 		( new WP_RTC_Table_Storage() )->set_room_engine( $room, Test_Opaque_Relay_Engine::SLUG );
-		update_option( 'wp_rtc_engine', WP_Intent_Log_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => WP_Intent_Log_Engine::SLUG );
 
 		try {
 			// A stale tab still speaks the OLD engine after the switch: it
@@ -340,7 +340,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 				( new WP_RTC_Table_Storage() )->get_room_engine( $room )
 			);
 		} finally {
-			delete_option( 'wp_rtc_engine' );
+			remove_all_filters( 'wp_rtc_engine_for_room' );
 			self::delete_user( $editor_id );
 		}
 	}
@@ -352,7 +352,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 		$room    = 'postType/post:' . $post_id;
 
 		( new WP_RTC_Table_Storage() )->set_room_engine( $room, Test_Opaque_Relay_Engine::SLUG );
-		update_option( 'wp_rtc_engine', WP_Intent_Log_Engine::SLUG );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => WP_Intent_Log_Engine::SLUG );
 
 		try {
 			// Per-post entity rooms can hold unsaved collaborative content:
@@ -380,7 +380,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 				( new WP_RTC_Table_Storage() )->get_room_engine( $room )
 			);
 		} finally {
-			delete_option( 'wp_rtc_engine' );
+			remove_all_filters( 'wp_rtc_engine_for_room' );
 			self::delete_user( $editor_id );
 			wp_delete_post( $post_id, true );
 		}

@@ -2,7 +2,6 @@
  * External dependencies
  */
 import type { Page } from '@playwright/test';
-import type { RequestUtils } from '@wordpress/e2e-test-utils-playwright';
 
 /**
  * Internal dependencies
@@ -10,34 +9,13 @@ import type { RequestUtils } from '@wordpress/e2e-test-utils-playwright';
 import { test, expect } from '../config/collaboration-fixtures';
 
 /**
- * The unsaved-changes policy (docs/transports.md), once per engine:
- * the room lifetime rules live in the transport and the presence lane,
- * above the engine choice.
- *
- * "discard" (the default): when the LAST tab open on a post leaves —
- * closed, reloaded, navigated away — its unsaved edits go with it, exactly
- * as the browser's "You have unsaved changes" warning says. The tab's leave
- * beacon removes its presence and, finding nobody else in the room, the
- * server resets the room to the saved post.
- *
- * "keep": the room lives on as a shared working copy, and a reload lands
- * on the unsaved edits.
+ * Rooms keep changes received by the server. Work that never left the
+ * browser still cannot survive a reload.
  */
 const ENGINES = [ 'intent-log' ] as const;
 
 const SAVED_PARAGRAPH =
 	'<!-- wp:paragraph -->\n<p>Saved paragraph</p>\n<!-- /wp:paragraph -->';
-
-async function setSettings(
-	requestUtils: RequestUtils,
-	data: Record< string, string | null >
-) {
-	await requestUtils.rest( {
-		method: 'POST',
-		path: '/wp/v2/settings',
-		data,
-	} );
-}
 
 async function typeUnsaved(
 	page: Page,
@@ -54,9 +32,7 @@ async function typeUnsaved(
 
 /**
  * Reloads with the unsaved-changes dialog accepted (Playwright dismisses
- * dialogs by default, and dismissing cancels the navigation). A lone tab
- * holds its edits in the browser; hiding the tab starts a flush that the
- * pagehide cancels, so nothing lands in the room on the way out.
+ * dialogs by default, and dismissing cancels the navigation).
  * @param page
  */
 async function reloadAccepting( page: Page ) {
@@ -64,31 +40,39 @@ async function reloadAccepting( page: Page ) {
 	await page.reload();
 }
 
+/**
+ * Prevents the current page from sending edits, including during unload.
+ * Requests from the reloaded page can reach the server again.
+ * @param page
+ */
+async function blockSyncUntilReload( page: Page ) {
+	let reloaded = false;
+	page.on( 'framenavigated', ( frame ) => {
+		if ( frame === page.mainFrame() ) {
+			reloaded = true;
+		}
+	} );
+	await page.route( /wp-rtc|autosaves/, ( route ) =>
+		reloaded ? route.continue() : route.abort()
+	);
+}
+
 for ( const engine of ENGINES ) {
-	test.describe( `Unsaved changes policy (${ engine }) @engine-${ engine }`, () => {
-		test.beforeEach( async ( { requestUtils } ) => {
-			await setSettings( requestUtils, { wp_rtc_engine: engine } );
-		} );
-
-		test.afterEach( async ( { requestUtils } ) => {
-			await setSettings( requestUtils, {
-				wp_rtc_unsaved_changes: 'discard',
-			} );
-		} );
-
-		test( 'discard: reloading the only open tab lands on the saved post', async ( {
+	test.describe( `Unsaved changes (${ engine }) @engine-${ engine }`, () => {
+		test( 'reloading loses work that never reached the server', async ( {
 			collaborationUtils,
 			editor,
 			page,
 			requestUtils,
 		} ) => {
 			const post = await requestUtils.createPost( {
-				title: 'Unsaved changes: discard',
+				title: 'Unsaved changes: disconnected',
 				status: 'draft',
 				content: SAVED_PARAGRAPH,
 				date_gmt: new Date().toISOString(),
 			} );
 			await collaborationUtils.openPost( post.id );
+			await blockSyncUntilReload( page );
 			await typeUnsaved( page, editor.canvas, ' plus words never saved' );
 			await expect(
 				editor.canvas.getByRole( 'document', {
@@ -109,14 +93,14 @@ for ( const engine of ENGINES ) {
 				] );
 		} );
 
-		test( 'discard: a save keeps what was saved; only the edits after it go', async ( {
+		test( 'a save survives reload when later work stayed in the browser', async ( {
 			collaborationUtils,
 			editor,
 			page,
 			requestUtils,
 		} ) => {
 			const post = await requestUtils.createPost( {
-				title: 'Unsaved changes: discard after save',
+				title: 'Unsaved changes: disconnected after save',
 				status: 'draft',
 				content: SAVED_PARAGRAPH,
 				date_gmt: new Date().toISOString(),
@@ -132,6 +116,7 @@ for ( const engine of ENGINES ) {
 			await editor.saveDraft();
 			await saved;
 
+			await blockSyncUntilReload( page );
 			await typeUnsaved( page, editor.canvas, ' then not saved' );
 			await expect(
 				editor.canvas.getByRole( 'document', {
@@ -152,15 +137,12 @@ for ( const engine of ENGINES ) {
 				] );
 		} );
 
-		test( 'keep: reloading the only open tab lands on the shared working copy', async ( {
+		test( 'reloading keeps work that reached the server', async ( {
 			collaborationUtils,
 			editor,
 			page,
 			requestUtils,
 		} ) => {
-			await setSettings( requestUtils, {
-				wp_rtc_unsaved_changes: 'keep',
-			} );
 			const post = await requestUtils.createPost( {
 				title: 'Unsaved changes: keep',
 				status: 'draft',

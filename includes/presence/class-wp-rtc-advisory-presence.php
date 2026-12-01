@@ -23,15 +23,9 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 	 * use the answer to decide when to go quiet, when to poll on a timer,
 	 * and when to poll only on demand (see docs/transports.md).
 	 *
-	 * The tokens also decide a per-post room's LIFETIME (the "unsaved
-	 * changes" policy, docs/transports.md). Under the default
-	 * policy the saved post is the only durable copy: a room is reset to a
-	 * fresh genesis from the saved post — its unsaved edits discarded,
-	 * exactly as the editor's unsaved-changes warning promised — when the
-	 * last tab leaves (eager, via the beacon or a closed socket) or when a
-	 * new tab arrives and finds nobody else there (lazy, covering crashes
-	 * and expired tokens). Under the "keep" policy rooms live on as a
-	 * shared working copy and nothing here resets them.
+	 * Presence never decides whether stored edits are kept. A closed socket,
+	 * an expired token, or a leave beacon cannot distinguish a departure
+	 * from a temporary connection loss. Rooms keep their shared working copy.
 	 *
 	 * Tokens live in a transient keyed by the room (or the
 	 * `wp_rtc_tab_list_backend` filter's backend) and mailboxes in options
@@ -109,23 +103,12 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		const MAILBOX_EXPIRY = 90;
 
 		/**
-		 * How long a reset of an empty room waits for the room's lock. A
-		 * commit holds the lock for milliseconds. A room that stays busy
-		 * longer is in use, and is not reset.
-		 *
-		 * @since n.e.x.t
-		 * @var float
-		 */
-		const RESET_LOCK_WAIT_SECONDS = 2.0;
-
-		/**
 		 * Caps that bound transient sizes and per-beat work.
 		 *
 		 * @since 0.0.1
 		 * @var int
 		 */
 		const MAX_TOKENS_PER_ROOM   = 50;
-		const MAX_BLOCK_BYTES       = 128;
 		const MAX_MAILBOX_ENTRIES   = 50;
 		const MAX_SIGNALS_PER_BEAT  = 40;
 		const MAX_SIGNAL_ID_LENGTH  = 96;
@@ -159,15 +142,6 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		 * @var string[]
 		 */
 		const SIGNAL_KINDS = array( 'offer', 'answer', 'ice', 'bye' );
-
-		/**
-		 * The advisory channel's links (see channel()).
-		 *
-		 * @since 0.0.1
-		 * @var string
-		 */
-		const CHANNEL_WEBRTC    = 'webrtc-advisory';
-		const CHANNEL_WEBSOCKET = 'websocket-advisory';
 
 		/**
 		 * The sync storage the live-awareness check reads (injected for
@@ -208,37 +182,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			// The heartbeat can fire from any admin page, so the filter is
 			// global; it is inert unless the payload carries our key.
 			add_filter( 'heartbeat_received', array( $this, 'answer_heartbeat' ), 10, 2 );
-			add_filter( 'heartbeat_settings', array( $this, 'filter_heartbeat_settings' ) );
 			add_action( 'rest_api_init', array( $this, 'register_routes' ) );
-		}
-
-		/**
-		 * Sets Heartbeat's interval to the slow awareness cadence on the
-		 * post editor screens when awareness rides the beat, so block
-		 * names move at the configured pace. The discovery probe rides
-		 * the same beat, so its cadence changes too. Heartbeat clamps to
-		 * 1-3600 seconds.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param mixed $settings Heartbeat settings.
-		 * @return array<string, mixed> Settings with the interval applied.
-		 */
-		public function filter_heartbeat_settings( $settings ): array {
-			$settings = is_array( $settings ) ? $settings : array();
-			if ( ! class_exists( 'WP_RTC_Settings' ) ) {
-				return $settings;
-			}
-			$interval = WP_RTC_Settings::awareness_interval();
-			if ( $interval <= 0 || WP_RTC_Settings::AWARENESS_CHANNEL_HEARTBEAT !== WP_RTC_Settings::awareness_channel() ) {
-				return $settings;
-			}
-			global $pagenow;
-			if ( ! in_array( $pagenow, array( 'post.php', 'post-new.php' ), true ) ) {
-				return $settings;
-			}
-			$settings['interval'] = max( 1, min( 3600, $interval ) );
-			return $settings;
 		}
 
 		/**
@@ -261,7 +205,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			/**
 			 * Filters whether editor tabs open the advisory channel (presence
 			 * and "new rows" nudges between the tabs editing a post, over
-			 * WebRTC or a socket to the sync daemon). When false, tabs keep
+			 * WebRTC). When false, tabs keep
 			 * the timer polling cadence.
 			 *
 			 * @since 0.0.1
@@ -269,34 +213,6 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			 * @param bool $enabled Defaults to the settings screen's choice.
 			 */
 			return (bool) apply_filters( 'wp_rtc_advisory_enabled', $enabled );
-		}
-
-		/**
-		 * The link the advisory channel uses on this site: `webrtc-advisory`
-		 * (browser to browser, the default) or `websocket-advisory` (relayed
-		 * by the sync daemon).
-		 *
-		 * @since 0.0.1
-		 *
-		 * @return string The link slug.
-		 */
-		public static function channel(): string {
-			$channel = self::CHANNEL_WEBRTC;
-			if ( class_exists( 'WP_RTC_Settings' ) ) {
-				$chosen  = WP_RTC_Settings::advisory_channel();
-				$channel = '' === $chosen ? self::CHANNEL_WEBRTC : $chosen;
-			}
-
-			/**
-			 * Filters the link the advisory channel uses: `webrtc-advisory`
-			 * or `websocket-advisory`.
-			 *
-			 * @since 0.0.1
-			 *
-			 * @param string $channel Defaults to the settings screen's choice.
-			 */
-			$channel = (string) apply_filters( 'wp_rtc_advisory_channel', $channel );
-			return self::CHANNEL_WEBSOCKET === $channel ? self::CHANNEL_WEBSOCKET : self::CHANNEL_WEBRTC;
 		}
 
 		/**
@@ -356,26 +272,15 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			 */
 			$max_peers = (int) apply_filters( 'wp_rtc_advisory_max_peers', self::DEFAULT_MAX_PEERS );
 
-			$channel  = self::channel();
-			$settings = array(
+			$settings               = array(
 				'room'          => $room,
 				'token'         => $token,
 				'othersPresent' => $this->others_present( $room, $token, 0 ),
-				'channel'       => $channel,
 				'leaveUrl'      => rest_url( self::REST_NAMESPACE . self::REST_LEAVE_ROUTE ),
 				'nonce'         => wp_create_nonce( 'wp_rest' ),
 			);
-			if ( self::CHANNEL_WEBSOCKET === $channel ) {
-				// The "WebSocket advisory server" setting, else the same
-				// daemon and URL the websocket transport announces: the
-				// daemon serves advisory sockets too.
-				$settings['socketUrl'] = class_exists( 'WP_RTC_Settings' )
-					? WP_RTC_Settings::advisory_websocket_url()
-					: ( class_exists( 'WP_WebSocket_Sync_Transport' ) ? WP_WebSocket_Sync_Transport::get_socket_url() : '' );
-			} else {
-				$settings['iceServers'] = self::ice_servers();
-				$settings['maxPeers']   = max( 1, $max_peers );
-			}
+			$settings['iceServers'] = self::ice_servers();
+			$settings['maxPeers']   = max( 1, $max_peers );
 			return $settings;
 		}
 
@@ -411,13 +316,6 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		 * this tab's mailbox. Null for a malformed, disabled, or
 		 * unauthorized probe.
 		 *
-		 * A probe that carries a `block` key comes from a tab running slow
-		 * awareness over Heartbeat (docs/transports.md): the
-		 * value (a block identity, or null) is kept on the tab's token with
-		 * the user's name and avatar, and the answer's peers then carry
-		 * every other tab's `block`, `name`, and `avatar` too. Other
-		 * probes neither store nor receive those.
-		 *
 		 * @since 0.0.1
 		 *
 		 * @param mixed $probe The probe payload.
@@ -434,8 +332,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			}
 
 			$client_id = isset( $probe['client_id'] ) ? absint( $probe['client_id'] ) : 0;
-			$awareness = array_key_exists( 'block', $probe );
-			$this->record_token( $room, $token, $client_id, false, $awareness ? self::sanitize_block( $probe['block'] ) : false );
+			$this->record_token( $room, $token, $client_id );
 
 			$tokens = $this->read_tokens( $room );
 			if ( isset( $probe['signals'] ) && is_array( $probe['signals'] ) ) {
@@ -447,16 +344,11 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 				if ( $peer_token === $token ) {
 					continue;
 				}
-				$peer = array(
+				$peer    = array(
 					'token'     => (string) $peer_token,
 					'client_id' => (int) $entry['c'],
 					'user_id'   => (int) $entry['u'],
 				);
-				if ( $awareness ) {
-					$peer['block']  = $entry['b'];
-					$peer['name']   = $entry['n'];
-					$peer['avatar'] = $entry['a'];
-				}
 				$peers[] = $peer;
 			}
 
@@ -652,160 +544,45 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		}
 
 		/**
-		 * A tab's sync request arrived carrying its presence token. The
-		 * FIRST such request is the tab's join: if nobody else is in the
-		 * room, whatever the room holds belongs to no one still here and,
-		 * under the default policy, is reset to the saved post before the
-		 * tab is served. Later requests from the same tab (including a
-		 * re-bootstrap after a restart) never reset anything — that tab IS
-		 * the room's participant.
-		 *
-		 * Called by the transports before the engine sees the request.
+		 * Records the tab's presence without changing stored content.
 		 *
 		 * @since 0.0.1
 		 *
 		 * @param string $room      The room name.
 		 * @param string $token     The tab's presence token.
 		 * @param int    $client_id The tab's sync client id.
-		 * @return bool Whether the room was reset.
+		 * @return bool Always false; presence never resets a room.
 		 */
 		public function note_sync_request( string $room, string $token, int $client_id ): bool {
-			if ( ! $this->valid_token( $token ) || ! $this->is_entity_room( $room ) || $this->is_token_owned_by_another_user( $room, $token ) ) {
-				return false;
+			if ( $this->valid_token( $token ) && $this->is_entity_room( $room ) && ! $this->is_token_owned_by_another_user( $room, $token ) ) {
+				$this->record_token( $room, $token, $client_id );
 			}
-
-			$tokens = $this->read_tokens( $room );
-			$joined = ! empty( $tokens[ $token ]['j'] );
-			$this->record_token( $room, $token, $client_id, true );
-			if ( $joined ) {
-				return false;
-			}
-
-			if ( $this->others_present( $room, $token, $client_id ) ) {
-				return false;
-			}
-
-			return $this->reset_abandoned_room( $room, 'join' );
+			return false;
 		}
 
 		/**
-		 * A tab left the room (the leave beacon, or a closed socket): forget
-		 * its token, its pending mail, and its sync awareness. When it was
-		 * the last one there, the room is reset to the saved post right away
-		 * under the default policy, so a reload or a later opener lands on
-		 * what was saved.
+		 * Removes a tab's presence and mail without changing stored content.
 		 *
 		 * @since 0.0.1
 		 *
 		 * @param string $room      The room name.
 		 * @param string $token     The tab's presence token.
 		 * @param int    $client_id The tab's sync client id (0 when unknown).
-		 * @return bool Whether the room was reset.
+		 * @return bool Always false, preserving the leave route's response shape.
 		 */
 		public function leave( string $room, string $token, int $client_id ): bool {
 			if ( $this->is_token_owned_by_another_user( $room, $token ) ) {
 				return false;
 			}
 			$this->forget_token( $room, $token );
-			if ( ! $this->is_entity_room( $room ) ) {
-				return false;
-			}
-			if ( $client_id > 0 ) {
+			if ( $this->is_entity_room( $room ) && $client_id > 0 ) {
 				$this->forget_awareness( $room, $client_id );
 			}
-			if ( count( $this->read_tokens( $room ) ) > 0 || $this->has_live_awareness_besides( $room, $client_id ) ) {
-				return false;
-			}
-			return $this->reset_abandoned_room( $room, 'leave' );
+			return false;
 		}
 
 		/**
-		 * Whether empty per-post rooms are reset to the saved post (the
-		 * default "discard" policy) or kept as a shared working copy.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param string $room The room name.
-		 * @return bool Whether an empty room is reset.
-		 */
-		public static function resets_empty_rooms( string $room ): bool {
-			$enabled = true;
-			if ( class_exists( 'WP_RTC_Settings' ) ) {
-				$enabled = WP_RTC_Settings::UNSAVED_KEEP !== (string) get_option( WP_RTC_Settings::UNSAVED_OPTION, WP_RTC_Settings::UNSAVED_DEFAULT );
-			}
-
-			/**
-			 * Filters whether a per-post room is reset to the saved post when
-			 * nobody is in it. Return false to keep rooms (and their unsaved
-			 * edits) alive across sessions as a shared working copy.
-			 *
-			 * @since 0.0.1
-			 *
-			 * @param bool   $enabled Defaults to the settings screen's choice.
-			 * @param string $room    The room name.
-			 */
-			return (bool) apply_filters( 'wp_rtc_room_reset_when_empty', $enabled, $room );
-		}
-
-		/**
-		 * Resets a per-post room nobody is in: rows, lineage, awareness and
-		 * room meta go, and the next reader gets a fresh genesis built from
-		 * the saved post (with a new generation token, so any client that
-		 * still holds the old room learns of the restart).
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param string $room   The room name.
-		 * @param string $reason 'join' or 'leave', for narration.
-		 * @return bool Whether the room was reset.
-		 */
-		private function reset_abandoned_room( string $room, string $reason ): bool {
-			if ( ! self::resets_empty_rooms( $room ) ) {
-				return false;
-			}
-			$storage = $this->storage();
-			if ( null === $storage || ! method_exists( $storage, 'reset_room' ) ) {
-				return false;
-			}
-			// Nothing to reset: the room was never written. Avoid creating
-			// the room just to wipe it.
-			if ( ! $this->room_exists( $room ) ) {
-				return false;
-			}
-
-			// Under the room's lock, so a reset never runs in the middle of
-			// a commit or while the first document is being made. A lock
-			// that is not free in time means the room is in use: no reset.
-			$reset = WP_RTC_Room_Lock::run_for_room(
-				$room,
-				static function () use ( $storage, $room ) {
-					return (bool) $storage->reset_room( $room );
-				},
-				self::RESET_LOCK_WAIT_SECONDS
-			);
-			if ( true === $reset ) {
-				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-rtc: room {$room} reset to the saved post (empty room, on {$reason})" );
-
-				/**
-				 * Fires after a per-post room was reset because nobody was in
-				 * it. An engine that keeps state outside the room's rows
-				 * forgets it here.
-				 *
-				 * @since 0.0.1
-				 *
-				 * @param string $room   The room name.
-				 * @param string $reason 'join' (a new tab found the room empty)
-				 *                       or 'leave' (the last tab left).
-				 */
-				do_action( 'wp_rtc_room_reset', $room, $reason );
-			}
-			return true === $reset;
-		}
-
-		/**
-		 * Whether the room is a per-post entity room (the only kind whose
-		 * lifetime these rules govern).
+		 * Whether the room is a per-post entity room.
 		 *
 		 * @since 0.0.1
 		 *
@@ -832,7 +609,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 
 		/**
 		 * Removes one client's awareness entry (the leaving tab's), so peers
-		 * see it go at once and the empty-room check does not count it.
+		 * see it go at once.
 		 *
 		 * @since 0.0.1
 		 *
@@ -1114,12 +891,6 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 					't' => (int) $entry['t'],
 					'u' => isset( $entry['u'] ) ? (int) $entry['u'] : 0,
 					'c' => isset( $entry['c'] ) ? (int) $entry['c'] : 0,
-					'j' => ! empty( $entry['j'] ),
-					// Slow awareness over Heartbeat: the block the tab is
-					// in, and the name and avatar to draw it with.
-					'b' => isset( $entry['b'] ) ? self::sanitize_block( $entry['b'] ) : null,
-					'n' => isset( $entry['n'] ) ? (string) $entry['n'] : '',
-					'a' => isset( $entry['a'] ) ? (string) $entry['a'] : '',
 				);
 			}
 			return $live;
@@ -1196,19 +967,12 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		 *
 		 * @since 0.0.1
 		 *
-		 * @param string            $room      The room name.
-		 * @param string            $token     The tab's token.
-		 * @param int               $client_id The tab's sync client id (0 when unknown).
-		 * @param bool              $joined    Whether this is a sync request (the tab's
-		 *                                     join); kept once set.
-		 * @param string|null|false $block     The block the tab reports being in
-		 *                                     (slow awareness over Heartbeat): a
-		 *                                     block identity, null for none, or
-		 *                                     false when the probe carried no
-		 *                                     block (the last known value stays).
+		 * @param string $room      The room name.
+		 * @param string $token     The tab's token.
+		 * @param int    $client_id The tab's sync client id (0 when unknown).
 		 * @return void
 		 */
-		private function record_token( string $room, string $token, int $client_id, bool $joined = false, $block = false ): void {
+		private function record_token( string $room, string $token, int $client_id ): void {
 			$this->sweep_expired( $room );
 			$tokens = $this->read_tokens( $room );
 			$known  = $tokens[ $token ] ?? null;
@@ -1216,23 +980,10 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			$tokens[ $token ] = array(
 				't' => time(),
 				'u' => get_current_user_id(),
-				// Whether the tab has made a sync request (its join); kept
-				// once set so a re-bootstrap never counts as a new join.
-				'j' => $joined || ! empty( $known['j'] ),
 				// A page-render stamp has no client id yet; keep the last
 				// known one rather than regressing to 0.
 				'c' => $client_id > 0 ? $client_id : ( $known['c'] ?? 0 ),
-				'b' => false === $block ? ( $known['b'] ?? null ) : $block,
-				'n' => $known['n'] ?? '',
-				'a' => $known['a'] ?? '',
 			);
-			if ( false !== $block ) {
-				// The name and avatar the peers draw the block with, looked
-				// up once per beat here so receivers need nothing else.
-				$user                  = wp_get_current_user();
-				$tokens[ $token ]['n'] = (string) $user->display_name;
-				$tokens[ $token ]['a'] = (string) get_avatar_url( $user->ID, array( 'size' => 48 ) );
-			}
 
 			$backend = $this->tab_list_backend();
 			if ( null !== $backend ) {
@@ -1242,24 +993,6 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			}
 
 			set_transient( $this->tokens_key( $room ), self::newest_tokens( $tokens ), self::TOKENS_TRANSIENT_EXPIRY );
-		}
-
-		/**
-		 * A block identity as a tab reports it: a short string, or null.
-		 * Sync ids and editor client ids are both short (36-byte UUIDs);
-		 * anything longer is not a block name this plugin minted. The
-		 * server never interprets the value beyond this cap.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param mixed $value Submitted value.
-		 * @return string|null The identity, or null when absent or unusable.
-		 */
-		private static function sanitize_block( $value ): ?string {
-			if ( ! is_string( $value ) || '' === $value || strlen( $value ) > self::MAX_BLOCK_BYTES ) {
-				return null;
-			}
-			return $value;
 		}
 
 		/**

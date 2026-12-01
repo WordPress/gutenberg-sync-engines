@@ -134,7 +134,7 @@ class Tests_Collaboration_WpRtcDiagnostics extends WP_UnitTestCase {
 	}
 
 	public function test_tagged_request_records_community_convention_row() {
-		update_option( 'wp_rtc_engine', 'intent-log' );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => 'intent-log' );
 
 		$request = $this->build_sync_request(
 			'postType/post:' . self::$post_id,
@@ -185,7 +185,7 @@ class Tests_Collaboration_WpRtcDiagnostics extends WP_UnitTestCase {
 		$this->assertSame( '1', $headers['X-RTC-Test-Active'] );
 		$this->assertSame( '1', $headers['X-RTC-DB-Insert'] );
 
-		delete_option( 'wp_rtc_engine' );
+		remove_all_filters( 'wp_rtc_engine_for_room' );
 	}
 
 	public function test_query_parameter_tags_work_without_headers() {
@@ -467,7 +467,7 @@ class Tests_Collaboration_WpRtcDiagnostics extends WP_UnitTestCase {
 	// -----------------------------------------------------------------
 
 	public function test_capture_lifecycle_exports_community_fixture_format() {
-		update_option( 'wp_rtc_engine', 'intent-log' );
+		add_filter( 'wp_rtc_engine_for_room', static fn() => 'intent-log' );
 		$room = 'postType/post:' . self::$post_id;
 
 		$started = WP_RTC_Session_Capture::start( 'test-session', $room );
@@ -519,7 +519,7 @@ class Tests_Collaboration_WpRtcDiagnostics extends WP_UnitTestCase {
 		$this->assertSame( 1, WP_RTC_Session_Capture::drop( 'test-session' ) );
 		$this->assertNull( WP_RTC_Session_Capture::export( 'test-session' ) );
 
-		delete_option( 'wp_rtc_engine' );
+		remove_all_filters( 'wp_rtc_engine_for_room' );
 	}
 
 	public function test_capture_requires_stop_before_restart() {

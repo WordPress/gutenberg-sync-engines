@@ -143,4 +143,41 @@ class Tests_Collaboration_WpWebSocketClosedStream extends WP_UnitTestCase {
 		$this->assertTrue( $first->is_closed(), 'The roster write to the first client failed.' );
 		$this->assertSame( array(), $this->clients() );
 	}
+	public function test_a_slow_reader_cannot_accumulate_unbounded_output() {
+		$pair          = stream_socket_pair( STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP );
+		$this->sockets = array_merge( $this->sockets, $pair );
+		$conn          = new WP_WebSocket_Connection( $pair[0] );
+		$payload       = str_repeat( 'x', 1024 * 1024 );
+		for ( $i = 0; $i < 16; ++$i ) {
+			if ( $conn->is_closed() ) {
+				break;
+			}
+			$conn->send_text( $payload );
+		}
+		$this->assertTrue( $conn->is_closed(), 'Close the socket when its output cannot drain.' );
+		$this->assertFalse( $conn->has_pending_writes(), 'Release the buffered bytes.' );
+	}
+	public function test_health_probe_is_accepted_when_all_editing_slots_are_used() {
+		add_filter( 'wp_rtc_websocket_max_connections', static fn() => 1 );
+		add_filter( 'wp_rtc_websocket_max_connections_per_ip', static fn() => 1 );
+		$this->add_departed_client(); // Still open on the server; occupies its one slot.
+		$listener = new ReflectionProperty( $this->server, 'listener' );
+		$listener->setAccessible( true );
+		$address         = stream_socket_get_name( $listener->getValue( $this->server ), false );
+		$probe           = stream_socket_client( 'tcp://' . $address );
+		$this->sockets[] = $probe;
+		stream_set_timeout( $probe, 1 );
+		fwrite( $probe, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n" );
+		$accept = new ReflectionMethod( $this->server, 'accept_connection' );
+		$accept->setAccessible( true );
+		$accept->invoke( $this->server );
+		$clients = $this->clients();
+		$this->assertCount( 2, $clients, 'A reserved socket admits the probe.' );
+		$key  = array_key_last( $clients );
+		$read = new ReflectionMethod( $this->server, 'handle_readable' );
+		$read->setAccessible( true );
+		$read->invoke( $this->server, $key );
+		$this->assertStringContainsString( '200 OK', stream_get_contents( $probe ) );
+		$this->assertCount( 1, $this->clients(), 'The probe releases its slot.' );
+	}
 }

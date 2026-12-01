@@ -11,11 +11,6 @@ import {
 } from '@jest/globals';
 
 /**
- * WordPress dependencies
- */
-import apiFetch from '@wordpress/api-fetch';
-
-/**
  * Internal dependencies
  */
 import {
@@ -41,9 +36,6 @@ import { createDocument } from '../../../../src/engines/intent-log/document.js';
  * hands it out again to whichever route serves the room next.
  */
 
-// The token request for the socket is the only call that goes through
-// api-fetch here. The polling requests go through the two mocks below.
-jest.mock( '@wordpress/api-fetch' );
 jest.mock( '../../../../src/transports/http-polling/utils', () => ( {
 	...( jest.requireActual(
 		'../../../../src/transports/http-polling/utils'
@@ -52,7 +44,6 @@ jest.mock( '../../../../src/transports/http-polling/utils', () => ( {
 	postSyncUpdateNonBlocking: jest.fn(),
 } ) );
 
-const mockApiFetch = jest.mocked( apiFetch );
 const mockPostSyncUpdate = jest.mocked( postSyncUpdate );
 
 const ROOM = 'postType/post:1';
@@ -141,7 +132,6 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 				websocket: { url: 'ws://localhost:8787' },
 			},
 		} );
-		mockApiFetch.mockResolvedValue( { token: 't0ken' } );
 		// The polling server has nothing new and answers no edit.
 		mockPostSyncUpdate.mockImplementation(
 			async ( payload: SyncPayload ): Promise< SyncResponse > => ( {

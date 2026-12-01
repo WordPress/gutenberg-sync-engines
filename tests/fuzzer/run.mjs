@@ -9,7 +9,7 @@
  *   1. Ensures wp-env is running (starts it if not) and derives the tests
  *      site URL from the generated compose file, so autoPort drift or a
  *      FOREIGN wp-env on :8889 cannot silently retarget the run.
- *   2. Per combo: selects the engine (`wp_rtc_engine`) and transport
+ *   2. Per combo: selects the transport
  *      (`wp_rtc_transport`) on the tests site via wp-cli,
  *      empties every room (room lineage is stamped per engine;
  *      stale collection rooms 409 over websocket where healing can't run),
@@ -46,7 +46,6 @@ const __filename = fileURLToPath( import.meta.url );
 const FUZZER_ROOT = path.dirname( __filename );
 const REPO_ROOT = path.resolve( FUZZER_ROOT, '../..' );
 
-const ENGINE_OPTION = 'wp_rtc_engine';
 const TRANSPORT_OPTION = 'wp_rtc_transport';
 const WS_PORT = Number.parseInt( process.env.RTC_FUZZ_WS_PORT || '8787', 10 );
 const WS_DAEMON_CONTAINER = 'rtc-fuzz-ws-daemon';
@@ -786,8 +785,7 @@ async function main() {
 		throw new Error( `Tests site REST root unreachable at ${ baseUrl }` );
 	}
 
-	// Remember the site's engine/transport to restore afterwards.
-	const previousEngine = await getOption( ENGINE_OPTION );
+	// Remember the site's transport to restore afterwards.
 	const previousTransport = await getOption( TRANSPORT_OPTION );
 
 	const ndjsonPath = path.join( runDir, 'summary.ndjson' );
@@ -807,7 +805,6 @@ async function main() {
 			log( `=== ${ comboKey } ===` );
 
 			await enableCollaboration();
-			await setOption( ENGINE_OPTION, combo.engine );
 			await setOption(
 				TRANSPORT_OPTION,
 				siteTransport( combo.transport )
@@ -817,7 +814,7 @@ async function main() {
 				log( `Emptied ${ wiped } sync-storage room(s).` );
 			}
 
-			// The daemon caches options at boot: start it AFTER the engine
+			// The daemon caches options at boot: start it AFTER the transport
 			// flip, per combo.
 			let daemon = null;
 			if ( usesDaemon( combo.transport ) ) {
@@ -984,8 +981,7 @@ async function main() {
 		}
 	} finally {
 		stopWsDaemon();
-		log( 'Restoring previous engine/transport settings…' );
-		await setOption( ENGINE_OPTION, previousEngine ).catch( () => {} );
+		log( 'Restoring previous transport settings…' );
 		await setOption( TRANSPORT_OPTION, previousTransport ).catch(
 			() => {}
 		);

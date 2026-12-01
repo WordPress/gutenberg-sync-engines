@@ -389,7 +389,9 @@ if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
 				if ( ! $this->is_storable_room( $room ) ) {
 					return array();
 				}
-				$cached = wp_cache_get( $this->cache_key( $room, self::AWARENESS_KEY ), WP_RTC_Table_Schema::CACHE_GROUP );
+				// Forced past this process's own copy: other processes write
+				// this key, and the sync daemon lives long enough to miss it.
+				$cached = wp_cache_get( $this->cache_key( $room, self::AWARENESS_KEY ), WP_RTC_Table_Schema::CACHE_GROUP, true );
 				return is_array( $cached ) ? array_values( $cached ) : array();
 			}
 

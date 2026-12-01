@@ -3,21 +3,17 @@
  */
 import { onLocalWrite } from './announce';
 import {
-	getAdvisorySettings,
 	getDiscoveredPeers,
 	getPresenceToken,
 	getSyncClientId,
 } from './signaling';
 import {
 	WEBRTC_ADVISORY,
-	WEBSOCKET_ADVISORY,
-	type AdvisoryChannelSlug,
 	type AdvisoryLink,
 	type AdvisoryLinkHost,
 	type PresenceEntry,
 } from './link';
 import { webrtcLink } from './webrtc-link';
-import { websocketLink } from './websocket-link';
 
 export type { PresenceEntry } from './link';
 
@@ -29,12 +25,9 @@ export type { PresenceEntry } from './link';
  * decision to poll sooner. Every correctness property comes from the poll
  * the notice triggers (see docs/transports.md).
  *
- * The messages travel over a LINK (`link.ts`), chosen on the settings
- * screen: a WebRTC mesh between the tabs (`webrtc-link.ts`, the default)
- * or one socket per tab to the sync daemon, which relays between the tabs
- * in a room (`websocket-link.ts`). This module owns everything the polling
- * manager sees, whichever link is underneath: the presence overlay, the
- * notice and coverage listeners, the presence loop, and the on/off switch.
+ * The messages travel between browsers over WebRTC (`webrtc-link.ts`).
+ * This module owns the presence overlay, notice and coverage listeners,
+ * presence loop, and on/off switch.
  *
  * Coverage: the polling manager asks whether every peer it knows about —
  * every discovered token AND every client id in the last awareness map —
@@ -57,21 +50,6 @@ let presenceSource: ( () => PresenceEntry[] ) | null = null;
 const announceListeners: Array< ( room: string ) => void > = [];
 const presenceListeners: Array< ( room: string ) => void > = [];
 const coverageListeners: Array< () => void > = [];
-
-/**
- * The link the site chose for this page.
- */
-export function getAdvisoryChannelSlug(): AdvisoryChannelSlug {
-	return WEBSOCKET_ADVISORY === getAdvisorySettings()?.channel
-		? WEBSOCKET_ADVISORY
-		: WEBRTC_ADVISORY;
-}
-
-function selectLink(): AdvisoryLink {
-	return WEBSOCKET_ADVISORY === getAdvisoryChannelSlug()
-		? websocketLink
-		: webrtcLink;
-}
 
 /**
  * Whether the channel is running and allowed to connect: started by a
@@ -163,7 +141,7 @@ export function startAdvisoryChannel(): void {
 	if ( started ) {
 		return;
 	}
-	const chosen = selectLink();
+	const chosen = webrtcLink;
 	if ( ! chosen.isAvailable() ) {
 		return;
 	}
@@ -288,7 +266,7 @@ export function getAdvisoryDebugState(): Record< string, unknown > {
 	return {
 		active: isAdvisoryActive(),
 		started,
-		channel: getAdvisoryChannelSlug(),
+		channel: WEBRTC_ADVISORY,
 		token: getPresenceToken(),
 		peers: [],
 		...( link?.debugState() ?? {} ),
@@ -300,7 +278,6 @@ export function getAdvisoryDebugState(): Record< string, unknown > {
  */
 export function resetAdvisoryChannelForTesting(): void {
 	webrtcLink.reset();
-	websocketLink.reset();
 	if ( presenceTimer ) {
 		clearInterval( presenceTimer );
 		presenceTimer = null;

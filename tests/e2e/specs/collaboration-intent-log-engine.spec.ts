@@ -1,9 +1,4 @@
 /**
- * WordPress dependencies
- */
-import type { RequestUtils } from '@wordpress/e2e-test-utils-playwright';
-
-/**
  * Internal dependencies
  */
 import { test, expect } from '../config/collaboration-fixtures';
@@ -21,12 +16,7 @@ import { genesisSyncId } from '../../js/engines/intent-log/genesis-sync-id.js';
 /**
  * Two-client collaboration through the intent-log sync engine.
  *
- * These specs flip the site's `wp_rtc_engine` option to `intent-log` (the
- * server announces it; clients resolve the intent-log adapter) and exercise
- * the full stack: capture bridge → session → polling transport →
- * WP_Intent_Log_Engine → back. The suite restores the default engine when
- * done (intent-log is also the framework's conventional default, so with
- * the option unset the remaining collaboration specs exercise it too).
+ * These specs exercise the intent-log engine through the editor and transport.
  */
 
 /*
@@ -44,41 +34,7 @@ function unescapeCommentDashes( raw: string ): string {
 const WITHOUT_REVISION_COMPARISON_PLUGIN =
 	'gutenberg-test-plugin-editor-without-revision-comparison';
 
-async function setSyncEngine(
-	requestUtils: RequestUtils,
-	engine: string | null
-) {
-	if ( null === engine ) {
-		// Nulling an already-absent option 500s (rest_invalid_stored_value:
-		// the settings controller validates the stored value first, and an
-		// absent row reads as `false`). Restore only when THIS suite's
-		// flip is still in effect ('intent-log' from beforeEach).
-		const settings = await requestUtils.rest( {
-			path: '/wp/v2/settings',
-		} );
-		if ( 'intent-log' !== settings.wp_rtc_engine ) {
-			return;
-		}
-	}
-	await requestUtils.rest( {
-		method: 'POST',
-		path: '/wp/v2/settings',
-		data: { wp_rtc_engine: engine },
-	} );
-}
-
 test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
-	// Per TEST, after fixture setup: the collaboration fixture's
-	// writing-form toggle must never be able to wipe the engine selection
-	// between the flip and the pages loading.
-	test.beforeEach( async ( { requestUtils } ) => {
-		await setSyncEngine( requestUtils, 'intent-log' );
-	} );
-
-	test.afterAll( async ( { requestUtils } ) => {
-		await setSyncEngine( requestUtils, null );
-	} );
-
 	test( 'syncs text edits between two users', async ( {
 		collaborationUtils,
 		requestUtils,

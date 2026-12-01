@@ -233,12 +233,11 @@ async function main() {
 	// Engine fence: replaying an engine's wire vocabulary into a different
 	// engine measures rejection paths, not merges.
 	if ( fixture.engine ) {
-		const settings = await rest( nonce, 'GET', '/wp/v2/settings' );
-		const activeEngine = settings.data?.wp_rtc_engine ?? null;
+		const activeEngine = 'intent-log';
 		if ( activeEngine && activeEngine !== fixture.engine ) {
 			const message =
 				`Fixture was captured under engine "${ fixture.engine }" but the site runs ` +
-				`"${ activeEngine }". Switch the engine (Settings → Collaboration) or pass --force.`;
+				`"${ activeEngine }". Use an intent-log capture or pass --force.`;
 			if ( ! FORCE ) {
 				throw new Error( message );
 			}

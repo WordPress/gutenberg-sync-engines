@@ -21,8 +21,7 @@ export let BASE = process.env.WP_BASE_URL ?? 'http://localhost:8889';
 export const USER = process.env.WP_USERNAME ?? 'admin';
 export const PASS = process.env.WP_PASSWORD ?? 'password';
 
-export const SETTINGS_PAGE =
-	'/wp-admin/options-general.php?page=wp-rtc';
+export const SETTINGS_PAGE = '/wp-admin/options-general.php?page=wp-rtc';
 
 // The plugin's own setting that turns real-time collaboration on.
 export const COLLABORATION_SETTING = 'wp_rtc_enabled';
@@ -61,9 +60,8 @@ export function attachCounters( page ) {
 		requests: 0,
 		requestBytes: 0,
 		responseBytes: 0,
-		// Data-plane requests only (/updates) — `requests` also
-		// counts auxiliary routes like /ws-token, whose retry loop must
-		// not read as a live session.
+		// Only /updates requests show that the sync session is active.
+		// Other REST requests do not.
 		dataRequests: 0,
 		wsSyncFramesSent: 0,
 		wsSyncFramesReceived: 0,
@@ -237,8 +235,8 @@ function transportDelivery( transport ) {
 }
 
 /**
- * Reads current engine/transport from the settings screen and switches
- * either when requested. Returns previous and active values.
+ * Reads the transport from the settings screen and changes it when requested.
+ * The engine is always intent-log. Returns previous and active values.
  *
  * @param {import('@playwright/test').Page} page      Logged-in admin page.
  * @param {string}                          engine    Requested engine slug or 'current'.
@@ -246,12 +244,14 @@ function transportDelivery( transport ) {
  * @return {Promise<Object>} { previous, active } engine/transport values.
  */
 export async function configureSettings( page, engine, transport ) {
+	if ( ! [ 'current', 'intent-log' ].includes( engine ) ) {
+		throw new Error( 'Only the intent-log engine is supported.' );
+	}
 	await page.goto( `${ BASE }${ SETTINGS_PAGE }` );
-	const engineSelect = page.locator( '#wp_rtc_engine' );
 	const transportSelect = page.locator(
 		'input[name="wp_rtc_delivery"]:checked'
 	);
-	if ( ! ( await engineSelect.count() ) ) {
+	if ( ! ( await transportSelect.count() ) ) {
 		throw new Error(
 			'Settings → Collaboration screen not found. Are the gutenberg ' +
 				'and wp-real-time-collaboration plugins active on ' +
@@ -259,7 +259,7 @@ export async function configureSettings( page, engine, transport ) {
 		);
 	}
 	const previous = {
-		engine: await engineSelect.inputValue(),
+		engine: 'intent-log',
 		delivery: await transportSelect.inputValue(),
 		transport: deliveryTransport( await transportSelect.inputValue() ),
 	};
@@ -267,19 +267,13 @@ export async function configureSettings( page, engine, transport ) {
 		engine: engine === 'current' ? previous.engine : engine,
 		transport: transport === 'current' ? previous.transport : transport,
 	};
-	if (
-		wanted.engine !== previous.engine ||
-		wanted.transport !== previous.transport
-	) {
-		await engineSelect.selectOption( wanted.engine );
+	if ( wanted.transport !== previous.transport ) {
 		const delivery =
 			wanted.transport === previous.transport
 				? previous.delivery
 				: transportDelivery( wanted.transport );
 		await page
-			.locator(
-				`input[name="wp_rtc_delivery"][value="${ delivery }"]`
-			)
+			.locator( `input[name="wp_rtc_delivery"][value="${ delivery }"]` )
 			.check();
 		await page.click( '#submit' );
 		await page.waitForURL( /settings-updated=true/ );
@@ -289,23 +283,20 @@ export async function configureSettings( page, engine, transport ) {
 		active: {
 			...wanted,
 			delivery: await page
-				.locator(
-					'input[name="wp_rtc_delivery"]:checked'
-				)
+				.locator( 'input[name="wp_rtc_delivery"]:checked' )
 				.inputValue(),
 		},
 	};
 }
 
 /**
- * Restores previously stored engine/transport settings.
+ * Restores the previous transport setting.
  *
  * @param {import('@playwright/test').Page} page     Logged-in admin page.
  * @param {Object}                          previous { engine, transport } to restore.
  */
 export async function restoreSettings( page, previous ) {
 	await page.goto( `${ BASE }${ SETTINGS_PAGE }` );
-	await page.locator( '#wp_rtc_engine' ).selectOption( previous.engine );
 	await page
 		.locator(
 			`input[name="wp_rtc_delivery"][value="${
@@ -612,9 +603,8 @@ export async function collectServerSide( rest ) {
 
 /**
  * Waits until a window's sync session is live — gated on DATA-PLANE
- * traffic only (/updates POSTs or socket frames). Auxiliary
- * requests must not count: a dead websocket setup retries /ws-token
- * forever, which would read as "live".
+ * traffic only (/updates POSTs or socket frames). Other REST
+ * requests do not show that a sync session is active.
  *
  * @param {import('@playwright/test').Page} page     Editor page.
  * @param {Object}                          counters Counter handle for the page.

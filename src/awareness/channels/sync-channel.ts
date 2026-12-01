@@ -8,8 +8,7 @@
  * and websocket alike. Under short polling the advisory channel's
  * presence lane carries the field to every reachable peer within a
  * moment, and the timer polls carry it to the rest; under websocket it
- * goes with the periodic awareness frame. The Heartbeat channel is the one
- * with its own cadence.
+ * goes with the periodic awareness frame.
  *
  * The controller suppresses the framework's live-cursor field
  * (`editorState`) on the local state for as long as slow awareness runs

@@ -122,8 +122,7 @@ few durable invariants instead of many brittle UI details.*
 **Changed (this repo's architecture):**
 
 - **The matrix is the point.** Upstream fuzzed one merge implementation over
-  two transports. Here engines and transports are pluggable, so the runner
-  sweeps the cross product: it flips `wp_rtc_engine` and
+  two transports. The runner tests intent-log over each transport. It changes
   `wp_rtc_transport` on the tests site via wp-cli between
   combos, and empties every room (`wp collaboration storage reset`) so no combo inherits another
   engine's room lineage (rooms are engine-stamped; the websocket daemon

@@ -145,6 +145,15 @@ if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 		public static function acquire( string $name, float $wait_seconds = 5.0 ) {
 			global $wpdb;
 
+			/**
+			 * Limits lock waits. The socket daemon uses zero to keep serving peers.
+			 *
+			 * @since n.e.x.t
+			 * @param float $wait_seconds Maximum wait in seconds.
+			 * @param string $name Lock name.
+			 */
+			$wait_seconds = max( 0.0, (float) apply_filters( 'wp_rtc_room_lock_wait_seconds', $wait_seconds, $name ) );
+
 			$backend = self::backend();
 			if ( null !== $backend ) {
 				return $backend->acquire( $name, $wait_seconds );

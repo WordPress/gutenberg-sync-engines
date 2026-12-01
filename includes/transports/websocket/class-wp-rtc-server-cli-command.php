@@ -19,11 +19,9 @@ if ( ! class_exists( 'WP_RTC_Server_CLI_Command' ) && defined( 'WP_CLI' ) && WP_
 		 *
 		 * EXPERIMENTAL. This server speaks plain ws:// and must be run behind
 		 * TLS termination (wss://) in production: without TLS the handshake
-		 * and every frame are visible to any on-path observer. The one-time
-		 * authentication token rides the Sec-WebSocket-Protocol offer rather
-		 * than the URL query string, so it stays out of server and proxy
-		 * access logs either way. It is intended for evaluating the
-		 * 'php-websocket' collaboration transport.
+		 * and every frame are visible to any on-path observer. The proxy must
+		 * forward the WordPress login cookie and Origin header. It is intended
+		 * for evaluating the 'websocket' collaboration transport.
 		 *
 		 * ## OPTIONS
 		 *
@@ -39,9 +37,17 @@ if ( ! class_exists( 'WP_RTC_Server_CLI_Command' ) && defined( 'WP_CLI' ) && WP_
 		 * default: 8787
 		 * ---
 		 *
+		 * [--max-lifetime=<seconds>]
+		 * : Stop after 90–100% of this many seconds, chosen randomly, so the
+		 * process manager starts a fresh daemon. 0 means never.
+		 * ---
+		 * default: 0
+		 * ---
+		 *
 		 * ## EXAMPLES
 		 *
 		 *     wp collaboration sync-server --host=127.0.0.1 --port=8787
+		 *     wp collaboration sync-server --host=0.0.0.0 --max-lifetime=3600
 		 *
 		 * @since 7.4.0
 		 *
@@ -63,6 +69,7 @@ if ( ! class_exists( 'WP_RTC_Server_CLI_Command' ) && defined( 'WP_CLI' ) && WP_
 			$storage = wp_rtc_get_storage();
 			$sync    = new WP_RTC_HTTP_Polling_Sync_Server( $storage );
 			$server  = new WP_WebSocket_Sync_Server( $sync, $host, $port );
+			$server->set_max_lifetime( (int) ( $assoc_args['max-lifetime'] ?? 0 ) );
 
 			WP_CLI::log( 'Starting experimental collaboration WebSocket sync server. Press Ctrl+C to stop.' );
 

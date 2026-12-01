@@ -1,8 +1,6 @@
 /**
  * The publisher: samples which block the local selection is in once per
- * interval and hands it to the sync channel when it changed. (The
- * Heartbeat channel needs no publisher: it reads the selection itself
- * as each probe is built.)
+ * interval and hands it to the sync channel when it changed.
  */
 
 /**

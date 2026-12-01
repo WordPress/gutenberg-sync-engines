@@ -6,10 +6,7 @@ import * as path from 'path';
 /**
  * WordPress dependencies
  */
-import {
-	PageUtils,
-	type RequestUtils,
-} from '@wordpress/e2e-test-utils-playwright';
+import { PageUtils } from '@wordpress/e2e-test-utils-playwright';
 
 /**
  * Internal dependencies
@@ -18,7 +15,7 @@ import { test, expect } from '../config/collaboration-fixtures';
 import { SECOND_USER } from '../config/collaboration-utils';
 
 /**
- * Multi-client content preservation, run against ALL THREE engines.
+ * Multi-client content preservation with the intent-log engine.
  *
  * Each scenario opens a two-client session and drives realistic edit
  * traffic through the full stack (capture bridge → session codec →
@@ -31,9 +28,6 @@ import { SECOND_USER } from '../config/collaboration-utils';
  * 4. non-content entity fields (status, tags, excerpt) riding saves
  *    while content syncs live.
  *
- * The whole suite runs once per engine: the describes flip the site's
- * `wp_rtc_engine` option and restore the default when done. Every test
- * creates a fresh post, so each room's engine lineage matches the flip.
  */
 
 const ENGINES = [ 'intent-log' ] as const;
@@ -49,29 +43,6 @@ const TEST_IMAGE_PATH = path.join(
 	'assets',
 	'10x10_e2e_test_image_z9T8jK.png'
 );
-
-async function setSyncEngine(
-	requestUtils: RequestUtils,
-	engine: string | null
-) {
-	if ( null === engine ) {
-		// Nulling an already-absent option 500s (rest_invalid_stored_value:
-		// the settings controller validates the stored value first, and an
-		// absent row reads as `false`). Restore only while one of THIS
-		// suite's flips is still in effect.
-		const settings = await requestUtils.rest( {
-			path: '/wp/v2/settings',
-		} );
-		if ( ! ENGINES.includes( settings.wp_rtc_engine ) ) {
-			return;
-		}
-	}
-	await requestUtils.rest( {
-		method: 'POST',
-		path: '/wp/v2/settings',
-		data: { wp_rtc_engine: engine },
-	} );
-}
 
 /**
  * Click into a content area, select its text, and type replacement text.
@@ -92,17 +63,6 @@ async function clearAndType(
 
 for ( const engine of ENGINES ) {
 	test.describe( `Collaboration multi-client content - ${ engine } engine @engine-${ engine }`, () => {
-		// Per TEST, after fixture setup: the collaboration fixture's
-		// writing-form toggle must never be able to wipe the engine
-		// selection between the flip and the pages loading.
-		test.beforeEach( async ( { requestUtils } ) => {
-			await setSyncEngine( requestUtils, engine );
-		} );
-
-		test.afterAll( async ( { requestUtils } ) => {
-			await setSyncEngine( requestUtils, null );
-		} );
-
 		test( 'a mix of block types syncs live and takes edits from the peer', async ( {
 			collaborationUtils,
 			requestUtils,

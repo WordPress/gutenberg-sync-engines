@@ -28,6 +28,11 @@ About an hour's reading, in this order.
 - [wontfix.md](wontfix.md) — what we decided not to do, and why.
 - [glossary.md](glossary.md) — the project's own words, in plain words.
 
+**Plans**
+
+- [wpvip.md](wpvip.md) — the plan for running the sync daemon on
+  WPVIP: what is done, what is left, and the open questions.
+
 The pages carry no measured numbers; `npm run bench` produces them on
 your hardware. Notable shipped changes are in `CHANGELOG.md`, how to
 work in the repo is in `AGENTS.md`, and open work lives in GitHub

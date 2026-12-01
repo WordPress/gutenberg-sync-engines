@@ -17,12 +17,23 @@ release, which the release script generates from the commit history.
   also switches Gutenberg's real-time collaboration experiment, which
   the bundled Gutenberg still reads.
 - The `wp_rtc_storage` filter, to substitute another storage backend.
+- Unsaved changes received by the server now remain in the room after
+  editors leave or lose their connection. The discard setting is removed.
+- The single-site sync daemon supports process-local cache refresh,
+  database readiness checks, bounded output, and randomized restarts.
+  Enterprise hosts can supply cache and database adapters through the
+  [daemon host hooks](docs/protocol.md#daemon-host-hooks). The
+  [WPVIP deployment plan](docs/wpvip.md) starts with one daemon and no Redis.
 - This plugin was created from `gutenberg-sync-engines` at commit
   `9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5`. It keeps the intent-log
   engine, the polling and WebSocket transports, the advisory channel,
   and the conflict review screens.
 
 ### Changed
+
+- The settings screen no longer offers a sync engine, WebSocket advisory
+  channel, or awareness channel choice. The built-in engine is intent-log,
+  and block presence always uses the sync transport.
 
 - Two people typing at different places in one paragraph no longer send
   each other's typing to review. Text goes to review only when the two
@@ -38,6 +49,10 @@ release, which the release script generates from the commit history.
   together during the update starts over from its last saved version:**
   what was typed since that save, and its open review items, are lost.
   Save open posts before updating.
+- WebSocket connections now use the PHP daemon with WordPress login
+  cookies and an exact Origin check. Connection tokens, the separate signing
+  secret, external advisory relay, and separate advisory server setting are removed.
+  See [authentication](docs/protocol.md#who-may-do-what).
 - A tab that edits alone now sends its edits to the room, at most once
   per polling interval. It used to keep them in the browser until
   someone else arrived, a save, or the tab going hidden.
@@ -82,19 +97,17 @@ release, which the release script generates from the commit history.
   storage start again from the saved post. What changed:
   - Options, filters, actions and functions: `gutenberg_sync_engines_*`
     and `wp_sync_*` are now `wp_rtc_*` (for example the `wp_rtc_engines`
-    and `wp_rtc_transports` filters and the `wp_rtc_engine` option).
+    and `wp_rtc_transports` filters).
   - Classes and interfaces: `Gutenberg_Sync_Engines_*` and `WP_Sync_*`
     are now `WP_RTC_*` (for example `WP_RTC_Engine` and
     `WP_RTC_Transport`). The intent-log engine's `WP_Intent_Log_*` and
     the `WP_WebSocket_*` classes keep their names.
   - Constants: `WP_SYNC_WEBSOCKET_*` and `GUTENBERG_SYNC_ENGINES_*` are
-    now `WP_RTC_*` (for example `WP_RTC_WEBSOCKET_ACCESS_TOKEN_SECRET`).
+    now `WP_RTC_*` (for example `WP_RTC_WEBSOCKET_HOST`).
     A `wp-config.php` that defines the old ones must be updated.
   - REST routes: `wp-sync/v1` and `gutenberg-sync-engines/v1` are now
     `wp-rtc/v1`.
-  - The WebSocket subprotocol is `wp-rtc`, with the token sent as
-    `wp-rtc-token.<token>`. A relay copied from
-    `examples/advisory-relay/` must be updated.
+  - The WebSocket subprotocol is `wp-rtc`.
   - The text domain is `wp-real-time-collaboration`.
   - `gutenberg_sync_engines_storage()` is gone. Call
     `wp_rtc_get_storage()`.

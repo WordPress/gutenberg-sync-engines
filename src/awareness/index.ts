@@ -2,9 +2,8 @@
  * Bootstraps slow awareness when the site has turned it on.
  *
  * The server passes the mode in `window._wpRtcSettings`:
- * `awarenessIntervalMs` (0 keeps the framework's live cursors) and
- * `awarenessChannel` (`sync` rides the sync transport's awareness state;
- * `heartbeat` rides WordPress Heartbeat, a separate request stream).
+ * `awarenessIntervalMs` (0 keeps the framework's live cursors).
+ * Block presence uses the sync transport's awareness state.
  */
 
 /**

@@ -14,7 +14,6 @@ export function readSlowAwarenessSettings(): SlowAwarenessSettings {
 		window as {
 			_wpRtcSettings?: {
 				awarenessIntervalMs?: number;
-				awarenessChannel?: string;
 			};
 		}
 	 )._wpRtcSettings;
@@ -22,7 +21,5 @@ export function readSlowAwarenessSettings(): SlowAwarenessSettings {
 	return {
 		intervalMs:
 			Number.isFinite( intervalMs ) && intervalMs > 0 ? intervalMs : 0,
-		channel:
-			'heartbeat' === settings?.awarenessChannel ? 'heartbeat' : 'sync',
 	};
 }

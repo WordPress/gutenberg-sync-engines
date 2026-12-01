@@ -42,6 +42,7 @@ const mockPolling = (
 class FakeWebSocket {
 	static instances: FakeWebSocket[] = [];
 	static OPEN = 1;
+	static failConstruction = false;
 	public readyState = 0;
 	public sent: string[] = [];
 	private listeners: Record< string, ( ( e: unknown ) => void )[] > = {};
@@ -50,6 +51,9 @@ class FakeWebSocket {
 		public url: string,
 		public protocols?: string[]
 	) {
+		if ( FakeWebSocket.failConstruction ) {
+			throw new Error( 'Socket unavailable' );
+		}
 		FakeWebSocket.instances.push( this );
 	}
 	public addEventListener( type: string, cb: ( e: unknown ) => void ): void {
@@ -125,6 +129,7 @@ describe( 'websocket manager', () => {
 		);
 		resetWebSocketManagerForTesting();
 		FakeWebSocket.instances = [];
+		FakeWebSocket.failConstruction = false;
 		delete (
 			window as Window & {
 				_wpCollaborationTransportConfig?: unknown;
@@ -149,12 +154,9 @@ describe( 'websocket manager', () => {
 		};
 		( window as unknown as { WebSocket: unknown } ).WebSocket =
 			FakeWebSocket as unknown;
-		( apiFetch as unknown as jest.Mock ).mockResolvedValue( {
-			token: 't0ken',
-		} as never );
 	};
 
-	it( 'fetches a token, connects to the announced URL, and sends the initial sync', async () => {
+	it( 'connects directly to the announced URL and sends the initial sync', async () => {
 		setup();
 		const session = fakeSession();
 		const onStatusChange = jest.fn();
@@ -164,16 +166,15 @@ describe( 'websocket manager', () => {
 			session,
 			onStatusChange,
 		} );
-		// Let the token promise resolve.
+		// No REST request is needed before the socket can open.
+		expect( apiFetch ).not.toHaveBeenCalled();
 		await Promise.resolve();
 		await Promise.resolve();
 
 		const ws = FakeWebSocket.instances[ 0 ];
 		expect( ws ).toBeDefined();
-		// The token rides the subprotocol offer, never the URL
-		// (query strings land in server/proxy access logs).
-		expect( ws.url ).not.toContain( 't0ken' );
-		expect( ws.protocols ).toEqual( [ 'wp-rtc', 'wp-rtc-token.t0ken' ] );
+		expect( ws.url ).toBe( 'ws://localhost:8787' );
+		expect( ws.protocols ).toEqual( [ 'wp-rtc' ] );
 
 		ws.open();
 		expect( onStatusChange ).toHaveBeenCalledWith( {
@@ -188,6 +189,59 @@ describe( 'websocket manager', () => {
 			client_id: 101,
 			engine: 'intent-log',
 		} );
+	} );
+
+	it( 'retries a rejected edit through polling without losing its payload', async () => {
+		setup();
+		const session = fakeSession();
+		websocketManager.registerRoom( {
+			room: 'postType/post:1',
+			session,
+			onStatusChange: jest.fn(),
+		} );
+		await Promise.resolve();
+		await Promise.resolve();
+		const ws = FakeWebSocket.instances[ 0 ];
+		ws.open();
+		(
+			session as unknown as { emitLocal: ( update: unknown ) => void }
+		 ).emitLocal( { type: 'update', data: 'pending' } );
+		ws.receive( { type: 'error', code: 'rest_sync_room_busy', rooms: [] } );
+		expect( ws.readyState ).toBe( 3 );
+		expect( session.connectionLost ).toHaveBeenCalledTimes( 1 );
+		expect( mockPolling.registerRoom ).toHaveBeenCalledTimes( 1 );
+		expect( session.takeUpdatesToSend( { maxBytes: Infinity } ) ).toEqual( [
+			{ type: 'update', data: 'pending' },
+		] );
+	} );
+
+	it.each( [
+		[ 0, 500 ],
+		[ 0.8, 900 ],
+	] )( 'spreads reconnects using random %s', async ( random, delay ) => {
+		jest.useFakeTimers();
+		const sample = jest.spyOn( Math, 'random' ).mockReturnValue( random );
+		try {
+			setup();
+			websocketManager.registerRoom( {
+				room: 'postType/post:1',
+				session: fakeSession(),
+				onStatusChange: jest.fn(),
+			} );
+			await Promise.resolve();
+			await Promise.resolve();
+			const ws = FakeWebSocket.instances[ 0 ];
+			ws.open();
+			ws.close();
+			await jest.advanceTimersByTimeAsync( delay - 1 );
+			expect( FakeWebSocket.instances ).toHaveLength( 1 );
+			await jest.advanceTimersByTimeAsync( 1 );
+			expect( FakeWebSocket.instances ).toHaveLength( 2 );
+		} finally {
+			sample.mockRestore();
+			resetWebSocketManagerForTesting();
+			jest.useRealTimers();
+		}
 	} );
 
 	it.each( [ 5, 6 ] )(
@@ -409,7 +463,7 @@ describe( 'websocket manager', () => {
 	} );
 
 	describe( 'preferred transport: short polling is the fallback', () => {
-		it( 'on a site with no daemon address: polls, asks for no token, and never tries the socket', async () => {
+		it( 'on a site with no daemon address: polls without trying the socket', async () => {
 			setup();
 			// The server prints an empty address when none is set.
 			(
@@ -450,11 +504,9 @@ describe( 'websocket manager', () => {
 			websocketManager.unregisterRoom( 'postType/post:1' );
 		} );
 
-		it( 'parks the room with short polling when the token cannot be minted', async () => {
+		it( 'parks the room with short polling when the WebSocket constructor fails', async () => {
 			setup();
-			( apiFetch as unknown as jest.Mock ).mockRejectedValue(
-				new Error( 'no token' ) as never
-			);
+			FakeWebSocket.failConstruction = true;
 			const session = fakeSession();
 			const onStatusChange = jest.fn();
 			websocketManager.registerRoom( {
@@ -666,9 +718,7 @@ describe( 'websocket manager', () => {
 
 		it( "hands a parked room's teardown to the polling manager", async () => {
 			setup();
-			( apiFetch as unknown as jest.Mock ).mockRejectedValue(
-				new Error( 'no token' ) as never
-			);
+			FakeWebSocket.failConstruction = true;
 			const session = fakeSession();
 			websocketManager.registerRoom( {
 				room: 'postType/post:1',

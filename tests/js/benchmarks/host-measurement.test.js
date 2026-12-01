@@ -97,7 +97,7 @@ it( 'withholds total server costs when request logs cannot cover them', () => {
 	expect( serverCoverageLimits( polling ) ).toEqual( [] );
 	expect(
 		serverCoverageLimits( { ...polling, sockets: true } )[ 0 ]
-	).toContain( 'advisory relay' );
+	).toContain( 'WebSocket daemon' );
 	expect(
 		serverCoverageLimits( { ...polling, transport: 'websocket' } )[ 0 ]
 	).toContain( 'not measured' );

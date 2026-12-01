@@ -13,8 +13,7 @@
     "WP_REDIS_CLIENT": "predis",
     "WP_REDIS_DISABLE_BANNERS": true,
     "WP_REDIS_DISABLE_METRICS": true,
-    "WP_RTC_WEBSOCKET_HOST": "localhost",
-    "WP_RTC_WEBSOCKET_ACCESS_TOKEN_SECRET": "wp-env-development-secret-not-for-production"
+    "WP_RTC_WEBSOCKET_HOST": "localhost"
   },
   "lifecycleScripts": {
     "afterStart": "(npm run redis:start || echo 'Redis did not start: the Redis object cache is unavailable until it does (npm run doctor)') && (node tests/e2e/bin/rtc-dev.mjs --mode=daemon --detach || true)",

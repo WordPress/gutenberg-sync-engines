@@ -8,8 +8,7 @@
  * (`metadata.syncId`, which the intent-log engine stamps on every block)
  * and by the editor clientId otherwise. A
  * receiver that does not hold the named block shows nothing until it does;
- * awareness and content may travel on different channels, so this is
- * expected, not an error.
+ * the block can arrive on a later update.
  */
 
 /**
@@ -47,7 +46,6 @@ export interface Peer {
 export interface SlowAwarenessSettings {
 	/** Publish cadence in milliseconds; 0 means the mode is off. */
 	intervalMs: number;
-	channel: 'sync' | 'heartbeat';
 }
 
 /**

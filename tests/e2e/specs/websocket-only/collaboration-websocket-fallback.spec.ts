@@ -13,7 +13,7 @@ import { SECOND_USER } from '../../config/collaboration-utils';
  * WebSocket is a PREFERRED transport: it carries everything while its
  * socket is open, and short polling, the base transport, is the fallback
  * whenever it is not (docs/transports.md). Here the socket can
- * never open — the one-time token route is blocked for both tabs — so both
+ * never open — WebSocket connections are blocked for both tabs — so both
  * tabs must fall back to short polling and still converge.
  */
 
@@ -57,10 +57,10 @@ test.describe( 'Collaboration - websocket fallback to short polling', () => {
 		editor,
 		context,
 	} ) => {
-		// Block the one-time token route in this context AND in every
+		// Block WebSocket connections in this context AND in every
 		// context the fixture opens for the joiner (it creates a fresh one
 		// from the same browser), so neither socket can ever open.
-		await context.route( '**/*ws-token*', ( route ) => route.abort() );
+		await context.routeWebSocket( '**/*', ( socket ) => socket.close() );
 		const browser = context.browser()!;
 		const newContext = browser.newContext.bind( browser );
 		browser.newContext = ( async ( ...args: unknown[] ) => {
@@ -69,7 +69,9 @@ test.describe( 'Collaboration - websocket fallback to short polling', () => {
 					...a: unknown[]
 				) => ReturnType< typeof newContext >
 			 )( ...args );
-			await created.route( '**/*ws-token*', ( route ) => route.abort() );
+			await created.routeWebSocket( '**/*', ( socket ) =>
+				socket.close()
+			);
 			return created;
 		} ) as typeof browser.newContext;
 

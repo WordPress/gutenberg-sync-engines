@@ -103,10 +103,12 @@ export function applyServerAwarenessStates(
 	const added = new Set< number >();
 	const updated = new Set< number >();
 
-	// Removed clients are missing from the server state.
+	// Only remote clients can be removed by an incoming presence map.
+	// An advisory roster can arrive before the first poll includes this tab.
 	const removed = new Set< number >(
 		Array.from( currentStates.keys() ).filter(
-			( clientId ) => ! state[ clientId ]
+			( clientId ) =>
+				clientId !== awareness.clientID && ! state[ clientId ]
 		)
 	);
 

@@ -151,8 +151,6 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			$transports = WP_RTC_PATH . 'includes/transports/';
 			require_once $transports . 'class-wp-rtc-connection.php';
 			require_once $transports . 'class-wp-rtc-http-polling-sync-server.php';
-			require_once $transports . 'websocket/class-wp-websocket-access-token.php';
-			require_once $transports . 'websocket/class-wp-websocket-token-controller.php';
 			require_once $transports . 'websocket/class-wp-websocket-connection.php';
 			require_once $transports . 'websocket/class-wp-websocket-sync-server.php';
 			require_once $transports . 'websocket/class-wp-websocket-sync-transport.php';
@@ -262,7 +260,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 		public function register_engines( array $engines, WP_RTC_Storage $storage ): array {
 			// The framework's conventional default is intent-log
 			// (WP_RTC_Engine_Registry::DEFAULT_ENGINE), used when the
-			// wp_rtc_engine option is unset. Registration order only
+			// room has no code override. Registration order only
 			// matters as the fallback when a CONFIGURED slug is not
 			// registered (misconfiguration degrades to the first engine).
 			$engines[] = new WP_Intent_Log_Engine( $storage );
@@ -341,19 +339,12 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 				 */
 				$polling_interval   = 0;
 				$awareness_interval = 0;
-				$awareness_channel  = 'sync';
 				if ( class_exists( 'WP_RTC_Settings' ) ) {
 					$polling_interval   = WP_RTC_Settings::polling_interval();
 					$awareness_interval = WP_RTC_Settings::awareness_interval();
-					$awareness_channel  = WP_RTC_Settings::awareness_channel();
 				}
 
-				// Slow awareness over Heartbeat rides the advisory channel's
-				// discovery probe and needs wp.heartbeat on the page.
 				$dependencies = isset( $meta['dependencies'] ) ? $meta['dependencies'] : array();
-				if ( $awareness_interval > 0 && 'heartbeat' === $awareness_channel ) {
-					$dependencies[] = 'heartbeat';
-				}
 
 				wp_enqueue_script(
 					'wp-rtc',
@@ -378,7 +369,6 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 				$settings = array(
 					'httpPollingIntervalMs' => max( 0, min( 25, $polling_interval ) ) * 1000,
 					'awarenessIntervalMs'   => $awareness_interval * 1000,
-					'awarenessChannel'      => $awareness_channel,
 				);
 
 				/*

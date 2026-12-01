@@ -13,13 +13,12 @@ them meaning. The intent-log vocabulary itself is in
 | Route | Purpose |
 | --- | --- |
 | `POST /wp-rtc/v1/updates` | Polling: one request carries every open room. |
-| `POST /wp-rtc/v1/ws-token` | Mints the daemon credential: a one-time token, or a signed access token when a secret is configured. Answer `{ token, expires_in }`. |
 | `POST /wp-rtc/v1/advisory/leave` | The leave beacon a tab sends on `pagehide`, so its presence goes at once. |
 | `rtc-test/v1/*` | The per-request benchmark log, dev-only (`WP_RTC_DIAGNOSTICS`). |
 
 The sync daemon (`wp collaboration sync-server`, port 8787 by default)
 serves the WebSocket (the browser offers `Sec-WebSocket-Protocol:
-wp-rtc, wp-rtc-token.<token>`; the daemon echoes `wp-rtc`) and
+wp-rtc`; the daemon echoes `wp-rtc`) and
 `GET /health`. It answers 400 to any other request that does not ask
 to upgrade to a WebSocket.
 
@@ -71,8 +70,7 @@ when the intent-log room lock could not be
 taken in time, which the client retries.
 
 Over the socket the same envelope travels as `{ "type": "sync", "rooms": [ … ] }`
-frames both ways, plus `type: "advisory"` frames on the advisory link
-and `type: "error"` frames when the daemon refuses something.
+frames both ways, plus `type: "error"` frames when the daemon refuses something.
 
 ## Row types
 
@@ -155,18 +153,24 @@ edit's author may dismiss it.
 | Credential | Used for | Lives |
 | --- | --- | --- |
 | Cookie + REST nonce | the REST routes | the WordPress session |
-| One-time token | the daemon's socket, in a header, never the URL; the daemon also requires the `logged_in` cookie and checks `Origin` against the site's own | two minutes, spent on first use |
-| Access token (when `WP_RTC_WEBSOCKET_ACCESS_TOKEN_SECRET` is set) | the daemon and a host's own relay: a JWT signed with the shared secret, claims `user_id`, `blog_id`, `iss`, `rooms`, `iat`, `exp` | two minutes; anyone with the secret can mint one |
+| WordPress login cookie | the daemon socket; an exact allowed `Origin` is also required | the WordPress session |
 | Presence token | finding the other tabs on a post | five minutes after the last heartbeat |
 
 The daemon runs WordPress code and writes the room tables, so it is
-trusted like a web worker and must sit behind TLS. A relay sees only
-who is present and "go and poll" notices; the worst a bad one can do is
-cause extra polls or show false presence.
+trusted like a web worker and must sit behind TLS. The proxy must forward
+WordPress login cookies and the Origin and Sec-WebSocket-Protocol headers.
+Use a socket URL on the editor's site domain so the browser sends its cookie.
+No separate transport secret is needed. The daemon checks sessions and room
+permissions every ten seconds; a revoked session closes the socket.
+The browser opens the socket directly without a token request. The Origin
+must match an allowed scheme, host, and port; a missing Origin is refused.
+The socket carries edits and their awareness state.
 
 ## Adding an engine or a transport
 
-An engine is two pieces, registered through one filter on each side:
+The built-in engine is intent-log. There is no stored engine choice. Code can
+override a room through `wp_rtc_engine_for_room`; the protocol and room-lineage
+checks still apply. An extension engine has two pieces:
 
 - A PHP class implementing `WP_RTC_Engine`
   (`includes/server/interface-wp-rtc-engine.php`):
@@ -191,3 +195,32 @@ filter, plus a provider factory registered with
 and `src/transports/websocket/websocket-provider.ts`) is the model.
 Every filter and action the plugin offers:
 `grep -rn "apply_filters\|do_action" includes`.
+
+## Daemon host hooks
+
+These hooks keep host-specific cache and database code outside the
+WebSocket transport. They run only in the daemon, except the lock filter.
+
+- `wp_rtc_daemon_refresh_runtime_cache`: return `null` for the default
+  `wp_cache_flush_runtime()` call. A host can refresh its own process-local
+  cache and return `true`, or return `false` on failure. Never flush the
+  shared cache. The daemon refuses authentication and stops if refresh
+  fails. WordPress user and role objects are reloaded after success.
+- `wp_rtc_daemon_starting`: configure the host's database routing and
+  connection timeouts before the daemon's first readiness check. A
+  database drop-in can route reads to the same primary used for edits.
+- `wp_rtc_daemon_database_ready`: return `null` for the default `SELECT 1`
+  check, or a boolean from a host-specific check of the connection used
+  for sync writes. Readiness probes use this cached result; they never
+  start database work. The default checks connectivity, not write access.
+- `wp_rtc_room_lock_wait_seconds`: receives the wait in seconds and lock
+  name. The daemon overrides the wait to zero while running. HTTP requests
+  retain their normal wait. Substitute lock backends receive the same
+  limit.
+
+The WPVIP adapter is in `examples/wpvip/wp-rtc-wpvip.php`. Other enterprise
+hosts can use the same hooks. The transport has no WPVIP dependency.
+
+The leave route retains its `reset` response field for existing clients,
+but it always returns `false`. Leaving or joining never resets stored
+content. The former unsaved-changes option is no longer registered.

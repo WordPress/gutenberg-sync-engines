@@ -33,6 +33,13 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		const MAX_REQUEST_HEAD_SIZE = 16384; // 16 KB.
 
 		/**
+		 * Maximum queued output per connection, in bytes (8 MiB).
+		 *
+		 * @since n.e.x.t
+		 */
+		const MAX_WRITE_BUFFER_SIZE = 8388608;
+
+		/**
 		 * Underlying stream resource.
 		 *
 		 * @since n.e.x.t
@@ -304,6 +311,10 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 				return;
 			}
 
+			if ( strlen( $data ) > self::MAX_WRITE_BUFFER_SIZE - strlen( $this->write_buffer ) ) {
+				$this->close();
+				return;
+			}
 			$this->write_buffer .= $data;
 			$this->flush_writes();
 		}
@@ -345,8 +356,10 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 				return;
 			}
 
-			$this->is_closed = true;
-			$this->is_open   = false;
+			$this->write_buffer = '';
+			$this->read_buffer  = '';
+			$this->is_closed    = true;
+			$this->is_open      = false;
 
 			if ( is_resource( $this->stream ) ) {
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged

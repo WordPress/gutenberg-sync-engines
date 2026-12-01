@@ -11,17 +11,15 @@ if ( ! class_exists( 'WP_RTC_Engine_Registry' ) ) {
 	 * Registry of available sync engines and the site's engine selection.
 	 *
 	 * Engines register here; transports resolve the engine for each room
-	 * through here. Swapping engines is a configuration change (the
-	 * `wp_rtc_engine` option or the `wp_rtc_engine_for_room` filter), never
-	 * a transport change.
+	 * through here. The `wp_rtc_engine_for_room` filter lets code override
+	 * the built-in engine for a room.
 	 *
 	 * @since 7.2.0
 	 * @access private
 	 */
 	class WP_RTC_Engine_Registry {
 		/**
-		 * Conventional default engine slug (used when the `wp_rtc_engine`
-		 * option is unset). Only takes effect if a plugin has registered an
+		 * Default engine slug. Only takes effect if a plugin has registered an
 		 * engine by this slug; otherwise the registry falls back to the
 		 * first registered engine, or stays empty (RTC disabled) when no
 		 * engine plugin is active.
@@ -99,8 +97,8 @@ if ( ! class_exists( 'WP_RTC_Engine_Registry' ) ) {
 		/**
 		 * Returns the configured engine slug for a room.
 		 *
-		 * Site-wide selection via the `wp_rtc_engine` option, overridable per
-		 * room with the `wp_rtc_engine_for_room` filter. Falls back to the
+		 * Uses the built-in engine, overridable per room with the
+		 * `wp_rtc_engine_for_room` filter. Falls back to the
 		 * default engine when the configured slug is not registered, so a
 		 * misconfiguration degrades to working defaults instead of a broken
 		 * site.
@@ -111,10 +109,7 @@ if ( ! class_exists( 'WP_RTC_Engine_Registry' ) ) {
 		 * @return string Engine slug (always a registered engine).
 		 */
 		public function get_engine_slug_for_room( string $room ): string {
-			$slug = get_option( 'wp_rtc_engine', self::DEFAULT_ENGINE );
-			if ( ! is_string( $slug ) || '' === $slug ) {
-				$slug = self::DEFAULT_ENGINE;
-			}
+			$slug = self::DEFAULT_ENGINE;
 
 			/**
 			 * Filters the sync engine slug used for a room.

@@ -9,15 +9,14 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Transport' ) ) {
 
 	/**
 	 * The WebSocket transport's WEB-PROCESS half: the part that runs on
-	 * ordinary requests. It registers the one-time token endpoint the browser
-	 * needs to open a socket and reports the socket URL for the client
+	 * ordinary requests. It reports the socket URL for the client
 	 * announcement. The socket itself is served by a separate long-running
 	 * daemon (WP_WebSocket_Sync_Server, started via
 	 * `wp collaboration sync-server`), which drives rooms through the same
 	 * engine seam as the REST transports.
 	 *
 	 * Because the transport is out-of-band, it registers no /updates-style
-	 * route — only the auxiliary token route. Selecting it (the single config
+	 * route. Selecting it (the single config
 	 * value = 'websocket') announces the socket URL to the client, which then
 	 * connects to the daemon.
 	 *
@@ -42,14 +41,6 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Transport' ) ) {
 		const TRANSPORT_PROTOCOL = 1;
 
 		/**
-		 * The token REST controller.
-		 *
-		 * @since 7.2.0
-		 * @var WP_WebSocket_Token_Controller
-		 */
-		private WP_WebSocket_Token_Controller $token_controller;
-
-		/**
 		 * Constructor. Storage and the engine registry are accepted for a
 		 * uniform transport signature; the socket daemon (not this web-process
 		 * half) drives them.
@@ -61,7 +52,6 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Transport' ) ) {
 		 */
 		public function __construct( WP_RTC_Storage $storage, WP_RTC_Engine_Registry $engines ) {
 			unset( $storage, $engines );
-			$this->token_controller = new WP_WebSocket_Token_Controller();
 		}
 
 		/**
@@ -87,14 +77,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Transport' ) ) {
 		}
 
 		/**
-		 * Registers the one-time WebSocket token endpoint.
+		 * The WebSocket transport registers no REST routes.
 		 *
 		 * @since 7.2.0
 		 *
 		 * @return void
 		 */
 		public function register_routes(): void {
-			$this->token_controller->register_routes();
 		}
 
 		/**
@@ -104,8 +93,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Transport' ) ) {
 		 * filter.
 		 *
 		 * WebSocket is the default transport, and most sites run no
-		 * daemon. Without an address the browser gets none, does not ask
-		 * for a socket token, and polls. The address that
+		 * daemon. Without an address the browser gets none and polls. The address that
 		 * `get_socket_url()` falls back to (`127.0.0.1:8787`) only suits a
 		 * browser on the server itself, so it does not count.
 		 *

@@ -822,10 +822,7 @@ if ( ! class_exists( 'WP_RTC_Request_Log' ) ) {
 				return $tagged;
 			}
 
-			$engine = (string) get_option( 'wp_rtc_engine', '' );
-			if ( '' === $engine && class_exists( 'WP_RTC_Engine_Registry' ) ) {
-				$engine = WP_RTC_Engine_Registry::DEFAULT_ENGINE;
-			}
+			$engine = ( new WP_RTC_Engine_Registry( wp_rtc_get_storage() ) )->get_engine_slug_for_room( '' );
 
 			return $engine . '/http-polling';
 		}
@@ -898,10 +895,7 @@ if ( ! class_exists( 'WP_RTC_Request_Log' ) ) {
 			if ( '' !== $tagged ) {
 				return $tagged;
 			}
-			$engine = (string) get_option( 'wp_rtc_engine', '' );
-			if ( '' === $engine && class_exists( 'WP_RTC_Engine_Registry' ) ) {
-				$engine = WP_RTC_Engine_Registry::DEFAULT_ENGINE;
-			}
+			$engine = ( new WP_RTC_Engine_Registry( wp_rtc_get_storage() ) )->get_engine_slug_for_room( '' );
 			return $engine . '/' . (string) get_option( 'wp_rtc_transport', 'http-polling' );
 		}
 
@@ -1243,10 +1237,7 @@ if ( ! class_exists( 'WP_RTC_Request_Log' ) ) {
 		public static function environment(): array {
 			global $wpdb;
 
-			$engine = (string) get_option( 'wp_rtc_engine', '' );
-			if ( '' === $engine && class_exists( 'WP_RTC_Engine_Registry' ) ) {
-				$engine = WP_RTC_Engine_Registry::DEFAULT_ENGINE;
-			}
+			$engine = ( new WP_RTC_Engine_Registry( wp_rtc_get_storage() ) )->get_engine_slug_for_room( '' );
 
 			return array(
 				'php_version'          => PHP_VERSION,

@@ -108,7 +108,7 @@ they exclude initial page-load and session-join costs. Tagged setup requests
 remain in the raw log. CPU and query measurements start when the measurement
 mu-plugin loads; earlier WordPress bootstrap work is excluded. HTTP requests
 and WebSocket frames have separate rows. Socket payload bytes include
-advisory messages, but only content-sync frames establish that the content
+error messages, but only content-sync frames establish that the content
 transport is WebSocket.
 
 The host suite finds this checkout’s running wp-env test site automatically.
@@ -151,7 +151,7 @@ time stops at the logger's shutdown callback. The whole-request rows and
 samples remain in the JSON for independent inspection.
 
 WebSocket processes run outside the request logger. To measure the supplied
-PHP daemon or the example Node advisory relay, start each selected process
+PHP daemon, start it
 with `WP_RTC_BENCH_METRICS=1`. This explicitly enables a read-only
 `GET /bench-metrics` endpoint on its existing listening port. Leave the flag
 off for normal use; the endpoint has no authentication, so enable it only
@@ -163,13 +163,9 @@ Pass every process you want to inspect to the host runner, for example:
 npm run bench -- --transport=websocket --websocket-metrics=http://localhost:8787/bench-metrics --json=/tmp/websocket-costs.json
 ```
 
-Use a comma-separated list when a separate advisory relay also runs. The
-runner checks all listed endpoints before site changes. It records process
-CPU milliseconds and database query counts between samples, plus memory at
-both sample boundaries. PHP reports allocated PHP memory; Node reports
-resident process memory (RSS). These are different measures and are not
-added together. Neither memory value is a peak. The example relay makes no
-database calls and reports zero queries.
+The runner checks the endpoint before site changes. It records process
+CPU milliseconds and database query counts between samples, plus allocated
+PHP memory at both sample boundaries. These memory values are not peaks.
 
 These are **whole-process measurements**. Their sample periods bracket the
 editing and idle periods and include probe overhead and any unrelated

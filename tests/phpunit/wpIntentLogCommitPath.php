@@ -633,11 +633,8 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	}
 
 	/**
-	 * When the last WebSocket tab leaves, the daemon resets the room. The
-	 * next tab to open the post over WebSocket must get a first document,
-	 * also when the tab that left never typed. Once the engine object kept
-	 * its copy of the room across the reset, took the room for loaded, and
-	 * answered with nothing.
+	 * The last socket leaving keeps the room. A later tab receives the
+	 * retained document from the same long-lived engine instance.
 	 */
 	public function test_daemon_gives_a_first_document_to_the_tab_that_opens_a_post_after_the_last_tab_left() {
 		list( , $room ) = $this->make_post();
@@ -656,11 +653,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		);
 		$this->assertSame( WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT, $first['updates'][0]['type'] );
 		$this->tab_leaves( $daemon, $first_tab );
-		$this->assertSame(
-			array(),
-			( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 ),
-			'The last tab leaving reset the room.'
-		);
+		$this->assertNotEmpty( ( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 ), 'The last tab leaving keeps the room.' );
 
 		// The post is opened again.
 		$second_tab = $this->open_tab( $daemon, self::$editor_id );
@@ -681,8 +674,8 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	/**
 	 * A second way to the same empty answer. The daemon's storage object
 	 * remembers the position of the room's newest row. When another
-	 * process resets the room (a closing tab's leave beacon goes to the
-	 * web server, not to the daemon), that position is out of date. The
+	 * process explicitly resets the room through storage, that position is
+	 * out of date. The
 	 * engine must not decide from it before a new read, or it builds no
 	 * first document and answers the next tab with nothing.
 	 */
@@ -716,10 +709,15 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		);
 		$this->assertSame( array( 'status' => 'applied' ), self::verdict( $typed, 'ws-1' ) );
 
-		// The tab closes. Its leave beacon reaches the web server first,
-		// which resets the room. Then the daemon notices the closed socket.
-		$web_presence = new WP_RTC_Advisory_Presence( new WP_RTC_Table_Storage() );
-		$this->assertTrue( $web_presence->leave( $room, 'tab-a', 101 ), 'The leave beacon reset the room.' );
+		// An explicit storage reset remains supported. Presence never does this.
+		$this->assertTrue(
+			WP_RTC_Room_Lock::run_for_room(
+				$room,
+				static function () use ( $room ) {
+					return ( new WP_RTC_Table_Storage() )->reset_room( $room );
+				}
+			)
+		);
 		$this->tab_leaves( $daemon, $first_tab );
 
 		// The post is opened again.
@@ -1667,19 +1665,15 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The reset of a room nobody is in runs under the room's lock, so it
-	 * never runs in the middle of a commit.
+	 * Leaving a room never takes its content lock or deletes stored rows.
 	 */
-	public function test_reset_of_an_empty_room_runs_under_the_lock() {
+	public function test_leaving_an_empty_room_does_not_lock_or_reset_content() {
 		list( , $room ) = $this->make_room();
 		$storage        = $this->recording_lock_and_storage();
-		$lock           = WP_RTC_Room_Lock::name_for_room( $room );
-
-		$presence = new WP_RTC_Advisory_Presence( $storage );
-		$this->assertTrue( $presence->leave( $room, 'tab-a', 101 ) );
-
-		$this->assertSame( array( "acquire $lock", 'reset_room', "release $lock" ), Commit_Path_Lock_Backend::$events );
-		$this->assertSame( array(), ( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 ) );
+		$presence       = new WP_RTC_Advisory_Presence( $storage );
+		$this->assertFalse( $presence->leave( $room, 'tab-a', 101 ) );
+		$this->assertSame( array(), Commit_Path_Lock_Backend::$events );
+		$this->assertCount( 1, ( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 ) );
 	}
 
 	/**

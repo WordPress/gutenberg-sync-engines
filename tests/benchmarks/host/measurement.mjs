@@ -89,7 +89,7 @@ export function serverCoverageLimits( { muMeasurement, transport, sockets } ) {
 	}
 	if ( transport === 'websocket' || sockets ) {
 		limits.push(
-			'WebSocket server or advisory relay costs are not measured by the PHP request logger. Optional process samples are reported separately; combined totals remain unavailable.'
+			'WebSocket daemon costs are not measured by the PHP request logger. Optional process samples are reported separately; combined totals remain unavailable.'
 		);
 	}
 	return limits;

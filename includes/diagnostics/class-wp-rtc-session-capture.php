@@ -312,10 +312,7 @@ if ( ! class_exists( 'WP_RTC_Session_Capture' ) ) {
 
 			self::ensure_table();
 
-			$engine = (string) get_option( 'wp_rtc_engine', '' );
-			if ( '' === $engine && class_exists( 'WP_RTC_Engine_Registry' ) ) {
-				$engine = WP_RTC_Engine_Registry::DEFAULT_ENGINE;
-			}
+			$engine = ( new WP_RTC_Engine_Registry( wp_rtc_get_storage() ) )->get_engine_slug_for_room( '' );
 
 			$session_meta = array(
 				'engine'       => $engine,

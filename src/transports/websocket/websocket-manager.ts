@@ -1,9 +1,4 @@
 /**
- * WordPress dependencies
- */
-import apiFetch from '@wordpress/api-fetch';
-
-/**
  * Internal dependencies
  */
 import type {
@@ -42,13 +37,12 @@ import {
  * it moves the engine session codec's opaque updates and awareness, exactly
  * like the polling transport.
  *
- * The socket is authenticated with a one-time token minted over REST
- * (`/wp-rtc/v1/ws-token`); the daemon validates it against the logged-in
- * cookie on handshake.
+ * The daemon checks the WordPress login cookie, Origin, and editing
+ * permission during the handshake. The browser sends the cookie and Origin.
  *
  * A PREFERRED TRANSPORT (docs/transports.md): the socket
  * carries everything while it is open, and short polling, the base
- * transport, is the fallback whenever it is not — the daemon unreachable, the token
+ * transport, is the fallback whenever it is not — the daemon unreachable, authentication
  * refused, the socket dropped. A room the socket cannot serve is PARKED
  * with the polling manager at the cursor the socket had reached; when the
  * socket (re)opens, the room is reclaimed at the cursor polling reached.
@@ -61,7 +55,6 @@ import {
  * were on their way go out again on the next lane.
  */
 
-const WS_TOKEN_API_PATH = '/wp-rtc/v1/ws-token';
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
 // A connection attempt that has not opened by then hands the rooms to
@@ -115,26 +108,7 @@ function clearConnectAttemptTimer(): void {
 }
 
 /**
- * Fetches a one-time WebSocket token.
- *
- * @return {Promise<string>} The token.
- */
-async function fetchToken(): Promise< string > {
-	const response = ( await apiFetch( {
-		method: 'POST',
-		path: WS_TOKEN_API_PATH,
-	} ) ) as { token?: string };
-	if ( ! response?.token ) {
-		throw new Error( 'Invalid ws-token response' );
-	}
-	return response.token;
-}
-
-/**
- * The announced socket URL. The one-time token deliberately does NOT
- * ride the URL (query strings land in server and proxy access logs);
- * it travels as a Sec-WebSocket-Protocol offer instead — the one
- * handshake header a browser page can influence.
+ * The announced socket URL.
  *
  * @return {string} Socket URL.
  */
@@ -150,7 +124,7 @@ function socketUrl(): string {
  * The socket address the server printed, or an empty string. The server
  * prints none when the site has no sync daemon address set. WebSocket is
  * the default transport and most sites run no daemon, so this is the
- * usual case there: the rooms stay on polling, and no token is asked for.
+ * usual case there: the rooms stay on polling.
  *
  * @return The address, or an empty string.
  */
@@ -420,6 +394,11 @@ function onMessage( event: MessageEvent ): void {
 	} catch {
 		return;
 	}
+	if ( 'error' === parsed.type ) {
+		// Polling rechecks permissions and retries the session's unanswered work.
+		socket?.close();
+		return;
+	}
 	if ( 'sync' !== parsed.type || ! Array.isArray( parsed.rooms ) ) {
 		return;
 	}
@@ -573,7 +552,7 @@ function connect(): void {
 	}
 	if ( ! announcedSocketUrl() ) {
 		// No daemon address: polling serves the rooms, for good. No
-		// token request, and nothing to try again later.
+		// socket attempt, and nothing to try again later.
 		parkRooms();
 		return;
 	}
@@ -589,54 +568,46 @@ function connect(): void {
 		}
 	}, CONNECT_ATTEMPT_MS );
 
-	fetchToken()
-		.then( ( token ) => {
-			// The token rides the subprotocol offer list, never the URL:
-			// the daemon consumes the `wp-rtc-token.<hex>` offer and
-			// echoes the base `wp-rtc` protocol on accept.
-			socket = new window.WebSocket( socketUrl(), [
-				'wp-rtc',
-				`wp-rtc-token.${ token }`,
-			] );
-			socket.addEventListener( 'open', () => {
-				const opened = socket;
-				publishDebugState();
-				connecting = false;
-				clearConnectAttemptTimer();
-				reconnectAttempts = 0;
-				const proceed = () => {
-					if ( socket !== opened ) {
-						return; // Closed again meanwhile.
-					}
-					rooms.forEach( ( state ) =>
-						state.onStatusChange( { status: 'connected' } )
-					);
-					sendInitialSync();
-					if ( ! awarenessTimer ) {
-						awarenessTimer = setInterval(
-							sendAwareness,
-							AWARENESS_INTERVAL_MS
-						);
-					}
-				};
-				// Reclaim parked rooms from short polling first, so the
-				// initial sync resumes at the cursor polling reached.
-				if ( hasParkedRooms() ) {
-					void reclaimRooms( opened! ).then( proceed );
-				} else {
-					proceed();
-				}
-			} );
-			socket.addEventListener( 'message', onMessage );
-			socket.addEventListener( 'close', onClose );
-			socket.addEventListener( 'error', () => socket?.close() );
-		} )
-		.catch( () => {
+	try {
+		socket = new window.WebSocket( socketUrl(), [ 'wp-rtc' ] );
+		socket.addEventListener( 'open', () => {
+			const opened = socket;
+			publishDebugState();
 			connecting = false;
 			clearConnectAttemptTimer();
-			parkRooms();
-			scheduleReconnect();
+			reconnectAttempts = 0;
+			const proceed = () => {
+				if ( socket !== opened ) {
+					return; // Closed again meanwhile.
+				}
+				rooms.forEach( ( state ) =>
+					state.onStatusChange( { status: 'connected' } )
+				);
+				sendInitialSync();
+				if ( ! awarenessTimer ) {
+					awarenessTimer = setInterval(
+						sendAwareness,
+						AWARENESS_INTERVAL_MS
+					);
+				}
+			};
+			// Reclaim parked rooms from short polling first, so the
+			// initial sync resumes at the cursor polling reached.
+			if ( hasParkedRooms() ) {
+				void reclaimRooms( opened! ).then( proceed );
+			} else {
+				proceed();
+			}
 		} );
+		socket.addEventListener( 'message', onMessage );
+		socket.addEventListener( 'close', onClose );
+		socket.addEventListener( 'error', () => socket?.close() );
+	} catch {
+		connecting = false;
+		clearConnectAttemptTimer();
+		parkRooms();
+		scheduleReconnect();
+	}
 }
 
 /**
@@ -667,10 +638,12 @@ function scheduleReconnect(): void {
 	if ( reconnectTimer || 0 === rooms.size ) {
 		return;
 	}
-	const delay = Math.min(
+	const ceiling = Math.min(
 		RECONNECT_MAX_MS,
 		RECONNECT_BASE_MS * 2 ** reconnectAttempts
 	);
+	// Spread retries after a shared restart, without exceeding the cap.
+	const delay = ceiling * ( 0.5 + Math.random() * 0.5 );
 	reconnectAttempts++;
 	reconnectTimer = setTimeout( () => {
 		reconnectTimer = null;
