@@ -271,6 +271,60 @@ function editUpdate( intent: IntentEnvelope ): {
 	};
 }
 
+/**
+ * How many verdicts told from a row are remembered, to not tell them a
+ * second time when an answer repeats one.
+ */
+const TOLD_BY_ROW_LIMIT = 500;
+
+/**
+ * The answer a stored row gives to the edit it belongs to.
+ *
+ * @param type    The row's type.
+ * @param decoded The row's content.
+ * @return The answer, or null when the row is no answer to an edit.
+ */
+function answerInRow(
+	type: string,
+	decoded: Record< string, unknown >
+): IdentifiedDisposition | null {
+	if ( INTENT_LOG_UPDATE_TYPES.INTENT === type ) {
+		if ( 'string' !== typeof decoded.intentId ) {
+			return null;
+		}
+
+		return { intentId: decoded.intentId, status: 'applied' };
+	}
+
+	if ( INTENT_LOG_UPDATE_TYPES.VOIDED === type ) {
+		if ( 'string' !== typeof decoded.intentId ) {
+			return null;
+		}
+
+		return {
+			intentId: decoded.intentId,
+			status: 'voided',
+			reason: String( decoded.reason ?? 'voided' ),
+		};
+	}
+
+	if ( INTENT_LOG_UPDATE_TYPES.PARKED === type ) {
+		const parked = decoded as Partial< IntentLogProposal >;
+
+		if ( 'string' !== typeof parked.intent?.intentId ) {
+			return null;
+		}
+
+		return {
+			intentId: parked.intent.intentId,
+			status: 'escalated',
+			reason: parked.reason,
+		};
+	}
+
+	return null;
+}
+
 /** What a replica tells its owner. Every member is called synchronously. */
 export interface ReplicaEvents {
 	/** The document changed, or may have. */
@@ -505,6 +559,18 @@ export function createReplica(
 
 	// Edits given up when the reset limit passed (see RESET_WAIT_LIMIT_MS).
 	let givenUp = new Set< string >();
+	/**
+	 * The verdicts this replica told its owner from a row, by edit id.
+	 * The server sends no answer for those. When one comes anyway and
+	 * says the same, the owner is not told twice.
+	 */
+	const toldByRow = new Map< string, EngineDisposition[ 'status' ] >();
+	/**
+	 * Rows that arrived behind a waiting reset and are the server's
+	 * answer to an edit this tab sent. They are taken as answers when the
+	 * rows of the call are done (see `receive`).
+	 */
+	let rowAnswers: IdentifiedDisposition[] = [];
 	let doubledAfterReset = 0;
 
 	const findEntry = (
@@ -683,6 +749,29 @@ export function createReplica(
 		}
 
 		wasGroupOpen = groupOpen;
+	};
+
+	/**
+	 * Tells the owner the verdict a row gave to one of this tab's edits.
+	 *
+	 * @param verdict   The verdict.
+	 * @param predicted What this replica expected, read before the row
+	 *                  was taken.
+	 */
+	const tellFromRow = (
+		verdict: IdentifiedDisposition,
+		predicted: IntentDisposition | null
+	): void => {
+		toldByRow.set( verdict.intentId, verdict.status );
+
+		// Only the newest ones can still get an answer.
+		if ( toldByRow.size > TOLD_BY_ROW_LIMIT ) {
+			const [ oldest ] = toldByRow.keys();
+
+			toldByRow.delete( oldest );
+		}
+
+		events.settled( { ...verdict, predicted } );
 	};
 
 	/**
@@ -949,11 +1038,23 @@ export function createReplica(
 				return;
 			}
 
+			const current = client;
 			const entries = run;
-			const startSeq = client.cursor;
+			const startSeq = current.cursor;
+			// This tab's own edits among the rows. Their row is the
+			// server's answer.
+			const unanswered = new Set(
+				current.outbox.map( ( intent ) => intent.intentId )
+			);
+			const own = entries
+				.filter( ( entry ) => unanswered.has( entry.intentId ) )
+				.map( ( entry ) => ( {
+					intentId: entry.intentId,
+					predicted: predictedDisposition( current, entry.intentId ),
+				} ) );
 
 			run = [];
-			clientReceive( client, entries, startSeq );
+			clientReceive( current, entries, startSeq );
 			afterCore();
 			events.acceptedRows(
 				entries.map( ( entry, index ) => ( {
@@ -961,6 +1062,11 @@ export function createReplica(
 					entry,
 				} ) )
 			);
+
+			for ( const { intentId, predicted } of own ) {
+				tellFromRow( { intentId, status: 'applied' }, predicted );
+			}
+
 			events.change();
 		};
 
@@ -989,6 +1095,23 @@ export function createReplica(
 					// Everything behind a waiting reset stays in order
 					// behind it.
 					waitingReset.kept.push( update );
+
+					// The reset waits for the answers to the edits this
+					// tab sent, and such a row is one.
+					const answer = answerInRow( update.type, decoded );
+
+					if (
+						answer &&
+						outgoing.some(
+							( entry ) =>
+								'intent' === entry.kind &&
+								entry.id === answer.intentId &&
+								( 'in-flight' === entry.mark ||
+									'send-again' === entry.mark )
+						)
+					) {
+						rowAnswers.push( answer );
+					}
 				}
 
 				continue;
@@ -1100,11 +1223,28 @@ export function createReplica(
 					// For one of this tab's own edits, the row is the
 					// answer.
 					if ( client ) {
-						clientSettle( client, proposal.intent.intentId, {
+						const { intentId } = proposal.intent;
+						const predicted = predictedDisposition(
+							client,
+							intentId
+						);
+						const wasUnanswered = clientSettle( client, intentId, {
 							status: 'escalated',
 							reason: proposal.reason,
 						} );
+
 						afterCore();
+
+						if ( wasUnanswered ) {
+							tellFromRow(
+								{
+									intentId,
+									status: 'escalated',
+									reason: proposal.reason,
+								},
+								predicted
+							);
+						}
 					}
 
 					proposals.push( proposal );
@@ -1130,17 +1270,29 @@ export function createReplica(
 				}
 
 				case INTENT_LOG_UPDATE_TYPES.VOIDED: {
-					// Another tab's marker, or this tab's when the answer
-					// was lost.
-					if (
-						client &&
-						clientSettle( client, decoded.intentId, {
-							status: 'voided',
-							reason: String( decoded.reason ?? 'voided' ),
-						} )
-					) {
-						afterCore();
-						events.change();
+					// Another tab's marker, or this tab's own. For its
+					// own edit, the row is the answer.
+					if ( client ) {
+						const intentId = String( decoded.intentId );
+						const reason = String( decoded.reason ?? 'voided' );
+						const predicted = predictedDisposition(
+							client,
+							intentId
+						);
+
+						if (
+							clientSettle( client, intentId, {
+								status: 'voided',
+								reason,
+							} )
+						) {
+							afterCore();
+							tellFromRow(
+								{ intentId, status: 'voided', reason },
+								predicted
+							);
+							events.change();
+						}
 					}
 
 					break;
@@ -1245,6 +1397,13 @@ export function createReplica(
 			} finally {
 				finishRecoveries();
 			}
+
+			if ( rowAnswers.length > 0 ) {
+				const answers = rowAnswers;
+
+				rowAnswers = [];
+				replica.receiveAnswers( answers );
+			}
 		},
 
 		receiveAnswers: ( answers ) => {
@@ -1329,7 +1488,14 @@ export function createReplica(
 					} );
 				}
 
-				events.settled( { ...disposition, predicted } );
+				// A row may have told the owner this verdict already.
+				const told = toldByRow.get( intentId );
+
+				toldByRow.delete( intentId );
+
+				if ( told !== status ) {
+					events.settled( { ...disposition, predicted } );
+				}
 			}
 
 			if ( client && staleIds.size > 0 ) {

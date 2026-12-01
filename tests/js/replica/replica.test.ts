@@ -1038,6 +1038,64 @@ describe( 'the replica of one room', () => {
 			expect( replica.getOutgoing() ).toEqual( [] );
 			expect( shownText( replica ) ).toBe( 'Hello!' );
 		} );
+
+		it( 'tells the owner the verdict from the row, and not again when an answer repeats it', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const edit = type( replica, '!' );
+
+			replica.takeToSend( NO_LIMIT );
+			// The server sends no answer for an edit it stored a row for.
+			replica.receive( [ ownRow( edit, 1 ) ] );
+
+			expect( seen.settled ).toEqual( [
+				{
+					intentId: edit.intentId,
+					status: 'applied',
+					predicted: { status: 'applied' },
+				},
+			] );
+
+			// An answer that says the same adds nothing.
+			replica.receiveAnswers( [
+				{ intentId: edit.intentId, status: 'applied' },
+			] );
+			expect( seen.settled ).toHaveLength( 1 );
+		} );
+
+		it( 'tells the owner an answer that says something else than the row did', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const edit = type( replica, '!' );
+
+			replica.takeToSend( NO_LIMIT );
+			replica.receive( [ ownRow( edit, 1 ) ] );
+			// The server stored the edit and threw it away at once. It
+			// sends that verdict, because the edit row does not tell it.
+			replica.receiveAnswers( [
+				{
+					intentId: edit.intentId,
+					status: 'voided',
+					reason: 'already-removed',
+				},
+			] );
+
+			expect( seen.settled.map( ( settled ) => settled.status ) ).toEqual(
+				[ 'applied', 'voided' ]
+			);
+		} );
+
+		it( 'says nothing about a row by someone else', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ), otherEdit( 'a', 1 ) ] );
+
+			expect( seen.settled ).toEqual( [] );
+		} );
 	} );
 
 	describe( 'an answer', () => {
@@ -1206,6 +1264,27 @@ describe( 'the replica of one room', () => {
 			expect( replica.getState() ).toBe( 'in-step' );
 			expect( seen.recoveries ).toEqual( [] );
 			expect( shownText( replica ) ).toBe( 'Hello!' );
+		} );
+
+		it( 'takes the row of an edit it sent as the answer while it waits', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const sent = type( replica, '!' );
+
+			replica.takeToSend( NO_LIMIT );
+			// The row of the tab's own edit arrives behind the newer
+			// copy. No answer follows: the row is the answer.
+			replica.receive( [ copy( 'Hello', 40 ), ownRow( sent, 41 ) ] );
+
+			expect( replica.getState() ).toBe( 'in-step' );
+			expect( seen.resets ).toBe( 1 );
+			expect( seen.recoveries ).toEqual( [] );
+			expect( shownText( replica ) ).toBe( 'Hello!' );
+			expect( seen.settled.map( ( settled ) => settled.status ) ).toEqual(
+				[ 'applied' ]
+			);
 		} );
 
 		it( 'sends an edit again after a lost connection while it waits, to get its answer', () => {

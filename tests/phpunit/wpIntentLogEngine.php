@@ -63,6 +63,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	/**
 	 * Dispatches one room request and returns the room response.
 	 *
+	 * The server does not send a verdict that a row of the same answer
+	 * tells. `dispositions` in the returned array has one verdict per
+	 * update all the same, read the way a tab reads them. What the
+	 * server sent is in `sent_dispositions`, when it sent any.
+	 *
 	 * @param array $updates   Typed updates to send.
 	 * @param array $overrides Room payload overrides.
 	 * @return array|WP_REST_Response Room response array, or the full
@@ -95,7 +100,17 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			return $response;
 		}
 
-		return $response->get_data()['rooms'][0];
+		$room_response = $response->get_data()['rooms'][0];
+		if ( array() === $updates ) {
+			return $room_response;
+		}
+
+		if ( isset( $room_response['dispositions'] ) ) {
+			$room_response['sent_dispositions'] = $room_response['dispositions'];
+		}
+		$room_response['dispositions'] = Intent_Log_Sent_Verdicts::read( $room['updates'], $room_response );
+
+		return $room_response;
 	}
 
 	/**
@@ -645,6 +660,58 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		);
 		$this->assertSame( 'escalated', $taken['dispositions'][0]['status'] );
 		$this->assertSame( 'position-in-deleted-range', $taken['dispositions'][0]['reason'] );
+	}
+
+	/**
+	 * The sender receives the rows after its position with the answer,
+	 * its own among them. A verdict that a row stored by the same request
+	 * tells is not sent a second time. One that no such row tells is
+	 * sent: an edit that is sent again (its row is from an earlier
+	 * request), and an edit that is refused without a row.
+	 */
+	public function test_a_verdict_is_sent_only_when_no_row_of_the_same_request_tells_it() {
+		$edit  = self::typed( 'once-1', 0, 'a', 0 );
+		$first = $this->poll( array( $edit ) );
+
+		$this->assertArrayNotHasKey( 'sent_dispositions', $first, 'The stored edit is the answer.' );
+		$stored = array();
+		foreach ( $first['updates'] as $row ) {
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_INTENT === $row['type'] ) {
+				$stored[] = json_decode( $row['data'], true )['intentId'];
+			}
+		}
+		$this->assertSame( array( 'once-1' ), $stored );
+
+		// Sent again, as after a lost connection. Nothing new is stored,
+		// so the verdict is sent.
+		$again = $this->poll( array( $edit ), array( 'after' => $first['end_cursor'] ) );
+		$this->assertSame(
+			array(
+				array(
+					'intentId' => 'once-1',
+					'status'   => 'applied',
+				),
+			),
+			$again['sent_dispositions']
+		);
+		$this->assertSame( array(), $again['updates'] );
+
+		// Refused without a row, in one request with an edit that is stored.
+		$mixed = $this->poll(
+			array( self::typed( 'once-2', 1, 'b', 1 ), self::typed( 'once-3', 2, 'c', 0 ) ),
+			array( 'after' => $first['end_cursor'] )
+		);
+		$this->assertSame(
+			array(
+				array(
+					'intentId' => 'once-3',
+					'status'   => 'voided',
+					'reason'   => 'stale-base',
+				),
+			),
+			$mixed['sent_dispositions']
+		);
+		$this->assertSame( array( 'applied', 'voided' ), array_column( $mixed['dispositions'], 'status' ) );
 	}
 
 	public function test_redelivered_intent_settles_identically_without_growing_the_log() {

@@ -546,7 +546,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$plan = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
 
 			// 6. Store the result.
-			$stored = $this->store_plan( $room, $client_id, $plan, $head_seq, $doc_at, $state );
+			$told_by_row = array();
+			$stored      = $this->store_plan( $room, $client_id, $plan, $head_seq, $doc_at, $state, $told_by_row );
 			if ( is_wp_error( $stored ) ) {
 				return $stored;
 			}
@@ -578,9 +579,13 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 			unset( $this->room_state[ $room ] ); // Rows changed.
 
-			// 9. One answer per row, in the order the rows were sent.
+			// 9. One answer per row, in the order the rows were sent, and
+			// the ones among them that the sender's tab must be sent.
+			$dispositions = self::build_answers( $decoded['answers'], $state, $stale, $cancel_dispositions, $refused_decisions );
+
 			return array(
-				'dispositions' => self::build_answers( $decoded['answers'], $state, $stale, $cancel_dispositions, $refused_decisions ),
+				'dispositions' => $dispositions,
+				'for_sender'   => self::answers_for_sender( $decoded['answers'], $dispositions, $told_by_row ),
 			);
 		}
 
@@ -933,10 +938,13 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param array    $plan      The planner's result.
 		 * @param int      $head_seq  The newest position before this commit.
 		 * @param callable $doc_at    Position => document.
-		 * @param array    $state     Room state. Updated.
+		 * @param array    $state       Room state. Updated.
+		 * @param array    $told_by_row Edit id => true for each edit whose
+		 *                              stored row tells its verdict in full.
+		 *                              Filled in.
 		 * @return true|WP_Error True, or a storage error.
 		 */
-		private function store_plan( string $room, int $client_id, array $plan, int $head_seq, callable $doc_at, array &$state ) {
+		private function store_plan( string $room, int $client_id, array $plan, int $head_seq, callable $doc_at, array &$state, array &$told_by_row ) {
 			$seq = $head_seq;
 			foreach ( $plan['rows'] as $row ) {
 				$intent_id = $row['intent']['intentId'];
@@ -1003,6 +1011,22 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					);
 				}
 				$state['settled'][ $intent_id ] = $row['disposition'];
+
+				// What a tab reads from the row alone: an edit row is an
+				// applied edit, a `parked` row one set aside, and a
+				// `voided` row with no edit row one thrown away. An edit
+				// that was stored and thrown away at once has an edit
+				// row and a `voided` row, and its verdict is still sent.
+				if ( null !== $row['accepted'] ) {
+					$row_tells = 'applied';
+				} elseif ( null !== $row['proposal'] ) {
+					$row_tells = 'escalated';
+				} else {
+					$row_tells = 'voided';
+				}
+				if ( $row_tells === $row['disposition']['status'] ) {
+					$told_by_row[ $intent_id ] = true;
+				}
 			}
 
 			return true;
@@ -1167,6 +1191,37 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			return $dispositions;
+		}
+
+		/**
+		 * The answers the sender's tab must be sent: every answer except
+		 * the ones a row stored by this request tells in full.
+		 *
+		 * A tab receives the rows after its position with the answer, its
+		 * own among them, and takes its own row as the verdict. Such a
+		 * verdict is not sent a second time. An answer stays in the list
+		 * when no row of this request carries it: an edit refused without
+		 * a row (`stale-base`), an edit that was sent again and whose row
+		 * was stored by an earlier request, a cancellation, a review
+		 * decision, and an edit that was stored and thrown away at once.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $answers      One entry per row, from decode_updates().
+		 * @param array[] $dispositions One verdict per row, from build_answers().
+		 * @param array   $told_by_row  Edit id => true, from store_plan().
+		 * @return array[] The verdicts to send.
+		 */
+		private static function answers_for_sender( array $answers, array $dispositions, array $told_by_row ): array {
+			$for_sender = array();
+			foreach ( $answers as $index => $answer ) {
+				if ( 'intent' === $answer['kind'] && isset( $told_by_row[ $answer['id'] ] ) ) {
+					continue;
+				}
+				$for_sender[] = $dispositions[ $index ];
+			}
+
+			return $for_sender;
 		}
 
 		/**

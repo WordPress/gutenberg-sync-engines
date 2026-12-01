@@ -238,9 +238,11 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The verdict for one edit id in an engine's answer.
+	 * The verdict for one edit id in an answer: the one that was sent,
+	 * or else the one a row of the answer tells. A transport does not
+	 * send a verdict that such a row tells.
 	 *
-	 * @param array|WP_Error $answer The engine's answer.
+	 * @param array|WP_Error $answer The engine's or a transport's answer.
 	 * @param string         $id     Edit id.
 	 * @return array|null The verdict without its id, or null when absent.
 	 */
@@ -256,7 +258,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 			}
 		}
 
-		return null;
+		return Intent_Log_Sent_Verdicts::from_rows( $answer['updates'] ?? array(), $id );
 	}
 
 	/**

@@ -39,7 +39,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 ```json
 { "rooms": [ { "room": "postType/post:123", "end_cursor": 987660, "generation": "987001",
                "awareness": { "12345": {} },
-               "dispositions": [ { "intentId": "…", "status": "applied" } ],
+               "dispositions": [ { "intentId": "…", "status": "voided", "reason": "stale-base" } ],
                "updates": [ { "type": "intent", "data": "…" } ] } ],
   "advisory": {} }
 ```
@@ -52,7 +52,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 | | Shared rooms not tied to one post (a taxonomy's list) are reset instead when a tab speaking the newly chosen engine arrives. |
 | `awareness` | This tab's presence state in; every live tab's state out. Entries expire 30 seconds after their last write. |
 | `updates` | Engine-owned rows in; stored rows after the cursor out. |
-| `dispositions` | The result of each sent update, `{ intentId, status, reason? }`, one per update in the order sent: `applied`, `escalated` (held for review), `voided` (thrown away) or `unknown`. |
+| `dispositions` | The results of the sent updates that no row of this request tells, `{ intentId, status, reason? }`, in the order sent: `applied`, `escalated` (held for review), `voided` (thrown away) or `unknown`. An edit the server stored a row for has no entry: the sender receives that row in `updates`, and the row is the answer (an `intent` row means applied, a `parked` row held for review, a `voided` row thrown away). An entry is sent for an edit refused without a row (`stale-base`), for an edit that was sent again and stored by an earlier request, for an edit that was stored and thrown away at once, and for every cancellation and review decision. The field is left out when no entry remains. |
 | | An update the server could read no id from is named by its place in the request, counted from 0: `{ row, status, reason }`. |
 | | An update the engine cannot use is refused by itself (`voided`). The other updates in the request are still handled, and the request gets a 200. |
 | | A review decision (`resolved` row) is answered with `resolved`, or with `refused` and the reason `not-allowed` when the user may not decide that item. |

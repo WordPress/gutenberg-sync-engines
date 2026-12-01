@@ -494,7 +494,13 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 		// Engines that produce per-update dispositions (an intent log's
 		// applied/escalated/voided outcomes) surface them; relay-style
 		// engines omit the key entirely.
-		if ( isset( $ingest['dispositions'] ) && null !== $ingest['dispositions'] ) {
+		// An engine can name the outcomes the sender must be sent
+		// (`for_sender`): the others are told by the rows of this answer.
+		if ( isset( $ingest['for_sender'] ) && is_array( $ingest['for_sender'] ) ) {
+			if ( array() !== $ingest['for_sender'] ) {
+				$room_response['dispositions'] = $ingest['for_sender'];
+			}
+		} elseif ( isset( $ingest['dispositions'] ) && null !== $ingest['dispositions'] ) {
 			$room_response['dispositions'] = $ingest['dispositions'];
 		}
 

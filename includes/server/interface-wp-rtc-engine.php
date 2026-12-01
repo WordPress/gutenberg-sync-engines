@@ -84,8 +84,13 @@ if ( ! interface_exists( 'WP_RTC_Engine' ) ) {
 		 *                                                             is a per-update outcome list for
 		 *                                                             engines that produce one (e.g.
 		 *                                                             applied/escalated/voided), or null
-		 *                                                             for engines that do not. WP_Error
-		 *                                                             fails the whole request.
+		 *                                                             for engines that do not. An engine
+		 *                                                             may add `for_sender`: the outcomes
+		 *                                                             among them that the sender must be
+		 *                                                             sent. A transport sends that list
+		 *                                                             when it is there, and sends nothing
+		 *                                                             when it is empty. WP_Error fails
+		 *                                                             the whole request.
 		 */
 		public function handle_updates( string $room, int $client_id, int $cursor, array $updates, array $context );
 
