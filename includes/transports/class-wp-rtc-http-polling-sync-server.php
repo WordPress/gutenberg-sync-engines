@@ -235,7 +235,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 		);
 
 		$room_args = array(
-			'after'           => array(
+			'afterRowId'      => array(
 				'minimum'  => 0,
 				'required' => true,
 				'type'     => 'integer',
@@ -442,7 +442,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 	public function process_room_request( array $room_request ) {
 		$awareness = $room_request['awareness'] ?? null;
 		$client_id = (int) $room_request['client_id'];
-		$cursor    = (int) $room_request['after'];
+		$cursor    = (int) $room_request['afterRowId'];
 		$room      = (string) $room_request['room'];
 		$updates   = $room_request['updates'] ?? array();
 
@@ -486,9 +486,9 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 		$room_response              = $engine->get_updates_since( $room, $client_id, $cursor, $context );
 		$room_response['awareness'] = $merged_awareness;
 
-		$generation = $this->room_generation( $room, (int) ( $room_response['end_cursor'] ?? 0 ) );
+		$generation = $this->room_generation( $room, (int) ( $room_response['lastRowId'] ?? 0 ) );
 		if ( null !== $generation ) {
-			$room_response['generation'] = $generation;
+			$room_response['roomResetId'] = $generation;
 		}
 
 		// Engines that produce per-update verdicts (an intent log's
@@ -525,13 +525,13 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 	 * @since 0.0.1
 	 *
 	 * @param string $room       Room identifier.
-	 * @param int    $end_cursor The room's current cursor (0 = no rows).
+	 * @param int    $last_row_id The room's current cursor (0 = no rows).
 	 * @return string|null The generation token, or null when the room has
 	 *                     no rows or the storage keeps no room meta.
 	 */
-	public function room_generation( string $room, int $end_cursor ): ?string {
+	public function room_generation( string $room, int $last_row_id ): ?string {
 		if (
-			$end_cursor <= 0 ||
+			$last_row_id <= 0 ||
 			! method_exists( $this->storage, 'get_room_meta' ) ||
 			! method_exists( $this->storage, 'set_room_meta' )
 		) {

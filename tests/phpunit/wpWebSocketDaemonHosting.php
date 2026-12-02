@@ -151,7 +151,7 @@ class Tests_Collaboration_WpWebSocketDaemonHosting extends WP_UnitTestCase {
 						array(
 							'room'            => 'postType/post:' . self::$post_id,
 							'client_id'       => $client_id,
-							'after'           => 0,
+							'afterRowId'      => 0,
 							'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 							'awareness'       => array( 'user' => 'test' ),
 							'presence_token'  => 'hosting-test-' . $client_id,
@@ -230,7 +230,7 @@ class Tests_Collaboration_WpWebSocketDaemonHosting extends WP_UnitTestCase {
 			array(
 				'room'            => 'postType/post:' . self::$post_id,
 				'client_id'       => 22,
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 				'updates'         => array(
 					array(

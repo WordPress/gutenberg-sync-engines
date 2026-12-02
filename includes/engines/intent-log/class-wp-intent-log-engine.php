@@ -2115,7 +2115,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			$response = array(
-				'end_cursor'     => $this->storage->get_cursor( $room ),
+				'lastRowId'      => $this->storage->get_cursor( $room ),
 				'room'           => $room,
 				'should_compact' => false,
 				'total_updates'  => $this->storage->get_update_count( $room ),
@@ -2125,7 +2125,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			// The room's newest position, when this request committed. The
 			// tab compares it with the rows it has, to notice a missing one.
 			if ( isset( $this->head_seq_stash[ $room ] ) ) {
-				$response['seq'] = $this->head_seq_stash[ $room ];
+				$response['headSeq'] = $this->head_seq_stash[ $room ];
 				unset( $this->head_seq_stash[ $room ] );
 			}
 

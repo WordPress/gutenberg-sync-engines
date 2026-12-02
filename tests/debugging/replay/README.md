@@ -48,7 +48,7 @@ captured `/wp-rtc/` request:
   "frames": [ {
     "n": 1, "elapsed_ms": 123.4, "client_id": 10001,
     "room": "postType/post:42",
-    "request":  { "rooms": [ { "room", "client_id", "awareness", "after", "updates" } ] },
+    "request":  { "rooms": [ { "room", "client_id", "awareness", "afterRowId", "updates" } ] },
     "response": { "…" }
   } ]
 }
@@ -72,7 +72,7 @@ update payloads and `base_content` by construction. Sanitization removes
 ## Replay semantics
 
 - **Per-client lanes.** Each captured client's frames replay in order
-  against its own live cursor (tracked from each response's `end_cursor`);
+  against its own live cursor (tracked from each response's `lastRowId`);
   different clients interleave concurrently on the captured schedule, so
   genuinely overlapping requests overlap at replay too.
 - **Pacing.** `--speed=1` preserves captured inter-frame timing; `--speed=4` is

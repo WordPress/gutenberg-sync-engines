@@ -79,12 +79,12 @@ interface ServerRoom {
 	room: string;
 	awareness: AwarenessState;
 	updates: EngineUpdate[];
-	end_cursor: number;
+	lastRowId: number;
 	/** Changes whenever the server restarts the room (fresh genesis). */
-	generation?: string;
+	roomResetId?: string;
 	verdicts?: unknown[];
 	/** The room's newest position, sent when the request stored updates. */
-	seq?: number;
+	headSeq?: number;
 }
 
 const rooms = new Map< string, RoomState >();
@@ -152,7 +152,7 @@ function buildSyncFrame( pending: Map< string, EngineUpdate[] > ): string {
 	const payloadRooms = [];
 	for ( const state of rooms.values() ) {
 		payloadRooms.push( {
-			after: state.cursor,
+			afterRowId: state.cursor,
 			awareness: state.session.getLocalAwareness(),
 			client_id: state.session.clientId,
 			room: state.room,
@@ -291,7 +291,7 @@ function applyServerRoom( serverRoom: ServerRoom ): void {
 				| Array< Record< string, unknown > >
 				| undefined,
 			cursorBefore: state.cursor,
-			cursorAfter: serverRoom.end_cursor,
+			cursorAfter: serverRoom.lastRowId,
 			serverDebug: (
 				serverRoom as {
 					_debug?: Record< string, unknown >;
@@ -306,13 +306,13 @@ function applyServerRoom( serverRoom: ServerRoom ): void {
 	 * (cursor 0, initial sync re-sent) or must leave; the rows in this
 	 * frame belong to the new room and are re-delivered from cursor 0.
 	 */
-	if ( 'string' === typeof serverRoom.generation ) {
+	if ( 'string' === typeof serverRoom.roomResetId ) {
 		if ( undefined === state.generation ) {
-			state.generation = serverRoom.generation;
-		} else if ( state.generation !== serverRoom.generation ) {
+			state.generation = serverRoom.roomResetId;
+		} else if ( state.generation !== serverRoom.roomResetId ) {
 			restartRoom(
 				state,
-				serverRoom.generation,
+				serverRoom.roomResetId,
 				serverRoom.updates ?? []
 			);
 			return;
@@ -329,11 +329,11 @@ function applyServerRoom( serverRoom: ServerRoom ): void {
 	if ( serverRoom.verdicts && state.session.receiveVerdicts ) {
 		state.session.receiveVerdicts( serverRoom.verdicts as never );
 	}
-	state.cursor = serverRoom.end_cursor;
+	state.cursor = serverRoom.lastRowId;
 	publishDebugState();
 
-	if ( 'number' === typeof serverRoom.seq ) {
-		state.session.receiveHeadSeq?.( serverRoom.seq );
+	if ( 'number' === typeof serverRoom.headSeq ) {
+		state.session.receiveHeadSeq?.( serverRoom.headSeq );
 	}
 
 	// The session found that it missed a row: read the room again from

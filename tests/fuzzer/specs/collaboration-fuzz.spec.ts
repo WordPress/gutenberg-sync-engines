@@ -1651,7 +1651,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 							page: index,
 							t: Date.now(),
 							text: `after=${
-								body.match( /"after":(\d+)/ )?.[ 1 ] ?? '?'
+								body.match( /"afterRowId":(\d+)/ )?.[ 1 ] ?? '?'
 							} updates~${
 								( body.match( /"data"/g ) || [] ).length
 							}`,
@@ -1674,7 +1674,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 										( body.match( /"data"/g ) || [] ).length
 									} end=${
 										body.match(
-											/"end_cursor":(\d+)/
+											/"lastRowId":(\d+)/
 										)?.[ 1 ] ?? '?'
 									} aw~${
 										(

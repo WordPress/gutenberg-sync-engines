@@ -82,7 +82,7 @@ $verdicts         = array(
 for ( $i = 0; $i < $requests; $i++ ) {
 	$engine   = $wp_rtc_bench_fresh_engine();
 	$response = $engine->get_updates_since( $room, $worker, $cursor, $profile->read_context() );
-	$cursor   = (int) ( $response['end_cursor'] ?? $cursor );
+	$cursor   = (int) ( $response['lastRowId'] ?? $cursor );
 	$profile->observe( $worker, $response );
 
 	$edit = array(

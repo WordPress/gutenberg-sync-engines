@@ -71,7 +71,7 @@ describe( 'a tab editing alone', () => {
 			async ( payload: SyncPayload ): Promise< SyncResponse > => ( {
 				rooms: payload.rooms.map( ( room ) => {
 					const updates: SyncUpdate[] = [];
-					if ( 0 === room.after ) {
+					if ( 0 === room.afterRowId ) {
 						updates.push( {
 							data: JSON.stringify( {
 								doc: createDocument( [
@@ -88,7 +88,7 @@ describe( 'a tab editing alone', () => {
 
 					return {
 						room: room.room,
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: { [ CLIENT_ID ]: {} },
 						updates,
 					};

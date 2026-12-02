@@ -64,7 +64,7 @@ for ( const frame of fixture.frames ?? [] ) {
 					room: 'postType/post:0',
 					client_id: postRoom.client_id ?? frame.client_id ?? 0,
 					awareness: {},
-					after: 0,
+					afterRowId: 0,
 					updates: postRoom.updates ?? [],
 				},
 			],

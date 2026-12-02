@@ -70,14 +70,14 @@ class Tests_Collaboration_WpRtcDiagnostics extends WP_UnitTestCase {
 			'rooms',
 			array(
 				array(
-					'room'      => $room,
-					'client_id' => 10001,
-					'awareness' => array(
+					'room'       => $room,
+					'client_id'  => 10001,
+					'awareness'  => array(
 						'name'  => 'Test Client',
 						'color' => '#cc0000',
 					),
-					'after'     => 0,
-					'updates'   => $updates,
+					'afterRowId' => 0,
+					'updates'    => $updates,
 				),
 			)
 		);
@@ -111,7 +111,7 @@ class Tests_Collaboration_WpRtcDiagnostics extends WP_UnitTestCase {
 				array(
 					'room'           => 'postType/post:' . self::$post_id,
 					'updates'        => $updates,
-					'end_cursor'     => 7,
+					'lastRowId'      => 7,
 					'should_compact' => false,
 					'total_updates'  => 7,
 					'awareness'      => array( '10001' => array( 'name' => 'Test Client' ) ),
@@ -509,7 +509,7 @@ class Tests_Collaboration_WpRtcDiagnostics extends WP_UnitTestCase {
 		$this->assertArrayHasKey( 'elapsed_ms', $frame );
 		$this->assertSame( $room, $frame['request']['rooms'][0]['room'] );
 		$this->assertCount( 1, $frame['request']['rooms'][0]['updates'] );
-		$this->assertSame( 7, $frame['response']['rooms'][0]['end_cursor'] );
+		$this->assertSame( 7, $frame['response']['rooms'][0]['lastRowId'] );
 
 		// The additive replay metadata this plugin's exports carry.
 		$this->assertSame( 'intent-log', $fixture['engine'] );

@@ -513,7 +513,7 @@ export async function runBaseline( rest, room, polls ) {
 							// state (no user object) crashes the editor's
 							// collaborator-avatar UI in any open window.
 							awareness: null,
-							after: 0,
+							afterRowId: 0,
 							updates: [],
 						},
 					],

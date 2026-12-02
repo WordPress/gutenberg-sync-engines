@@ -76,7 +76,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	private function poll( array $updates = array(), array $overrides = array() ) {
 		$room = array_merge(
 			array(
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,
 				'awareness'       => array( 'user' => 'test' ),
 				'client_id'       => 101,
@@ -205,7 +205,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			),
 			$room_response['verdicts']
 		);
-		$this->assertGreaterThan( 0, $room_response['end_cursor'], 'The head this write produced.' );
+		$this->assertGreaterThan( 0, $room_response['lastRowId'], 'The head this write produced.' );
 
 		// The rows are there for any reader, the author included.
 		$author = $this->poll();
@@ -213,7 +213,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array( WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT ),
 			array_column( $author['updates'], 'type' )
 		);
-		$this->assertSame( $room_response['end_cursor'], $author['end_cursor'], 'The send reported the head a later read reaches.' );
+		$this->assertSame( $room_response['lastRowId'], $author['lastRowId'], 'The send reported the head a later read reaches.' );
 		$this->assertArrayNotHasKey( 'verdicts', $author );
 	}
 
@@ -684,7 +684,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 
 		// Sent again, as after a lost connection. Nothing new is stored,
 		// so the verdict is sent.
-		$again = $this->poll( array( $edit ), array( 'after' => $first['end_cursor'] ) );
+		$again = $this->poll( array( $edit ), array( 'afterRowId' => $first['lastRowId'] ) );
 		$this->assertSame(
 			array(
 				array(
@@ -699,7 +699,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		// Refused without a row, in one request with an edit that is stored.
 		$mixed = $this->poll(
 			array( self::typed( 'once-2', 1, 'b', 1 ), self::typed( 'once-3', 2, 'c', 0 ) ),
-			array( 'after' => $first['end_cursor'] )
+			array( 'afterRowId' => $first['lastRowId'] )
 		);
 		$this->assertSame(
 			array(
@@ -1405,7 +1405,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				array(),
 				array(
 					'client_id'       => 404,
-					'after'           => 1,
+					'afterRowId'      => 1,
 					'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,
 				)
 			);

@@ -101,7 +101,7 @@ function response( clients: number[], cursor = 1 ) {
 	}
 	return {
 		rooms: [
-			{ room: 'test-room', end_cursor: cursor, awareness, updates: [] },
+			{ room: 'test-room', lastRowId: cursor, awareness, updates: [] },
 		],
 	};
 }
@@ -592,9 +592,9 @@ describe( 'polling-manager cadence', () => {
 		mockCallbacks.cursor.forEach( ( cb ) => cb( 9 ) );
 		await jest.advanceTimersByTimeAsync( 150 );
 		expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
-		expect( mockPostSyncUpdate.mock.calls[ 1 ][ 0 ].rooms[ 0 ].after ).toBe(
-			7
-		);
+		expect(
+			mockPostSyncUpdate.mock.calls[ 1 ][ 0 ].rooms[ 0 ].afterRowId
+		).toBe( 7 );
 	} );
 
 	it( 'the answer that rides a poll and names the rows that same poll brought does not cause a second poll', async () => {
@@ -754,7 +754,7 @@ describe( 'polling-manager cadence', () => {
 			} );
 			await jest.advanceTimersByTimeAsync( 0 );
 			expect(
-				mockPostSyncUpdate.mock.calls[ 0 ][ 0 ].rooms[ 0 ].after
+				mockPostSyncUpdate.mock.calls[ 0 ][ 0 ].rooms[ 0 ].afterRowId
 			).toBe( 5 );
 			session.addUpdate( { type: 'update', data: 'AA==' }, 1 );
 

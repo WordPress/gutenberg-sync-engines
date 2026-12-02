@@ -104,7 +104,7 @@ if ( ! interface_exists( 'WP_RTC_Engine' ) ) {
 		 * @param int                  $cursor    Return updates after this cursor.
 		 * @param array<string, mixed> $context   Transport context (see handle_updates()).
 		 * @return array{
-		 *   end_cursor: int,
+		 *   lastRowId: int,
 		 *   room: string,
 		 *   should_compact: bool,
 		 *   total_updates: int,

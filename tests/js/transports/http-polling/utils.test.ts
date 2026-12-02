@@ -37,7 +37,7 @@ describe( 'http-polling utils', () => {
 			const payload = {
 				rooms: [
 					{
-						after: 0,
+						afterRowId: 0,
 						awareness: {},
 						client_id: 123,
 						room: 'test-room',
@@ -60,7 +60,7 @@ describe( 'http-polling utils', () => {
 				rooms: [
 					{
 						awareness: {},
-						end_cursor: 1000,
+						lastRowId: 1000,
 						room: 'test-room',
 						updates: [],
 					},

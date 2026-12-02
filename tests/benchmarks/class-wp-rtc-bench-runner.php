@@ -267,7 +267,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 					$response               = $engine->get_updates_since( $room, $client, $read_cursor[ $client ], $read_context );
 					$read_us[]              = ( hrtime( true ) - $start ) / 1e3;
 					$response_b[]           = strlen( (string) wp_json_encode( $response['updates'] ?? array() ) );
-					$read_cursor[ $client ] = (int) ( $response['end_cursor'] ?? $read_cursor[ $client ] );
+					$read_cursor[ $client ] = (int) ( $response['lastRowId'] ?? $read_cursor[ $client ] );
 					++$reads_session;
 
 					// The read is what the client observes: applying it is
@@ -296,7 +296,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Runner' ) ) {
 				$response               = $engine->get_updates_since( $room, $client, $read_cursor[ $client ], $read_context );
 				$read_us[]              = ( hrtime( true ) - $start ) / 1e3;
 				$response_b[]           = strlen( (string) wp_json_encode( $response['updates'] ?? array() ) );
-				$read_cursor[ $client ] = (int) ( $response['end_cursor'] ?? $read_cursor[ $client ] );
+				$read_cursor[ $client ] = (int) ( $response['lastRowId'] ?? $read_cursor[ $client ] );
 				$profile->observe( $client, $response );
 				// The catch-up read also answers protocol follow-ups, so a
 				// retry queued near session end still settles before scoring.

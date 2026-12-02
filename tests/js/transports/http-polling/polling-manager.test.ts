@@ -168,7 +168,7 @@ const syncResponse = {
 	rooms: [
 		{
 			room: 'test-room',
-			end_cursor: 1,
+			lastRowId: 1,
 			awareness: {},
 			updates: [],
 		},
@@ -339,7 +339,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness,
 						updates: [],
 					},
@@ -379,7 +379,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness,
 						updates: [],
 					},
@@ -412,7 +412,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'first-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: { 1: {} },
 						updates: [],
 					},
@@ -442,13 +442,13 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'first-room',
-						end_cursor: 2,
+						lastRowId: 2,
 						awareness: { 1: {} },
 						updates: [],
 					},
 					{
 						room: 'second-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: awarenessMany,
 						updates: [],
 					},
@@ -486,7 +486,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: awareness3,
 						updates: [],
 					},
@@ -519,7 +519,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 2,
+						lastRowId: 2,
 						awareness: awareness6,
 						updates: [],
 					},
@@ -552,7 +552,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [ update ],
 						verdicts,
@@ -588,7 +588,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 						verdicts: [ { intentId: 'i-1', status: 'applied' } ],
@@ -623,7 +623,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'my-custom-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness,
 						updates: [],
 					},
@@ -662,7 +662,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness,
 						updates: [],
 					},
@@ -701,13 +701,13 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'primary-room',
-						end_cursor: cursor,
+						lastRowId: cursor,
 						awareness,
 						updates: [],
 					},
 					{
 						room: 'collection-room',
-						end_cursor: cursor,
+						lastRowId: cursor,
 						awareness: {},
 						updates: [],
 					},
@@ -789,13 +789,13 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'room-a',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
 					{
 						room: 'room-b',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -973,7 +973,7 @@ describe( 'polling-manager', () => {
 				async ( payload: SyncPayload ): Promise< SyncResponse > => ( {
 					rooms: payload.rooms.map( ( room ) => ( {
 						room: room.room,
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: getServerAwareness( room.room ),
 						updates: [],
 					} ) ),
@@ -1035,7 +1035,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: { 1: {}, 2: {} },
 						updates: [],
 					},
@@ -1099,7 +1099,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: { 1: {}, 2: {} },
 						updates: [],
 					},
@@ -1160,7 +1160,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: { 7: {}, 2: {} },
 						updates: [
 							{
@@ -1207,7 +1207,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 2,
+						lastRowId: 2,
 						awareness: { 7: {}, 2: {} },
 						updates: [],
 					},
@@ -1392,13 +1392,13 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'test-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
 					{
 						room: 'other-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -1453,7 +1453,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'other-room',
-						end_cursor: 2,
+						lastRowId: 2,
 						awareness: {},
 						updates: [],
 					},
@@ -1468,19 +1468,19 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'keep-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: { 1: {}, 2: {} },
 						updates: [],
 					},
 					{
 						room: 'forbidden-room-a',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
 					{
 						room: 'forbidden-room-b',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -1534,7 +1534,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'keep-room',
-						end_cursor: 2,
+						lastRowId: 2,
 						awareness: {},
 						updates: [],
 					},
@@ -1557,7 +1557,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'primary',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: { 1: {}, 2: {} },
 						updates: [],
 					},
@@ -1755,7 +1755,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'new-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -1790,7 +1790,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'healthy-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						// Collaborators present, so queued updates are sent
 						// (a solo room holds them back).
 						awareness: { 1: {}, 2: {} },
@@ -1798,7 +1798,7 @@ describe( 'polling-manager', () => {
 					},
 					{
 						room: 'stale-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -1863,7 +1863,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'healthy-room',
-						end_cursor: 2,
+						lastRowId: 2,
 						awareness: {},
 						updates: [],
 					},
@@ -1916,13 +1916,13 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'stamped-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
 					{
 						room: 'unstamped-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -2004,7 +2004,7 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'new-room',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -2218,13 +2218,13 @@ describe( 'polling-manager', () => {
 				rooms: [
 					{
 						room: 'postType/post:7',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
 					{
 						room: 'taxonomy/category',
-						end_cursor: 1,
+						lastRowId: 1,
 						awareness: {},
 						updates: [],
 					},
@@ -2271,7 +2271,7 @@ describe( 'polling-manager', () => {
 					rooms: [
 						{
 							room: 'test-room',
-							end_cursor: 2,
+							lastRowId: 2,
 							awareness: {},
 							updates: [
 								{
@@ -2347,10 +2347,10 @@ describe( 'polling-manager', () => {
 			rooms: [
 				{
 					room: 'test-room',
-					end_cursor: endCursor,
+					lastRowId: endCursor,
 					awareness: {},
 					updates,
-					generation,
+					roomResetId: generation,
 				},
 			],
 		} );
@@ -2374,10 +2374,10 @@ describe( 'polling-manager', () => {
 			expect( session.receiveUpdates ).toHaveBeenCalledWith( [ row ] );
 			const second = mockPostSyncUpdate.mock
 				.calls[ 1 ][ 0 ] as SyncPayload;
-			expect( second.rooms[ 0 ].after ).toBe( 1 );
+			expect( second.rooms[ 0 ].afterRowId ).toBe( 1 );
 		} );
 
-		it( 'on a changed generation: asks the session, drops the response rows, and re-fetches from cursor 0 at once', async () => {
+		it( 'on a changed roomResetId, asks the session, drops the response rows, and re-fetches from cursor 0 at once', async () => {
 			const newGenesis = createMockUpdate( 4 );
 			mockPostSyncUpdate
 				.mockResolvedValueOnce( roomResponse( 'g10', [], 5 ) )
@@ -2420,7 +2420,7 @@ describe( 'polling-manager', () => {
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 3 );
 			const repoll = mockPostSyncUpdate.mock
 				.calls[ 2 ][ 0 ] as SyncPayload;
-			expect( repoll.rooms[ 0 ].after ).toBe( 0 );
+			expect( repoll.rooms[ 0 ].afterRowId ).toBe( 0 );
 
 			// The new generation is adopted: its rows now apply normally.
 			await jest.advanceTimersByTimeAsync( 4000 );
@@ -2438,7 +2438,7 @@ describe( 'polling-manager', () => {
 					rooms: [
 						{
 							...roomResponse( 'g10', [ row ], 9 ).rooms[ 0 ],
-							seq: 4,
+							headSeq: 4,
 						},
 					],
 				} )
@@ -2473,7 +2473,7 @@ describe( 'polling-manager', () => {
 			await jest.advanceTimersByTimeAsync( 1 );
 			const repoll = mockPostSyncUpdate.mock
 				.calls[ 2 ][ 0 ] as SyncPayload;
-			expect( repoll.rooms[ 0 ].after ).toBe( 0 );
+			expect( repoll.rooms[ 0 ].afterRowId ).toBe( 0 );
 		} );
 
 		it( 'a session that cannot rejoin is disconnected and unregistered', async () => {
@@ -2529,7 +2529,7 @@ describe( 'polling-manager', () => {
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 3 );
 			const repoll = mockPostSyncUpdate.mock
 				.calls[ 2 ][ 0 ] as SyncPayload;
-			expect( repoll.rooms[ 0 ].after ).toBe( 0 );
+			expect( repoll.rooms[ 0 ].afterRowId ).toBe( 0 );
 			expect( session.destroy ).not.toHaveBeenCalled();
 		} );
 	} );

@@ -327,7 +327,7 @@ async function main() {
 							Object.keys( postRoom.awareness ).length
 								? postRoom.awareness
 								: null,
-						after: lane.cursor,
+						afterRowId: lane.cursor,
 						updates: postRoom.updates ?? [],
 					},
 				],
@@ -343,8 +343,8 @@ async function main() {
 			const ms = Date.now() - sentAt;
 
 			const roomOut = data?.rooms?.[ 0 ] ?? {};
-			if ( Number.isInteger( roomOut.end_cursor ) ) {
-				lane.cursor = roomOut.end_cursor;
+			if ( Number.isInteger( roomOut.lastRowId ) ) {
+				lane.cursor = roomOut.lastRowId;
 			}
 			const verdicts = {};
 			for ( const entry of roomOut.verdicts ?? [] ) {

@@ -181,7 +181,7 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 		 * @param int                  $cursor    Return updates after this cursor.
 		 * @param array<string, mixed> $context   Transport context with merged 'awareness'.
 		 * @return array{
-		 *   end_cursor: int,
+		 *   lastRowId: int,
 		 *   room: string,
 		 *   should_compact: bool,
 		 *   total_updates: int,
@@ -216,7 +216,7 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 			$should_compact = $is_compactor && $total_updates > self::COMPACTION_THRESHOLD;
 
 			return array(
-				'end_cursor'     => $this->storage->get_cursor( $room ),
+				'lastRowId'      => $this->storage->get_cursor( $room ),
 				'room'           => $room,
 				'should_compact' => $should_compact,
 				'total_updates'  => $total_updates,

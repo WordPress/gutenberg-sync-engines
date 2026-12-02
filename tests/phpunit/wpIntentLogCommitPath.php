@@ -358,7 +358,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 	private function tab_sends( WP_WebSocket_Sync_Server $daemon, array $tab, array $room_request ): array {
 		$room_request = array_merge(
 			array(
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,
 				'awareness'       => array( 'user' => 'test' ),
 				'updates'         => array(),
@@ -433,7 +433,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 		return $server->process_room_request(
 			array_merge(
 				array(
-					'after'           => 0,
+					'afterRowId'      => 0,
 					'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,
 					'awareness'       => array( 'user' => 'test' ),
 					'updates'         => array(),
@@ -704,7 +704,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 				'room'            => $room,
 				'client_id'       => 101,
 				'presence_token'  => 'tab-a',
-				'after'           => $first['end_cursor'],
+				'afterRowId'      => $first['lastRowId'],
 				'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,
 				'updates'         => array( self::text_edit( 'ws-1', $block, 0, 'x', 0 ) ),
 			)
@@ -808,11 +808,11 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		// A new request, as every poll is.
 		$storage = new Commit_Path_Recording_Storage();
-		$poll    = ( new WP_Intent_Log_Engine( $storage ) )->get_updates_since( $room, 101, $caught_up['end_cursor'], array() );
+		$poll    = ( new WP_Intent_Log_Engine( $storage ) )->get_updates_since( $room, 101, $caught_up['lastRowId'], array() );
 
 		$this->assertSame( array(), $poll['updates'] );
-		$this->assertSame( $caught_up['end_cursor'], $poll['end_cursor'] );
-		$this->assertSame( array( $caught_up['end_cursor'] ), $storage->read_after, 'One read, from the position of the tab.' );
+		$this->assertSame( $caught_up['lastRowId'], $poll['lastRowId'] );
+		$this->assertSame( array( $caught_up['lastRowId'] ), $storage->read_after, 'One read, from the position of the tab.' );
 	}
 
 	/*
@@ -1917,13 +1917,13 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 				'updates'   => array( self::text_edit( 'h-1', $block, 0, 'x', 0 ), self::text_edit( 'h-2', $block, 0, 'x', 0 ) ),
 			)
 		);
-		$this->assertSame( 2, $answer['seq'] );
+		$this->assertSame( 2, $answer['headSeq'] );
 
 		$poll = self::polling_request(
 			array(
-				'room'      => $room,
-				'client_id' => 101,
-				'after'     => $answer['end_cursor'],
+				'room'       => $room,
+				'client_id'  => 101,
+				'afterRowId' => $answer['lastRowId'],
 			)
 		);
 		$this->assertArrayNotHasKey( 'seq', $poll );

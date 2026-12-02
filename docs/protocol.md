@@ -29,7 +29,7 @@ to 15 MB and shrinks to a 2 MB floor on "too large"); one encoded update
 is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 
 ```json
-{ "rooms": [ { "room": "postType/post:123", "client_id": 12345, "after": 987654,
+{ "rooms": [ { "room": "postType/post:123", "client_id": 12345, "afterRowId": 987654,
                "engine": "intent-log", "engine_protocol": 4, "awareness": {},
                "updates": [ { "type": "intent", "data": "…" } ],
                "presence_token": "…", "debug": false } ],
@@ -37,7 +37,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 ```
 
 ```json
-{ "rooms": [ { "room": "postType/post:123", "end_cursor": 987660, "generation": "987001",
+{ "rooms": [ { "room": "postType/post:123", "lastRowId": 987660, "roomResetId": "987001",
                "awareness": { "12345": {} },
                "verdicts": [ { "intentId": "…", "status": "discarded", "reason": "stale-base" } ],
                "updates": [ { "type": "intent", "data": "…" } ] } ],
@@ -46,7 +46,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 
 | Field | Meaning |
 | --- | --- |
-| `after` / `end_cursor` | The id of the last row the tab saw, sent back as `after` next time (the cursor). |
+| `afterRowId` / `lastRowId` | The id of the last row the tab saw. The server answers it as `lastRowId`, and the tab sends it back as `afterRowId` next time (the cursor). A row id is the storage's own number: every row has one, review rows too. |
 | `client_id` | A number the tab picks; bound to the user who first used it. |
 | `engine` / `engine_protocol` | The engine the tab speaks. `engine_protocol` is required. If it is missing or not the server's version, or the room was written by another engine, the request is refused with **409 `rest_sync_engine_mismatch`** before anything is stored, and the editor falls back to the post lock. |
 | | Shared rooms not tied to one post (a taxonomy's list) are reset instead when a tab speaking the newly chosen engine arrives. |
@@ -58,8 +58,8 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 | | A review decision (`decided` row) is answered with `decided`, or with `refused` and the reason `not-allowed` when the user may not decide that item. |
 | | An update sent again gets the answer it got the first time. The engine stores each verdict, also the refusal of a malformed update that has an id. |
 | | Reasons are engine-defined, for example `position-in-deleted-range`, `stale-base`, `invalid-payload` (a malformed update), `invalid-type` (a row type only the server writes). |
-| `seq` | The room's newest position, sent when the request stored edits. A tab whose own count is lower after applying the answer has missed a row, and reads the room again from its first row. It does the same when an `intent` row arrives whose `seq` skips a number. |
-| `generation` | The id of the room's first row; it changes on every reset, and a tab that sees a new value starts again from the beginning. |
+| `headSeq` | The room's newest position: how many edits it holds, sent when the request stored edits. A tab whose own count is lower after applying the answer has missed a row, and reads the room again from its first row. It does the same when an `intent` row arrives whose `seq` skips a number. |
+| `roomResetId` | A token that changes on every reset of the room. A tab that sees a new value starts again from the beginning. The plugin's storage uses the id of the row the room started with, sent as text. It stays the same when old rows are deleted, so it is not always the id of a row that still exists. |
 | `presence_token` | The tab's per-tab token, sent on the post's own room; the first request carrying it is the tab's join. |
 | `advisory` | The advisory channel's discovery probe, answered beside the rooms. |
 | `debug` / `_debug` | Asks for the engine's diagnostics, served when the `wp_rtc_debug_enabled` filter allows (default `SCRIPT_DEBUG`). |

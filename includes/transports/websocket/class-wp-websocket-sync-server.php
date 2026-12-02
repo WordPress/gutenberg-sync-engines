@@ -1141,8 +1141,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				 * which subscribes fresh at cursor 0) while making each
 				 * socket's delivery window monotonic.
 				 */
-				$validated['after'] = max(
-					$validated['after'],
+				$validated['afterRowId'] = max(
+					$validated['afterRowId'],
 					(int) $this->clients[ $key ]['rooms'][ $room ]['cursor']
 				);
 
@@ -1154,7 +1154,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					continue;
 				}
 
-				$this->clients[ $key ]['rooms'][ $room ]['cursor'] = $room_response['end_cursor'];
+				$this->clients[ $key ]['rooms'][ $room ]['cursor'] = $room_response['lastRowId'];
 
 				// A null awareness state is a disconnect signal for the room.
 				if ( null === $validated['awareness'] ) {
@@ -1254,7 +1254,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				return new WP_Error( 'websocket_invalid_room', 'Invalid client_id.', array( 'rooms' => array( $room ) ) );
 			}
 
-			$after = $room_request['after'] ?? null;
+			$after = $room_request['afterRowId'] ?? null;
 			if ( ! is_int( $after ) || $after < 0 ) {
 				return new WP_Error( 'websocket_invalid_room', 'Invalid after cursor.', array( 'rooms' => array( $room ) ) );
 			}
@@ -1311,14 +1311,14 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			}
 
 			$validated = array(
-				'after'     => $after,
-				'awareness' => $awareness,
-				'client_id' => $client_id,
+				'afterRowId' => $after,
+				'awareness'  => $awareness,
+				'client_id'  => $client_id,
 				// The inspector's opt-in server envelope; process_room_request
 				// gates it behind is_debug_allowed() like the REST transports.
-				'debug'     => ! empty( $room_request['debug'] ),
-				'room'      => $room,
-				'updates'   => $validated_updates,
+				'debug'      => ! empty( $room_request['debug'] ),
+				'room'       => $room,
+				'updates'    => $validated_updates,
 			);
 			// Optional keys stay ABSENT when unset (the fence and the
 			// healing both key on presence, mirroring the REST schema).
@@ -1369,12 +1369,12 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 				// The room generation rides pushed frames too, so a socket
 				// client notices a room restart between its own requests.
-				$generation = $this->sync->room_generation( $room, (int) ( $room_response['end_cursor'] ?? 0 ) );
+				$generation = $this->sync->room_generation( $room, (int) ( $room_response['lastRowId'] ?? 0 ) );
 				if ( null !== $generation ) {
-					$room_response['generation'] = $generation;
+					$room_response['roomResetId'] = $generation;
 				}
 
-				$this->clients[ $other_key ]['rooms'][ $room ]['cursor'] = $room_response['end_cursor'];
+				$this->clients[ $other_key ]['rooms'][ $room ]['cursor'] = $room_response['lastRowId'];
 
 				$other['conn']->send_text(
 					wp_json_encode(
