@@ -170,8 +170,11 @@ Every name starts with `wp_rtc_`. The `wp_rtc_metrics_prefix` filter
 replaces that prefix. The WPVIP adapter sets `wpvip_rtc`, the prefix of
 WPVIP's Node.js collaboration server. Where the two servers do the same
 thing, the names, labels and histogram buckets below are that server's,
-so one dashboard reads both. The numbers start at zero when the process
-starts. The daemon reports nothing about its own process (CPU, memory,
+so one dashboard reads both. Every sample has the label
+`server="wp-wss"`. The Node.js server's samples have no `server`
+label, so a Prometheus query selects this daemon with
+`server="wp-wss"` and the Node.js server with `server=""`. The numbers
+start at zero when the process starts. The daemon reports nothing about its own process (CPU, memory,
 start time); the host measures those.
 
 | Metric | Type | What it counts |

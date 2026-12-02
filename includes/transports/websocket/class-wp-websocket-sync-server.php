@@ -2014,7 +2014,10 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 * @param string $prefix Prefix without the joining underscore:
 			 *                       `wp_rtc` gives `wp_rtc_messages_total`.
 			 */
-			$metrics = new WP_RTC_Metrics( (string) apply_filters( 'wp_rtc_metrics_prefix', WP_RTC_Metrics::DEFAULT_PREFIX ) );
+			$metrics = new WP_RTC_Metrics(
+				(string) apply_filters( 'wp_rtc_metrics_prefix', WP_RTC_Metrics::DEFAULT_PREFIX ),
+				array( 'server' => self::METRICS_SERVER )
+			);
 
 			$metrics->gauge( 'active_connections', 'Number of currently active WebSocket connections' );
 			$metrics->gauge( 'active_collaborators', 'Number of active collaborators (unique WordPress users by user_id)' );
@@ -2089,6 +2092,17 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			return $metrics->render();
 		}
+
+		/**
+		 * The value of the `server` label on every metric. A host that
+		 * gives the metrics the names of another server's metrics uses the
+		 * label to tell the two servers apart: the other server's series
+		 * have no `server` label.
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const METRICS_SERVER = 'wp-wss';
 
 		/**
 		 * Metric labels of a room that is not one a socket may sync.

@@ -21,12 +21,12 @@ release, which the release script generates from the commit history.
   editors leave or lose their connection. The discard setting is removed.
 - The single-site sync daemon supports process-local cache refresh,
   database readiness checks, bounded output, and randomized restarts.
-- The sync daemon serves Prometheus metrics on the port given with
-  `--metrics-port`. The `wp_rtc_metrics_prefix` filter sets the prefix
-  of their names.
   Enterprise hosts can supply cache and database adapters through the
   [daemon host hooks](docs/protocol.md#daemon-host-hooks). The
   [WPVIP deployment plan](docs/wpvip.md) starts with one daemon and no Redis.
+- The sync daemon serves Prometheus metrics on the port given with
+  `--metrics-port`. The `wp_rtc_metrics_prefix` filter sets the prefix
+  of their names, and every sample has the label `server="wp-wss"`.
 - This plugin was created from `gutenberg-sync-engines` at commit
   `9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5`. It keeps the intent-log
   engine, the polling and WebSocket transports, the advisory channel,

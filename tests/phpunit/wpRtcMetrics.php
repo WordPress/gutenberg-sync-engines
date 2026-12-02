@@ -118,6 +118,51 @@ TEXT;
 		);
 	}
 
+	public function test_constant_labels_come_first_on_every_sample() {
+		$metrics = new WP_RTC_Metrics(
+			'wp_rtc',
+			array(
+				'server'  => 'wp-wss',
+				'site'    => 'a"b',
+				'bad-one' => 'x',
+				'le'      => 'x',
+				'__name'  => 'x',
+			)
+		);
+		$metrics->counter( 'messages_total', 'Messages received' );
+		$metrics->counter( 'closed_total', 'Connections closed', array( 'server', 'code' ) );
+		$metrics->histogram( 'tick_seconds', 'Time per pass', array( 1 ), array( 'task' ) );
+
+		$metrics->inc( 'messages_total' );
+		$metrics->inc(
+			'closed_total',
+			array(
+				'code'   => '1006',
+				'server' => 'other',
+			)
+		);
+		$metrics->observe( 'tick_seconds', 0.5, array( 'task' => 'sweep' ) );
+
+		$this->assertSame(
+			<<<'TEXT'
+# HELP wp_rtc_messages_total Messages received
+# TYPE wp_rtc_messages_total counter
+wp_rtc_messages_total{server="wp-wss",site="a\"b"} 1
+# HELP wp_rtc_closed_total Connections closed
+# TYPE wp_rtc_closed_total counter
+wp_rtc_closed_total{server="wp-wss",site="a\"b",code="1006"} 1
+# HELP wp_rtc_tick_seconds Time per pass
+# TYPE wp_rtc_tick_seconds histogram
+wp_rtc_tick_seconds_bucket{server="wp-wss",site="a\"b",task="sweep",le="1"} 1
+wp_rtc_tick_seconds_bucket{server="wp-wss",site="a\"b",task="sweep",le="+Inf"} 1
+wp_rtc_tick_seconds_sum{server="wp-wss",site="a\"b",task="sweep"} 0.5
+wp_rtc_tick_seconds_count{server="wp-wss",site="a\"b",task="sweep"} 1
+
+TEXT,
+			$metrics->render()
+		);
+	}
+
 	public function test_numbers_are_written_without_an_exponent() {
 		$metrics = new WP_RTC_Metrics();
 		$metrics->counter( 'busy_seconds_total', 'Seconds of work' );

@@ -240,10 +240,17 @@ class Tests_Collaboration_WpWebSocketMetrics extends WP_UnitTestCase {
 	/**
 	 * The value of one sample in the daemon's metrics.
 	 *
-	 * @param string $sample The sample's name and labels, as rendered.
+	 * @param string $sample The sample's name and labels, as rendered,
+	 *                       without the `server` label that every sample
+	 *                       starts with.
 	 * @return float|null The value, or null when the sample is absent.
 	 */
 	private function sample( string $sample ): ?float {
+		$brace  = strpos( $sample, '{' );
+		$sample = false === $brace
+			? $sample . '{server="wp-wss"}'
+			: substr_replace( $sample, '{server="wp-wss",', $brace, 1 );
+
 		foreach ( explode( "\n", $this->server->render_metrics() ) as $line ) {
 			if ( 0 === strpos( $line, $sample . ' ' ) ) {
 				return (float) substr( $line, strlen( $sample ) + 1 );
@@ -257,7 +264,7 @@ class Tests_Collaboration_WpWebSocketMetrics extends WP_UnitTestCase {
 
 		$this->assertStringStartsWith( 'HTTP/1.1 200 OK', $scrape );
 		$this->assertStringContainsString( 'Content-Type: text/plain; version=0.0.4; charset=utf-8', $scrape );
-		$this->assertStringContainsString( "# TYPE wp_rtc_active_connections gauge\nwp_rtc_active_connections 0\n", $scrape );
+		$this->assertStringContainsString( "# TYPE wp_rtc_active_connections gauge\nwp_rtc_active_connections{server=\"wp-wss\"} 0\n", $scrape );
 
 		$this->assertStringStartsWith(
 			'HTTP/1.1 404',
@@ -288,7 +295,30 @@ class Tests_Collaboration_WpWebSocketMetrics extends WP_UnitTestCase {
 		foreach ( explode( "\n", trim( $output ) ) as $line ) {
 			$this->assertMatchesRegularExpression( '/^(# (HELP|TYPE) )?wpvip_rtc_/', $line );
 		}
-		$this->assertStringContainsString( 'wpvip_rtc_db_queries_total ', $output );
+		$this->assertStringContainsString( 'wpvip_rtc_db_queries_total{', $output );
+	}
+
+	public function test_every_sample_carries_the_server_label() {
+		$room   = 'postType/post:' . self::$post_id;
+		$socket = $this->open_socket();
+		$this->sync( $socket, $room );
+		$this->send_frame( $socket, WP_WebSocket_Connection::OPCODE_CLOSE, pack( 'n', 1000 ) );
+		stream_get_contents( $this->connect( 'listener', $this->request( '/', $this->upgrade_headers( array( 'Cookie' => null ) ) ) ) );
+
+		$output = $this->server->render_metrics();
+
+		foreach ( explode( "\n", trim( $output ) ) as $line ) {
+			if ( '#' !== $line[0] ) {
+				$this->assertMatchesRegularExpression( '/^wp_rtc_[a-z_]+\{server="wp-wss"[,}]/', $line );
+			}
+		}
+
+		// An unlabelled metric, a labelled one and a histogram.
+		$this->assertStringContainsString( "wp_rtc_connections_opened_total{server=\"wp-wss\"} 1\n", $output );
+		$this->assertStringContainsString( "wp_rtc_connection_failures_total{server=\"wp-wss\",reason=\"missing_cookie\"} 1\n", $output );
+		$this->assertStringContainsString( "wp_rtc_connections_closed_total{server=\"wp-wss\",code=\"1000\"} 1\n", $output );
+		$this->assertStringContainsString( "wp_rtc_peak_rooms_per_connection_bucket{server=\"wp-wss\",le=\"1\"} 1\n", $output );
+		$this->assertStringContainsString( 'wp_rtc_message_duration_seconds_count{server="wp-wss",type="subscribe",room_kind="postType/post",is_collection="false"} 1' . "\n", $output );
 	}
 
 	public function test_a_connection_is_counted_from_its_opening_to_its_close() {

@@ -107,9 +107,11 @@ for a trial. The example:
 - uses `wp_rtc_daemon_starting` to route HyperDB reads to the primary and
   configure its connection timeout through HyperDB's public methods;
 - uses `wp_rtc_metrics_prefix` to name the daemon's metrics `wpvip_rtc_*`,
-  as the Node.js server's are. The PHP daemon has no metric for
-  reconnect time, sync reply size or unique tabs, and its `reason` and
-  `type` label values are its own.
+  as the Node.js server's are. Every sample from the PHP daemon has the
+  label `server="wp-wss"`, and the Node.js server's samples have no
+  `server` label, so a query can select one server. The PHP daemon has
+  no metric for reconnect time, sync reply size or unique tabs, and its
+  `reason` and `type` label values are its own.
 
 The cache adapter checks the public fields it uses and fails if that
 contract changes. WPVIP should own this adapter or provide a native cache

@@ -49,6 +49,23 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		private string $prefix;
 
 		/**
+		 * Rendered `name="value"` pairs that every sample carries, before
+		 * its own labels.
+		 *
+		 * @since n.e.x.t
+		 * @var string[]
+		 */
+		private array $constant_pairs = array();
+
+		/**
+		 * The names of the labels that every sample carries.
+		 *
+		 * @since n.e.x.t
+		 * @var string[]
+		 */
+		private array $constant_names = array();
+
+		/**
 		 * Registered metrics by name (without the prefix), in the order
 		 * they were registered.
 		 *
@@ -72,14 +89,31 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param string $prefix Prefix of every metric name. One that is
-		 *                       not a valid Prometheus name is replaced
-		 *                       with the default.
+		 * @param string                $prefix          Prefix of every metric
+		 *                                               name. One that is not a
+		 *                                               valid Prometheus name is
+		 *                                               replaced with the default.
+		 * @param array<string, string> $constant_labels Label values by label
+		 *                                               name, added to every
+		 *                                               sample of every metric.
+		 *                                               A name that is not a
+		 *                                               valid label name is
+		 *                                               left out.
 		 */
-		public function __construct( string $prefix = self::DEFAULT_PREFIX ) {
+		public function __construct( string $prefix = self::DEFAULT_PREFIX, array $constant_labels = array() ) {
 			$prefix = rtrim( $prefix, '_' );
 			// The D modifier keeps `$` from matching before a final line break.
 			$this->prefix = 1 === preg_match( '/^[a-zA-Z_:][a-zA-Z0-9_:]*$/D', $prefix ) ? $prefix : self::DEFAULT_PREFIX;
+
+			foreach ( $constant_labels as $label => $value ) {
+				$label = (string) $label;
+				// `le` belongs to histograms, and `__` starts Prometheus's own names.
+				if ( 1 !== preg_match( '/^[a-zA-Z_][a-zA-Z0-9_]*$/D', $label ) || 'le' === $label || 0 === strpos( $label, '__' ) ) {
+					continue;
+				}
+				$this->constant_names[] = $label;
+				$this->constant_pairs[] = $label . '="' . self::escape_label_value( (string) $value ) . '"';
+			}
 		}
 
 		/**
@@ -211,7 +245,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 				$lines[]   = '# TYPE ' . $full_name . ' ' . $metric['type'];
 
 				foreach ( $metric['series'] as $series ) {
-					$pairs = array();
+					$pairs = $this->constant_pairs;
 					foreach ( $metric['labels'] as $index => $label ) {
 						$pairs[] = $label . '="' . self::escape_label_value( $series['labels'][ $index ] ) . '"';
 					}
@@ -238,6 +272,8 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Stores a metric's definition. A metric without labels has one
 		 * series, which starts at zero so that it is in the first scrape.
+		 * A label with the name of a constant label is left out, because a
+		 * sample cannot carry one name twice.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -252,10 +288,12 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 				return;
 			}
 
+			$labels = array_values( array_diff( $labels, $this->constant_names ) );
+
 			$this->metrics[ $name ] = array(
 				'buckets' => $buckets,
 				'help'    => $help,
-				'labels'  => array_values( $labels ),
+				'labels'  => $labels,
 				'series'  => array(),
 				'type'    => $type,
 			);
