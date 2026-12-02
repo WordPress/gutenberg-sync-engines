@@ -51,8 +51,11 @@ for ( const blocks of [ 1, 10, 100 ] ) {
 		server.log = [ ...setup.log ];
 		server.docCache.set( server.log.length, doc );
 		const edit = createIntent(
-			'format_text',
-			{ syncId: 'p0', start: 0, end: 1000, format: 'bold', on: true },
+			'edit_text',
+			{
+				syncId: 'p0',
+				ops: [ { retain: 1000, attributes: { bold: true } } ],
+			},
 			{ authorTabId: 'bob', intentId: 'format', baseSeq: 0 }
 		);
 		const beforeHeap = process.memoryUsage().heapUsed;

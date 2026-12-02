@@ -32,6 +32,7 @@ import {
 import {
 	makeGenesisDoc,
 	runSimulation,
+	formatOps,
 	textOps,
 } from '../js/engines/intent-log/simulator.js';
 import {
@@ -383,12 +384,12 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 	}
 	const deleting = [ 'delete', 'join', 'conflict' ].includes( mode );
 	const edit = send(
-		deleting ? 'edit_text' : 'format_text',
+		'edit_text',
 		{
 			syncId: id,
-			...( deleting
-				? { ops: textOps( 1, 5, '' ) }
-				: { start: 1, end: 6, format: 'bold', on: true } ),
+			ops: deleting
+				? textOps( 1, 5, '' )
+				: formatOps( 1, 6, 'bold', true ),
 		},
 		'bob',
 		base

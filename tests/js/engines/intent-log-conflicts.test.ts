@@ -586,13 +586,17 @@ describe( 'intent-log conflict records', () => {
 			{ syncId: 'h1', blockType: 'core/html', text: '' },
 		] );
 		const placeholder = typed( 'h1', 0, '\uFFFC' );
-		const markup = intent( 'format_text', {
+		const markup = intent( 'edit_text', {
 			syncId: 'h1',
 			field: 'content',
-			start: 0,
-			end: 1,
-			format: 'obj|{"html":"<script>x</script>"}',
-			on: true,
+			ops: [
+				{
+					retain: 1,
+					attributes: {
+						'obj|{"html":"<script>x</script>"}': true,
+					},
+				},
+			],
 		} );
 		const current = applyIntent( doc, placeholder ).doc;
 		const [ record ] = buildConflictRecords(
@@ -668,13 +672,17 @@ describe( 'intent-log conflict records', () => {
 				held( typed( 'p1', 0, 'B', { authorTabId: 'u8c2' } ) ),
 				held( typed( 'p2', 0, 'C' ) ),
 				held(
-					intent( 'format_text', {
+					intent( 'edit_text', {
 						syncId: 'p1',
 						field: 'content',
-						start: 0,
-						end: 1,
-						format: 'obj|{"html":"<script>x</script>"}',
-						on: true,
+						ops: [
+							{
+								retain: 1,
+								attributes: {
+									'obj|{"html":"<script>x</script>"}': true,
+								},
+							},
+						],
 					} ),
 					'requires-approval'
 				),

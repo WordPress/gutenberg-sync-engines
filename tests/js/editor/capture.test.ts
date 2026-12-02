@@ -697,7 +697,7 @@ describe( 'capture: text', () => {
 		} );
 	} );
 
-	it( 'captures a change of formatting as format edits only', () => {
+	it( 'captures a change of formatting as one edit with format steps only', () => {
 		const { capture } = setup( [ paragraph( 'c-1', 'Hello world' ) ] );
 
 		const result = capture( [
@@ -712,14 +712,81 @@ describe( 'capture: text', () => {
 
 		expect( result.intents ).toEqual( [
 			{
-				type: 'format_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'b1',
 					field: 'content',
-					start: 0,
-					end: 5,
-					format: 'strong',
-					on: true,
+					ops: [ { retain: 5, attributes: { strong: true } } ],
+				},
+			},
+		] );
+	} );
+
+	it( 'captures text typed inside a bold word as an insert that names bold', () => {
+		const { capture } = setup( [
+			paragraph( 'c-1', '<strong>Hello</strong> world' ),
+		] );
+
+		const result = capture( [
+			{
+				type: 'set-attribute',
+				clientId: 'c-1',
+				attribute: 'content',
+				previousValue: '<strong>Hello</strong> world',
+				value: '<strong>HelXlo</strong> world',
+			},
+		] );
+
+		expect( result.intents ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'b1',
+					field: 'content',
+					ops: [
+						{ retain: 3 },
+						{ insert: 'X', attributes: { strong: true } },
+					],
+				},
+			},
+		] );
+	} );
+
+	it( 'captures text typed in a new format as a plain insert and a format step', () => {
+		// The paragraph has no italic text yet, so italic travels as a
+		// step of its own.
+		const { capture } = setup( [
+			paragraph( 'c-1', '<strong>Hello</strong> world' ),
+		] );
+
+		const result = capture( [
+			{
+				type: 'set-attribute',
+				clientId: 'c-1',
+				attribute: 'content',
+				previousValue: '<strong>Hello</strong> world',
+				value: '<strong>Hello</strong> world<em>!</em>',
+			},
+		] );
+
+		expect( result.intents ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'b1',
+					field: 'content',
+					ops: [ { retain: 11 }, { insert: '!' } ],
+				},
+			},
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'b1',
+					field: 'content',
+					ops: [
+						{ retain: 11 },
+						{ retain: 1, attributes: { em: true } },
+					],
 				},
 			},
 		] );
@@ -1230,8 +1297,36 @@ describe( 'capture: saved markup', () => {
 		);
 
 		expect( summarize( result.intents ) ).toBe(
-			'set_attr x2, edit_text, format_text'
+			'set_attr x2, edit_text x2'
 		);
+		// The placeholder character goes in as plain text. The markup
+		// it stands for is a format step of its own, so that the server
+		// can hold that step alone.
+		expect( result.intents.slice( 2 ) ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'b1',
+					field: 'content',
+					ops: [ { insert: '\uFFFC' } ],
+				},
+			},
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'b1',
+					field: 'content',
+					ops: [
+						{
+							retain: 1,
+							attributes: {
+								'obj|{"html":"<img src=\\"b.png\\"/>"}': true,
+							},
+						},
+					],
+				},
+			},
+		] );
 		expect( getBlock( result.doc, 'b1' )?.attrs._wrapper ).toEqual( {
 			open: '<figure>',
 			close: '</figure>',

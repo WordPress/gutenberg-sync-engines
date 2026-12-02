@@ -57,8 +57,8 @@ export function deriveInverses(
  *
  * Exact inverses where the row plus that document determine one; best
  * effort for merge_blocks (the absorbed block's other fields were dropped
- * by the merge) and format_text (spans are unnormalized); null where no
- * sensible inverse exists (the member is skipped).
+ * by the merge); null where no sensible inverse exists (the member is
+ * skipped).
  *
  * @param entry      The accepted (transformed) intent row.
  * @param docBefore  Document at the row's landing seq (before it applied).
@@ -119,12 +119,16 @@ export function deriveInverse(
 			if ( ! isValidOps( payload.ops ) ) {
 				return null;
 			}
-			// The text the edit removed is read from the document
-			// before it. The edit itself does not carry it.
-			const ops = reverseOps(
-				payload.ops,
-				textBefore( payload.syncId, payload.field )
-			);
+			// The text the edit removed, and the formats it changed, are
+			// read from the document before it. The edit itself does not
+			// carry them.
+			const before = blockBefore( payload.syncId )?.fields?.[
+				payload.field
+			];
+			const ops = reverseOps( payload.ops, {
+				text: before?.text ?? '',
+				formats: before?.formats ?? [],
+			} );
 			if ( 0 === ops.length ) {
 				return null;
 			}
@@ -137,14 +141,6 @@ export function deriveInverse(
 				},
 			};
 		}
-
-		case 'format_text':
-			// Approximate: spans are unnormalized, so toggling off need not
-			// restore pre-existing overlapping spans exactly.
-			return {
-				type: 'format_text',
-				payload: { ...payload, on: ! payload.on },
-			};
 
 		case 'set_attr': {
 			const block = blockBefore( payload.syncId );

@@ -301,14 +301,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 17,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 2,
-              "end": 11,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 9,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -318,14 +325,18 @@
             "authorTabId": "actor-0",
             "baseSeq": 18,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 0,
-              "end": 1,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -335,14 +346,18 @@
             "authorTabId": "actor-0",
             "baseSeq": 18,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 0,
-              "end": 1,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -1193,14 +1208,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 58,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "deeda733d2390ecd94e3a1bb4b8e445b",
               "field": "content",
-              "start": 1,
-              "end": 4,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -1311,14 +1333,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 58,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "425627532ee5e77e7d9a39f1931b71b5",
               "field": "content",
-              "start": 67,
-              "end": 68,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 67
+                },
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -2100,14 +2129,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 17,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 2,
-              "end": 11,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 9,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -2115,14 +2151,18 @@
             "authorTabId": "actor-0",
             "baseSeq": 18,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 0,
-              "end": 1,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -2804,14 +2844,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 58,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "deeda733d2390ecd94e3a1bb4b8e445b",
               "field": "content",
-              "start": 1,
-              "end": 4,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -2922,14 +2969,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 58,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "425627532ee5e77e7d9a39f1931b71b5",
               "field": "content",
-              "start": 67,
-              "end": 68,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 67
+                },
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -3596,14 +3650,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 11,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "ed025601c567fbb5522e53a50ae8dae1",
               "field": "content",
-              "start": 1,
-              "end": 4,
-              "format": "bold",
-              "on": false
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "bold": null
+                  }
+                }
+              ]
             }
           },
           {
@@ -3624,14 +3685,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 11,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "citation",
-              "start": 5,
-              "end": 9,
-              "format": "code",
-              "on": false
+              "ops": [
+                {
+                  "retain": 5
+                },
+                {
+                  "retain": 4,
+                  "attributes": {
+                    "code": null
+                  }
+                }
+              ]
             }
           },
           {
@@ -3802,14 +3870,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 24,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "d2f89263ddbaf9bf739cd38782477202",
               "field": "content",
-              "start": 20,
-              "end": 30,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 20
+                },
+                {
+                  "retain": 10,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -3956,14 +4031,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 28,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "d2f89263ddbaf9bf739cd38782477202",
               "field": "content",
-              "start": 5,
-              "end": 8,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 5
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -4012,14 +4094,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 28,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "33e00fe79b2819bd1950e4245cddcbda",
               "field": "content",
-              "start": 7,
-              "end": 10,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 7
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -4274,14 +4363,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 28,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "d2f89263ddbaf9bf739cd38782477202",
               "field": "content",
-              "start": 5,
-              "end": 8,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 5
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -4330,14 +4426,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 28,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "33e00fe79b2819bd1950e4245cddcbda",
               "field": "content",
-              "start": 7,
-              "end": 10,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 7
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -5118,14 +5221,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 66,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 1,
-              "end": 8,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 7,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -5189,14 +5299,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 43,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "ed025601c567fbb5522e53a50ae8dae1",
               "field": "content",
-              "start": 6,
-              "end": 8,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 6
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
               "reason": "target-deleted",
@@ -5219,7 +5336,7 @@
               ]
             },
             "heldByTab": {
-              "reason": "target-deleted",
+              "reason": "dependent-on-held",
               "clashSeq": 43
             }
           },
@@ -5380,14 +5497,18 @@
             "authorTabId": "actor-1",
             "baseSeq": 66,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "b9d1ce26bc86ff2a39786a9d13d1d5a5",
               "field": "content",
-              "start": 0,
-              "end": 2,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -5629,16 +5750,27 @@
           {
             "intentId": "actor-1#57",
             "authorTabId": "actor-1",
-            "baseSeq": 66,
+            "baseSeq": 60,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "d2f89263ddbaf9bf739cd38782477202",
               "field": "content",
-              "start": 7,
-              "end": 37,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 8
+                },
+                {
+                  "retain": 29,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 43
             }
           },
           {
@@ -6358,7 +6490,7 @@
           },
           "actor-1#34": {
             "status": "held",
-            "reason": "target-deleted"
+            "reason": "dependent-on-held"
           },
           "actor-1#35": {
             "status": "held",
@@ -6439,7 +6571,8 @@
             "status": "applied"
           },
           "actor-1#57": {
-            "status": "applied"
+            "status": "held",
+            "reason": "dependent-on-held"
           },
           "actor-1#58": {
             "status": "held",
@@ -6563,7 +6696,7 @@
           {
             "intentId": "actor-1#34",
             "authorTabId": "actor-1",
-            "reason": "target-deleted"
+            "reason": "dependent-on-held"
           },
           {
             "intentId": "actor-1#35",
@@ -6622,6 +6755,11 @@
           },
           {
             "intentId": "actor-1#55",
+            "authorTabId": "actor-1",
+            "reason": "dependent-on-held"
+          },
+          {
+            "intentId": "actor-1#57",
             "authorTabId": "actor-1",
             "reason": "dependent-on-held"
           },
@@ -6907,14 +7045,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 11,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "ed025601c567fbb5522e53a50ae8dae1",
               "field": "content",
-              "start": 1,
-              "end": 4,
-              "format": "bold",
-              "on": false
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "bold": null
+                  }
+                }
+              ]
             }
           },
           {
@@ -6935,14 +7080,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 11,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "citation",
-              "start": 5,
-              "end": 9,
-              "format": "code",
-              "on": false
+              "ops": [
+                {
+                  "retain": 5
+                },
+                {
+                  "retain": 4,
+                  "attributes": {
+                    "code": null
+                  }
+                }
+              ]
             }
           },
           {
@@ -7075,14 +7227,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 24,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "d2f89263ddbaf9bf739cd38782477202",
               "field": "content",
-              "start": 20,
-              "end": 30,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 20
+                },
+                {
+                  "retain": 10,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -7128,14 +7287,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 28,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "d2f89263ddbaf9bf739cd38782477202",
               "field": "content",
-              "start": 5,
-              "end": 8,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 5
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -7184,14 +7350,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 28,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "33e00fe79b2819bd1950e4245cddcbda",
               "field": "content",
-              "start": 7,
-              "end": 10,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 7
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -7748,14 +7921,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 66,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 1,
-              "end": 8,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 7,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -7847,14 +8027,18 @@
             "authorTabId": "actor-1",
             "baseSeq": 66,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "b9d1ce26bc86ff2a39786a9d13d1d5a5",
               "field": "content",
-              "start": 0,
-              "end": 2,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -7936,21 +8120,6 @@
               "syncId": "b9d1ce26bc86ff2a39786a9d13d1d5a5",
               "key": "align",
               "seenVersion": 1
-            }
-          },
-          {
-            "intentId": "actor-1#57",
-            "authorTabId": "actor-1",
-            "baseSeq": 66,
-            "txnId": null,
-            "type": "format_text",
-            "payload": {
-              "syncId": "d2f89263ddbaf9bf739cd38782477202",
-              "field": "content",
-              "start": 7,
-              "end": 37,
-              "format": "em",
-              "on": true
             }
           },
           {
@@ -8106,11 +8275,6 @@
                       "format": "em"
                     },
                     {
-                      "start": 7,
-                      "end": 32,
-                      "format": "em"
-                    },
-                    {
                       "start": 20,
                       "end": 30,
                       "format": "code"
@@ -8229,6 +8393,11 @@
                   "formats": [
                     {
                       "start": 0,
+                      "end": 1,
+                      "format": "code"
+                    },
+                    {
+                      "start": 7,
                       "end": 8,
                       "format": "code"
                     }
@@ -8544,14 +8713,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 3,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 32,
-              "end": 34,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 32
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -9925,14 +10101,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 39,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "5740f47d865f5b6a277629d551d9d0fb",
               "field": "content",
-              "start": 20,
-              "end": 24,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 20
+                },
+                {
+                  "retain": 4,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -10049,16 +10232,27 @@
           {
             "intentId": "actor-2#19",
             "authorTabId": "actor-2",
-            "baseSeq": 39,
+            "baseSeq": 12,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 33,
-              "end": 36,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 25
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 12
             }
           },
           {
@@ -10177,7 +10371,7 @@
           {
             "intentId": "actor-0#22",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10193,7 +10387,7 @@
           {
             "intentId": "actor-0#23",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -10229,7 +10423,7 @@
           {
             "intentId": "actor-0#25",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": "txn-actor-0-25",
             "type": "edit_text",
             "payload": {
@@ -10248,7 +10442,7 @@
           {
             "intentId": "actor-0#26",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": "txn-actor-0-25",
             "type": "edit_text",
             "payload": {
@@ -10267,7 +10461,7 @@
           {
             "intentId": "actor-0#27",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -10279,7 +10473,7 @@
           {
             "intentId": "actor-0#28",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -10292,7 +10486,7 @@
           {
             "intentId": "actor-0#29",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10311,7 +10505,7 @@
           {
             "intentId": "actor-0#30",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10330,7 +10524,7 @@
           {
             "intentId": "actor-0#31",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10351,7 +10545,7 @@
           {
             "intentId": "actor-0#22",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10367,7 +10561,7 @@
           {
             "intentId": "actor-0#23",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -10403,7 +10597,7 @@
           {
             "intentId": "actor-0#25",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": "txn-actor-0-25",
             "type": "edit_text",
             "payload": {
@@ -10422,7 +10616,7 @@
           {
             "intentId": "actor-0#26",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": "txn-actor-0-25",
             "type": "edit_text",
             "payload": {
@@ -10441,7 +10635,7 @@
           {
             "intentId": "actor-0#27",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -10453,7 +10647,7 @@
           {
             "intentId": "actor-0#28",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -10466,7 +10660,7 @@
           {
             "intentId": "actor-0#29",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10485,7 +10679,7 @@
           {
             "intentId": "actor-0#30",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10504,7 +10698,7 @@
           {
             "intentId": "actor-0#31",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10525,7 +10719,7 @@
           {
             "intentId": "actor-0#32",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -10540,7 +10734,7 @@
           {
             "intentId": "actor-0#33",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -10555,7 +10749,7 @@
           {
             "intentId": "actor-0#34",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10576,24 +10770,31 @@
             "authorTabId": "actor-0",
             "baseSeq": 39,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 2,
-              "end": 7,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-0#36",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -10607,7 +10808,7 @@
           {
             "intentId": "actor-1#14",
             "authorTabId": "actor-1",
-            "baseSeq": 59,
+            "baseSeq": 58,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -10618,7 +10819,7 @@
             },
             "heldByTab": {
               "reason": "attr-conflict",
-              "clashSeq": 59
+              "clashSeq": 58
             }
           },
           {
@@ -10647,7 +10848,7 @@
           {
             "intentId": "actor-1#16",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10689,7 +10890,7 @@
           {
             "intentId": "actor-1#18",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10708,7 +10909,7 @@
           {
             "intentId": "actor-1#19",
             "authorTabId": "actor-1",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10725,13 +10926,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#20",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -10743,7 +10944,7 @@
           {
             "intentId": "actor-1#21",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -10756,7 +10957,7 @@
           {
             "intentId": "actor-1#22",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10792,7 +10993,7 @@
           {
             "intentId": "actor-1#24",
             "authorTabId": "actor-1",
-            "baseSeq": 59,
+            "baseSeq": 58,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -10803,28 +11004,39 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#25",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 58,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "99906d7d2725bb5dc5cce17e83329170",
               "field": "content",
-              "start": 3,
-              "end": 5,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 3
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#26",
             "authorTabId": "actor-1",
-            "baseSeq": 59,
+            "baseSeq": 58,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10841,13 +11053,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#27",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -10862,7 +11074,7 @@
           {
             "intentId": "actor-1#28",
             "authorTabId": "actor-1",
-            "baseSeq": 59,
+            "baseSeq": 58,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10879,13 +11091,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#29",
             "authorTabId": "actor-1",
-            "baseSeq": 59,
+            "baseSeq": 58,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -10899,7 +11111,7 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
@@ -10951,7 +11163,7 @@
           {
             "intentId": "actor-1#32",
             "authorTabId": "actor-1",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": "txn-actor-1-32",
             "type": "edit_text",
             "payload": {
@@ -10968,13 +11180,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#33",
             "authorTabId": "actor-1",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": "txn-actor-1-32",
             "type": "edit_text",
             "payload": {
@@ -10991,13 +11203,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#34",
             "authorTabId": "actor-1",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -11014,7 +11226,7 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
@@ -11060,7 +11272,7 @@
           {
             "intentId": "actor-1#37",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -11075,7 +11287,7 @@
           {
             "intentId": "actor-1#38",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -11091,7 +11303,7 @@
           {
             "intentId": "actor-1#39",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -11148,7 +11360,7 @@
           {
             "intentId": "actor-2#27",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -11190,7 +11402,7 @@
           {
             "intentId": "actor-2#29",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -11203,7 +11415,7 @@
           {
             "intentId": "actor-2#30",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -11215,7 +11427,7 @@
           {
             "intentId": "actor-2#31",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -11251,7 +11463,7 @@
           {
             "intentId": "actor-2#33",
             "authorTabId": "actor-2",
-            "baseSeq": 59,
+            "baseSeq": 58,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -11262,13 +11474,13 @@
             },
             "heldByTab": {
               "reason": "attr-conflict",
-              "clashSeq": 59
+              "clashSeq": 58
             }
           },
           {
             "intentId": "actor-2#34",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -11474,8 +11686,8 @@
             "reason": "dependent-on-held"
           },
           "actor-2#19": {
-            "status": "discarded",
-            "reason": "empty-after-clamp"
+            "status": "held",
+            "reason": "dependent-on-held"
           },
           "actor-2#20": {
             "status": "applied"
@@ -11586,7 +11798,8 @@
             "reason": "dependent-on-held"
           },
           "actor-1#25": {
-            "status": "applied"
+            "status": "held",
+            "reason": "dependent-on-held"
           },
           "actor-1#26": {
             "status": "held",
@@ -11718,6 +11931,11 @@
             "reason": "dependent-on-held"
           },
           {
+            "intentId": "actor-2#19",
+            "authorTabId": "actor-2",
+            "reason": "dependent-on-held"
+          },
+          {
             "intentId": "actor-2#26",
             "authorTabId": "actor-2",
             "reason": "dependent-on-held"
@@ -11759,6 +11977,11 @@
           },
           {
             "intentId": "actor-1#24",
+            "authorTabId": "actor-1",
+            "reason": "dependent-on-held"
+          },
+          {
+            "intentId": "actor-1#25",
             "authorTabId": "actor-1",
             "reason": "dependent-on-held"
           },
@@ -12080,14 +12303,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 3,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 32,
-              "end": 34,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 32
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -12585,14 +12815,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 39,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "5740f47d865f5b6a277629d551d9d0fb",
               "field": "content",
-              "start": 20,
-              "end": 24,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 20
+                },
+                {
+                  "retain": 4,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -12635,21 +12872,6 @@
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "newParentId": null,
               "afterSiblingId": "06cQ7T4HOD6bI2cZ8vR9Hg"
-            }
-          },
-          {
-            "intentId": "actor-2#19",
-            "authorTabId": "actor-2",
-            "baseSeq": 39,
-            "txnId": null,
-            "type": "format_text",
-            "payload": {
-              "syncId": "8shFLQPZBdC4kzSPTv3pNw",
-              "field": "content",
-              "start": 33,
-              "end": 36,
-              "format": "code",
-              "on": true
             }
           },
           {
@@ -12743,7 +12965,7 @@
           {
             "intentId": "actor-0#22",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -12759,7 +12981,7 @@
           {
             "intentId": "actor-0#23",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -12772,7 +12994,7 @@
           {
             "intentId": "actor-0#25",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": "txn-actor-0-25",
             "type": "edit_text",
             "payload": {
@@ -12791,7 +13013,7 @@
           {
             "intentId": "actor-0#26",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": "txn-actor-0-25",
             "type": "edit_text",
             "payload": {
@@ -12810,7 +13032,7 @@
           {
             "intentId": "actor-0#27",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -12822,7 +13044,7 @@
           {
             "intentId": "actor-0#28",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -12835,7 +13057,7 @@
           {
             "intentId": "actor-0#29",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -12854,7 +13076,7 @@
           {
             "intentId": "actor-0#30",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -12873,7 +13095,7 @@
           {
             "intentId": "actor-0#31",
             "authorTabId": "actor-0",
-            "baseSeq": 58,
+            "baseSeq": 57,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -12892,7 +13114,7 @@
           {
             "intentId": "actor-0#32",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -12907,7 +13129,7 @@
           {
             "intentId": "actor-0#33",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -12922,7 +13144,7 @@
           {
             "intentId": "actor-0#34",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -12941,7 +13163,7 @@
           {
             "intentId": "actor-0#36",
             "authorTabId": "actor-0",
-            "baseSeq": 67,
+            "baseSeq": 66,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -12953,7 +13175,7 @@
           {
             "intentId": "actor-1#16",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -12972,7 +13194,7 @@
           {
             "intentId": "actor-1#18",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -12991,7 +13213,7 @@
           {
             "intentId": "actor-1#20",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -13003,7 +13225,7 @@
           {
             "intentId": "actor-1#21",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -13016,7 +13238,7 @@
           {
             "intentId": "actor-1#22",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -13033,24 +13255,9 @@
             }
           },
           {
-            "intentId": "actor-1#25",
-            "authorTabId": "actor-1",
-            "baseSeq": 71,
-            "txnId": null,
-            "type": "format_text",
-            "payload": {
-              "syncId": "99906d7d2725bb5dc5cce17e83329170",
-              "field": "content",
-              "start": 3,
-              "end": 5,
-              "format": "em",
-              "on": true
-            }
-          },
-          {
             "intentId": "actor-1#27",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -13065,7 +13272,7 @@
           {
             "intentId": "actor-1#37",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -13080,7 +13287,7 @@
           {
             "intentId": "actor-1#38",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -13096,7 +13303,7 @@
           {
             "intentId": "actor-1#39",
             "authorTabId": "actor-1",
-            "baseSeq": 71,
+            "baseSeq": 70,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -13108,7 +13315,7 @@
           {
             "intentId": "actor-2#27",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -13127,7 +13334,7 @@
           {
             "intentId": "actor-2#29",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -13140,7 +13347,7 @@
           {
             "intentId": "actor-2#30",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -13152,7 +13359,7 @@
           {
             "intentId": "actor-2#31",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -13171,7 +13378,7 @@
           {
             "intentId": "actor-2#34",
             "authorTabId": "actor-2",
-            "baseSeq": 81,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -13394,13 +13601,7 @@
               "fields": {
                 "content": {
                   "text": "loreme str a😀be",
-                  "formats": [
-                    {
-                      "start": 3,
-                      "end": 5,
-                      "format": "em"
-                    }
-                  ]
+                  "formats": []
                 }
               },
               "syncParent": "aafbec3af1fac5c5bd19858472db9fd0",
@@ -13907,14 +14108,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 0,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 13,
-              "end": 19,
-              "format": "em",
-              "on": false
+              "ops": [
+                {
+                  "retain": 13
+                },
+                {
+                  "retain": 6,
+                  "attributes": {
+                    "em": null
+                  }
+                }
+              ]
             },
             "heldByTab": {
               "reason": "content-replaced",
@@ -13960,20 +14168,24 @@
           {
             "intentId": "actor-0#9",
             "authorTabId": "actor-0",
-            "baseSeq": 11,
+            "baseSeq": 0,
             "txnId": null,
             "type": "edit_text",
             "payload": {
-              "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
+              "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
               "ops": [
                 {
-                  "retain": 48
+                  "retain": 14
                 },
                 {
                   "delete": 5
                 }
               ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 0
             }
           }
         ],
@@ -14027,7 +14239,7 @@
           {
             "intentId": "agent#2",
             "authorTabId": "agent",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -14042,7 +14254,7 @@
           {
             "intentId": "agent#3",
             "authorTabId": "agent",
-            "baseSeq": 15,
+            "baseSeq": 14,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -14057,7 +14269,7 @@
           {
             "intentId": "actor-1#8",
             "authorTabId": "actor-1",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14074,13 +14286,13 @@
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-1#9",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": "txn-actor-1-9",
             "type": "edit_text",
             "payload": {
@@ -14099,7 +14311,7 @@
           {
             "intentId": "actor-1#10",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": "txn-actor-1-9",
             "type": "edit_text",
             "payload": {
@@ -14118,7 +14330,7 @@
           {
             "intentId": "actor-1#11",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14131,7 +14343,7 @@
           {
             "intentId": "actor-1#12",
             "authorTabId": "actor-1",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14148,28 +14360,35 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-1#13",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 12,
-              "end": 14,
-              "format": "em",
-              "on": false
+              "ops": [
+                {
+                  "retain": 12
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": null
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-1#14",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14182,7 +14401,7 @@
           {
             "intentId": "actor-1#15",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14195,7 +14414,7 @@
           {
             "intentId": "actor-1#16",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -14205,7 +14424,7 @@
           {
             "intentId": "actor-1#17",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14221,7 +14440,7 @@
           {
             "intentId": "actor-1#18",
             "authorTabId": "actor-1",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14238,13 +14457,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-1#19",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14259,7 +14478,7 @@
           {
             "intentId": "actor-3#0",
             "authorTabId": "actor-3",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14276,13 +14495,13 @@
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-3#1",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -14307,7 +14526,7 @@
           {
             "intentId": "actor-3#3",
             "authorTabId": "actor-3",
-            "baseSeq": 15,
+            "baseSeq": 14,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14324,13 +14543,13 @@
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 15
+              "clashSeq": 14
             }
           },
           {
             "intentId": "actor-3#4",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": "txn-actor-3-4",
             "type": "edit_text",
             "payload": {
@@ -14347,13 +14566,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#5",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": "txn-actor-3-4",
             "type": "edit_text",
             "payload": {
@@ -14367,13 +14586,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#6",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14386,7 +14605,7 @@
           {
             "intentId": "actor-3#7",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14403,13 +14622,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#8",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14429,13 +14648,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#9",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14452,13 +14671,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#10",
             "authorTabId": "actor-3",
-            "baseSeq": 15,
+            "baseSeq": 14,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14472,13 +14691,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 15
+              "clashSeq": 14
             }
           },
           {
             "intentId": "actor-3#11",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -14493,7 +14712,7 @@
           {
             "intentId": "actor-3#12",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -14503,7 +14722,7 @@
           {
             "intentId": "actor-3#13",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14525,7 +14744,7 @@
           {
             "intentId": "actor-3#14",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -14540,7 +14759,7 @@
           {
             "intentId": "actor-3#15",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14557,13 +14776,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#16",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14576,7 +14795,7 @@
           {
             "intentId": "actor-3#17",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14593,13 +14812,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#18",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -14610,7 +14829,7 @@
           {
             "intentId": "actor-3#19",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14623,7 +14842,7 @@
           {
             "intentId": "actor-3#20",
             "authorTabId": "actor-3",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14640,13 +14859,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#21",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14662,7 +14881,7 @@
           {
             "intentId": "actor-3#22",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -14673,7 +14892,7 @@
           {
             "intentId": "actor-3#23",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14686,7 +14905,7 @@
           {
             "intentId": "actor-3#24",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -14699,7 +14918,7 @@
           {
             "intentId": "actor-3#25",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -14718,7 +14937,7 @@
           {
             "intentId": "actor-3#26",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -14729,7 +14948,7 @@
           {
             "intentId": "actor-3#27",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -14743,7 +14962,7 @@
           {
             "intentId": "agent#4",
             "authorTabId": "agent",
-            "baseSeq": 41,
+            "baseSeq": 40,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -14804,20 +15023,24 @@
           {
             "intentId": "actor-0#12",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 0,
             "txnId": null,
             "type": "edit_text",
             "payload": {
-              "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
+              "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
               "ops": [
                 {
-                  "retain": 72
+                  "retain": 33
                 },
                 {
                   "insert": " café"
                 }
               ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 0
             }
           },
           {
@@ -14869,7 +15092,7 @@
           {
             "intentId": "actor-0#15",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -14907,7 +15130,7 @@
           {
             "intentId": "actor-0#17",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -14964,7 +15187,7 @@
           {
             "intentId": "actor-0#20",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -14994,7 +15217,7 @@
           {
             "intentId": "actor-0#22",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -15009,7 +15232,7 @@
           {
             "intentId": "actor-0#23",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15025,7 +15248,7 @@
           {
             "intentId": "actor-0#24",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -15040,7 +15263,7 @@
           {
             "intentId": "actor-0#25",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -15069,7 +15292,7 @@
           {
             "intentId": "actor-0#27",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "merge_blocks",
             "payload": {
@@ -15147,7 +15370,7 @@
           {
             "intentId": "agent#5",
             "authorTabId": "agent",
-            "baseSeq": 49,
+            "baseSeq": 48,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -15162,24 +15385,24 @@
           {
             "intentId": "actor-2#6",
             "authorTabId": "actor-2",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "split_block",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "offset": 68,
+              "offset": 73,
               "newSyncId": "8eaef8f128a36aef4d882e3bea6fa4d0"
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-2#7",
             "authorTabId": "actor-2",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15196,32 +15419,39 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-2#8",
             "authorTabId": "actor-2",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "citation",
-              "start": 2,
-              "end": 17,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 15,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-2#9",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -15236,7 +15466,7 @@
           {
             "intentId": "actor-2#10",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15252,7 +15482,7 @@
           {
             "intentId": "actor-2#11",
             "authorTabId": "actor-2",
-            "baseSeq": 28,
+            "baseSeq": 27,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15269,13 +15499,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 28
+              "clashSeq": 27
             }
           },
           {
             "intentId": "actor-2#12",
             "authorTabId": "actor-2",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -15285,32 +15515,39 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-2#14",
             "authorTabId": "actor-2",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 21,
-              "end": 49,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 21
+                },
+                {
+                  "retain": 28,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
-              "reason": "content-replaced",
-              "clashSeq": 14
+              "reason": "dependent-on-held",
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-2#15",
             "authorTabId": "actor-2",
-            "baseSeq": 22,
+            "baseSeq": 21,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15329,14 +15566,14 @@
               ]
             },
             "heldByTab": {
-              "reason": "target-deleted",
-              "clashSeq": 22
+              "reason": "dependent-on-held",
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-2#16",
             "authorTabId": "actor-2",
-            "baseSeq": 24,
+            "baseSeq": 23,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -15347,13 +15584,13 @@
             },
             "heldByTab": {
               "reason": "attr-conflict",
-              "clashSeq": 24
+              "clashSeq": 23
             }
           },
           {
             "intentId": "actor-2#17",
             "authorTabId": "actor-2",
-            "baseSeq": 49,
+            "baseSeq": 48,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15373,13 +15610,13 @@
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 49
+              "clashSeq": 48
             }
           },
           {
             "intentId": "actor-2#19",
             "authorTabId": "actor-2",
-            "baseSeq": 15,
+            "baseSeq": 14,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15396,13 +15633,13 @@
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 15
+              "clashSeq": 14
             }
           },
           {
             "intentId": "actor-2#20",
             "authorTabId": "actor-2",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -15413,13 +15650,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 25
+              "clashSeq": 24
             }
           },
           {
             "intentId": "actor-2#21",
             "authorTabId": "actor-2",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15427,7 +15664,7 @@
               "field": "content",
               "ops": [
                 {
-                  "retain": 39
+                  "retain": 42
                 },
                 {
                   "insert": "ipsum"
@@ -15439,13 +15676,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-2#22",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -15458,7 +15695,7 @@
           {
             "intentId": "actor-2#23",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -15473,7 +15710,7 @@
           {
             "intentId": "actor-2#24",
             "authorTabId": "actor-2",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15487,13 +15724,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 14
+              "clashSeq": 13
             }
           },
           {
             "intentId": "actor-2#25",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -15508,7 +15745,7 @@
           {
             "intentId": "agent#6",
             "authorTabId": "agent",
-            "baseSeq": 55,
+            "baseSeq": 54,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -15523,7 +15760,7 @@
           {
             "intentId": "actor-1#20",
             "authorTabId": "actor-1",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": "txn-actor-1-20",
             "type": "edit_text",
             "payload": {
@@ -15542,7 +15779,7 @@
           {
             "intentId": "actor-1#21",
             "authorTabId": "actor-1",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": "txn-actor-1-20",
             "type": "edit_text",
             "payload": {
@@ -15561,7 +15798,7 @@
           {
             "intentId": "actor-1#22",
             "authorTabId": "actor-1",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "merge_blocks",
             "payload": {
@@ -15576,7 +15813,7 @@
           {
             "intentId": "agent#7",
             "authorTabId": "agent",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -15591,7 +15828,7 @@
           {
             "intentId": "actor-1#23",
             "authorTabId": "actor-1",
-            "baseSeq": 57,
+            "baseSeq": 56,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -15604,7 +15841,7 @@
           {
             "intentId": "actor-1#24",
             "authorTabId": "actor-1",
-            "baseSeq": 41,
+            "baseSeq": 40,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15624,32 +15861,39 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 41
+              "clashSeq": 40
             }
           },
           {
             "intentId": "actor-1#25",
             "authorTabId": "actor-1",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
-              "start": 7,
-              "end": 23,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 7
+                },
+                {
+                  "retain": 16,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-1#26",
             "authorTabId": "actor-1",
-            "baseSeq": 57,
+            "baseSeq": 56,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15668,7 +15912,7 @@
           {
             "intentId": "actor-1#27",
             "authorTabId": "actor-1",
-            "baseSeq": 57,
+            "baseSeq": 56,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15689,7 +15933,7 @@
           {
             "intentId": "agent#8",
             "authorTabId": "agent",
-            "baseSeq": 60,
+            "baseSeq": 59,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -15704,7 +15948,7 @@
           {
             "intentId": "agent#9",
             "authorTabId": "agent",
-            "baseSeq": 61,
+            "baseSeq": 60,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -15745,7 +15989,7 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 28
+              "clashSeq": 27
             }
           },
           {
@@ -15768,13 +16012,13 @@
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 15
+              "clashSeq": 14
             }
           },
           {
             "intentId": "actor-0#34",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -15787,7 +16031,7 @@
           {
             "intentId": "actor-0#35",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -15802,7 +16046,7 @@
           {
             "intentId": "actor-0#36",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -15815,7 +16059,7 @@
           {
             "intentId": "actor-0#37",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -15829,7 +16073,7 @@
           {
             "intentId": "actor-1#28",
             "authorTabId": "actor-1",
-            "baseSeq": 66,
+            "baseSeq": 65,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15845,7 +16089,7 @@
           {
             "intentId": "actor-1#29",
             "authorTabId": "actor-1",
-            "baseSeq": 66,
+            "baseSeq": 65,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -15856,16 +16100,20 @@
           {
             "intentId": "actor-1#30",
             "authorTabId": "actor-1",
-            "baseSeq": 66,
+            "baseSeq": 65,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "772489f08981c7fd8863cea2e7324beb",
               "field": "content",
-              "start": 0,
-              "end": 1,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -15873,26 +16121,30 @@
           {
             "intentId": "actor-2#26",
             "authorTabId": "actor-2",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
-              "start": 0,
-              "end": 11,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 11,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 56
+              "clashSeq": 55
             }
           },
           {
             "intentId": "actor-2#27",
             "authorTabId": "actor-2",
-            "baseSeq": 69,
+            "baseSeq": 68,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15911,7 +16163,7 @@
           {
             "intentId": "actor-2#28",
             "authorTabId": "actor-2",
-            "baseSeq": 69,
+            "baseSeq": 68,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -15930,7 +16182,7 @@
           {
             "intentId": "actor-2#29",
             "authorTabId": "actor-2",
-            "baseSeq": 69,
+            "baseSeq": 68,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -15947,7 +16199,7 @@
           {
             "intentId": "actor-3#28",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -15976,13 +16228,13 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 22
+              "clashSeq": 21
             }
           },
           {
             "intentId": "actor-3#30",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -16001,7 +16253,7 @@
           {
             "intentId": "actor-3#31",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -16020,7 +16272,7 @@
           {
             "intentId": "actor-3#32",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -16033,7 +16285,7 @@
           {
             "intentId": "actor-3#33",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -16044,7 +16296,7 @@
           {
             "intentId": "actor-3#34",
             "authorTabId": "actor-3",
-            "baseSeq": 57,
+            "baseSeq": 56,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -16055,13 +16307,13 @@
             },
             "heldByTab": {
               "reason": "attr-conflict",
-              "clashSeq": 57
+              "clashSeq": 56
             }
           },
           {
             "intentId": "actor-3#35",
             "authorTabId": "actor-3",
-            "baseSeq": 49,
+            "baseSeq": 48,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -16078,13 +16330,13 @@
             },
             "heldByTab": {
               "reason": "content-replaced",
-              "clashSeq": 49
+              "clashSeq": 48
             }
           },
           {
             "intentId": "actor-3#36",
             "authorTabId": "actor-3",
-            "baseSeq": 49,
+            "baseSeq": 48,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -16104,7 +16356,7 @@
             },
             "heldByTab": {
               "reason": "dependent-on-held",
-              "clashSeq": 49
+              "clashSeq": 48
             }
           }
         ]
@@ -16199,7 +16451,8 @@
             "reason": "attr-conflict"
           },
           "actor-0#9": {
-            "status": "applied"
+            "status": "held",
+            "reason": "dependent-on-held"
           },
           "agent#2": {
             "status": "applied"
@@ -16355,7 +16608,7 @@
           },
           "actor-0#12": {
             "status": "held",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           "actor-0#13": {
             "status": "held",
@@ -16453,11 +16706,11 @@
           },
           "actor-2#14": {
             "status": "held",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           "actor-2#15": {
             "status": "held",
-            "reason": "target-deleted"
+            "reason": "dependent-on-held"
           },
           "actor-2#16": {
             "status": "held",
@@ -16673,6 +16926,11 @@
             "reason": "attr-conflict"
           },
           {
+            "intentId": "actor-0#9",
+            "authorTabId": "actor-0",
+            "reason": "dependent-on-held"
+          },
+          {
             "intentId": "actor-1#8",
             "authorTabId": "actor-1",
             "reason": "content-replaced"
@@ -16760,7 +17018,7 @@
           {
             "intentId": "actor-0#12",
             "authorTabId": "actor-0",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           {
             "intentId": "actor-0#13",
@@ -16845,12 +17103,12 @@
           {
             "intentId": "actor-2#14",
             "authorTabId": "actor-2",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           {
             "intentId": "actor-2#15",
             "authorTabId": "actor-2",
-            "reason": "target-deleted"
+            "reason": "dependent-on-held"
           },
           {
             "intentId": "actor-2#16",
@@ -17152,28 +17410,9 @@
             }
           },
           {
-            "intentId": "actor-0#9",
-            "authorTabId": "actor-0",
-            "baseSeq": 11,
-            "txnId": null,
-            "type": "edit_text",
-            "payload": {
-              "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
-              "field": "content",
-              "ops": [
-                {
-                  "retain": 48
-                },
-                {
-                  "delete": 5
-                }
-              ]
-            }
-          },
-          {
             "intentId": "agent#2",
             "authorTabId": "agent",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17186,7 +17425,7 @@
           {
             "intentId": "agent#3",
             "authorTabId": "agent",
-            "baseSeq": 15,
+            "baseSeq": 14,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17199,7 +17438,7 @@
           {
             "intentId": "actor-1#9",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": "txn-actor-1-9",
             "type": "edit_text",
             "payload": {
@@ -17218,7 +17457,7 @@
           {
             "intentId": "actor-1#10",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": "txn-actor-1-9",
             "type": "edit_text",
             "payload": {
@@ -17237,7 +17476,7 @@
           {
             "intentId": "actor-1#11",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17250,22 +17489,29 @@
           {
             "intentId": "actor-1#13",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 12,
-              "end": 14,
-              "format": "em",
-              "on": false
+              "ops": [
+                {
+                  "retain": 12
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": null
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-1#14",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17278,7 +17524,7 @@
           {
             "intentId": "actor-1#15",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17291,7 +17537,7 @@
           {
             "intentId": "actor-1#16",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -17301,7 +17547,7 @@
           {
             "intentId": "actor-1#17",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17317,7 +17563,7 @@
           {
             "intentId": "actor-1#19",
             "authorTabId": "actor-1",
-            "baseSeq": 16,
+            "baseSeq": 15,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17330,7 +17576,7 @@
           {
             "intentId": "actor-3#1",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -17340,7 +17586,7 @@
           {
             "intentId": "actor-3#6",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17353,7 +17599,7 @@
           {
             "intentId": "actor-3#11",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17368,7 +17614,7 @@
           {
             "intentId": "actor-3#12",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -17378,7 +17624,7 @@
           {
             "intentId": "actor-3#13",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17400,7 +17646,7 @@
           {
             "intentId": "actor-3#14",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17415,7 +17661,7 @@
           {
             "intentId": "actor-3#16",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17428,7 +17674,7 @@
           {
             "intentId": "actor-3#18",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -17439,7 +17685,7 @@
           {
             "intentId": "actor-3#19",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17452,7 +17698,7 @@
           {
             "intentId": "actor-3#21",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17468,7 +17714,7 @@
           {
             "intentId": "actor-3#22",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -17479,7 +17725,7 @@
           {
             "intentId": "actor-3#23",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17492,7 +17738,7 @@
           {
             "intentId": "actor-3#24",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -17505,7 +17751,7 @@
           {
             "intentId": "actor-3#25",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17524,7 +17770,7 @@
           {
             "intentId": "actor-3#26",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -17535,7 +17781,7 @@
           {
             "intentId": "actor-3#27",
             "authorTabId": "actor-3",
-            "baseSeq": 25,
+            "baseSeq": 24,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -17547,7 +17793,7 @@
           {
             "intentId": "agent#4",
             "authorTabId": "agent",
-            "baseSeq": 41,
+            "baseSeq": 40,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17560,7 +17806,7 @@
           {
             "intentId": "actor-0#15",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17575,7 +17821,7 @@
           {
             "intentId": "actor-0#20",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17588,7 +17834,7 @@
           {
             "intentId": "actor-0#22",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17603,7 +17849,7 @@
           {
             "intentId": "actor-0#23",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17619,7 +17865,7 @@
           {
             "intentId": "actor-0#24",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17634,7 +17880,7 @@
           {
             "intentId": "actor-0#25",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -17646,7 +17892,7 @@
           {
             "intentId": "actor-0#27",
             "authorTabId": "actor-0",
-            "baseSeq": 14,
+            "baseSeq": 13,
             "txnId": null,
             "type": "merge_blocks",
             "payload": {
@@ -17659,7 +17905,7 @@
           {
             "intentId": "agent#5",
             "authorTabId": "agent",
-            "baseSeq": 49,
+            "baseSeq": 48,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17672,7 +17918,7 @@
           {
             "intentId": "actor-2#9",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17687,7 +17933,7 @@
           {
             "intentId": "actor-2#10",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17703,7 +17949,7 @@
           {
             "intentId": "actor-2#22",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17716,7 +17962,7 @@
           {
             "intentId": "actor-2#23",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17731,7 +17977,7 @@
           {
             "intentId": "actor-2#25",
             "authorTabId": "actor-2",
-            "baseSeq": 50,
+            "baseSeq": 49,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17744,7 +17990,7 @@
           {
             "intentId": "agent#6",
             "authorTabId": "agent",
-            "baseSeq": 55,
+            "baseSeq": 54,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17757,7 +18003,7 @@
           {
             "intentId": "agent#7",
             "authorTabId": "agent",
-            "baseSeq": 56,
+            "baseSeq": 55,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17770,7 +18016,7 @@
           {
             "intentId": "actor-1#23",
             "authorTabId": "actor-1",
-            "baseSeq": 57,
+            "baseSeq": 56,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17783,7 +18029,7 @@
           {
             "intentId": "actor-1#26",
             "authorTabId": "actor-1",
-            "baseSeq": 57,
+            "baseSeq": 56,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17802,7 +18048,7 @@
           {
             "intentId": "actor-1#27",
             "authorTabId": "actor-1",
-            "baseSeq": 57,
+            "baseSeq": 56,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17821,7 +18067,7 @@
           {
             "intentId": "agent#8",
             "authorTabId": "agent",
-            "baseSeq": 60,
+            "baseSeq": 59,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17834,7 +18080,7 @@
           {
             "intentId": "agent#9",
             "authorTabId": "agent",
-            "baseSeq": 61,
+            "baseSeq": 60,
             "txnId": null,
             "type": "set_text",
             "payload": {
@@ -17847,7 +18093,7 @@
           {
             "intentId": "actor-0#34",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17860,7 +18106,7 @@
           {
             "intentId": "actor-0#35",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17875,7 +18121,7 @@
           {
             "intentId": "actor-0#36",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -17888,7 +18134,7 @@
           {
             "intentId": "actor-0#37",
             "authorTabId": "actor-0",
-            "baseSeq": 62,
+            "baseSeq": 61,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -17900,7 +18146,7 @@
           {
             "intentId": "actor-1#28",
             "authorTabId": "actor-1",
-            "baseSeq": 66,
+            "baseSeq": 65,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17916,7 +18162,7 @@
           {
             "intentId": "actor-1#29",
             "authorTabId": "actor-1",
-            "baseSeq": 66,
+            "baseSeq": 65,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -17927,22 +18173,26 @@
           {
             "intentId": "actor-1#30",
             "authorTabId": "actor-1",
-            "baseSeq": 66,
+            "baseSeq": 65,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "772489f08981c7fd8863cea2e7324beb",
               "field": "content",
-              "start": 0,
-              "end": 1,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-2#27",
             "authorTabId": "actor-2",
-            "baseSeq": 69,
+            "baseSeq": 68,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17961,7 +18211,7 @@
           {
             "intentId": "actor-2#28",
             "authorTabId": "actor-2",
-            "baseSeq": 69,
+            "baseSeq": 68,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -17980,7 +18230,7 @@
           {
             "intentId": "actor-2#29",
             "authorTabId": "actor-2",
-            "baseSeq": 69,
+            "baseSeq": 68,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -17995,7 +18245,7 @@
           {
             "intentId": "actor-3#28",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -18007,7 +18257,7 @@
           {
             "intentId": "actor-3#30",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -18026,7 +18276,7 @@
           {
             "intentId": "actor-3#31",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -18045,7 +18295,7 @@
           {
             "intentId": "actor-3#32",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -18058,7 +18308,7 @@
           {
             "intentId": "actor-3#33",
             "authorTabId": "actor-3",
-            "baseSeq": 72,
+            "baseSeq": 71,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -18329,14 +18579,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 2,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 24,
-              "end": 25,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 24
+                },
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -18380,14 +18637,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 3,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 27,
-              "end": 28,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 27
+                },
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -19381,14 +19645,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 3,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 27,
-              "end": 28,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 27
+                },
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -19663,14 +19934,18 @@
             "authorTabId": "actor-2",
             "baseSeq": 51,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 0,
-              "end": 23,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 23,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -19743,14 +20018,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 51,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 21,
-              "end": 41,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 21
+                },
+                {
+                  "retain": 20,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -20165,14 +20447,21 @@
             "authorTabId": "actor-1",
             "baseSeq": 2,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 24,
-              "end": 25,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 24
+                },
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -20193,14 +20482,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 3,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 27,
-              "end": 28,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 27
+                },
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -20967,14 +21263,18 @@
             "authorTabId": "actor-2",
             "baseSeq": 51,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 0,
-              "end": 23,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 23,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -21047,14 +21347,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 51,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 21,
-              "end": 41,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 21
+                },
+                {
+                  "retain": 20,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -22106,31 +22413,49 @@
             "authorTabId": "actor-4",
             "baseSeq": 29,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "4f4582bd0ec7de816044b786903fa87b",
               "field": "content",
-              "start": 3,
-              "end": 5,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 3
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             },
             "payloadParts": [
               {
                 "syncId": "4f4582bd0ec7de816044b786903fa87b",
                 "field": "content",
-                "start": 3,
-                "end": 4,
-                "format": "em",
-                "on": true
+                "ops": [
+                  {
+                    "retain": 3
+                  },
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "em": true
+                    }
+                  }
+                ]
               },
               {
                 "syncId": "c1921fc66c3869da5073a495c7fdf243",
                 "field": "content",
-                "start": 0,
-                "end": 1,
-                "format": "em",
-                "on": true
+                "ops": [
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "em": true
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -22842,31 +23167,49 @@
             "authorTabId": "actor-4",
             "baseSeq": 29,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "4f4582bd0ec7de816044b786903fa87b",
               "field": "content",
-              "start": 3,
-              "end": 5,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 3
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             },
             "payloadParts": [
               {
                 "syncId": "4f4582bd0ec7de816044b786903fa87b",
                 "field": "content",
-                "start": 3,
-                "end": 4,
-                "format": "em",
-                "on": true
+                "ops": [
+                  {
+                    "retain": 3
+                  },
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "em": true
+                    }
+                  }
+                ]
               },
               {
                 "syncId": "c1921fc66c3869da5073a495c7fdf243",
                 "field": "content",
-                "start": 0,
-                "end": 1,
-                "format": "em",
-                "on": true
+                "ops": [
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "em": true
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -23374,16 +23717,27 @@
           {
             "intentId": "actor-0#20",
             "authorTabId": "actor-0",
-            "baseSeq": 77,
+            "baseSeq": 0,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 12,
-              "end": 34,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 11
+                },
+                {
+                  "retain": 14,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 6
             }
           },
           {
@@ -23492,7 +23846,7 @@
           {
             "intentId": "actor-1#22",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -23505,7 +23859,7 @@
           {
             "intentId": "actor-1#23",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -23518,7 +23872,7 @@
           {
             "intentId": "actor-1#24",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -23530,7 +23884,7 @@
           {
             "intentId": "actor-1#25",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -23543,7 +23897,7 @@
           {
             "intentId": "actor-2#20",
             "authorTabId": "actor-2",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -23562,7 +23916,7 @@
           {
             "intentId": "actor-2#21",
             "authorTabId": "actor-2",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -23575,7 +23929,7 @@
           {
             "intentId": "actor-3#13",
             "authorTabId": "actor-3",
-            "baseSeq": 88,
+            "baseSeq": 87,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -23597,7 +23951,7 @@
           {
             "intentId": "actor-3#14",
             "authorTabId": "actor-3",
-            "baseSeq": 88,
+            "baseSeq": 87,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -23770,7 +24124,7 @@
           {
             "intentId": "actor-4#23",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -23785,7 +24139,7 @@
           {
             "intentId": "actor-4#24",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -23797,7 +24151,7 @@
           {
             "intentId": "actor-4#25",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -23858,7 +24212,7 @@
           {
             "intentId": "actor-4#28",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -23915,7 +24269,7 @@
           {
             "intentId": "actor-4#31",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -23951,7 +24305,7 @@
           {
             "intentId": "actor-4#33",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -23987,7 +24341,7 @@
           {
             "intentId": "actor-4#35",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -24320,7 +24674,8 @@
             "status": "applied"
           },
           "actor-0#20": {
-            "status": "applied"
+            "status": "held",
+            "reason": "dependent-on-held"
           },
           "actor-0#21": {
             "status": "applied"
@@ -24545,6 +24900,11 @@
             "intentId": "actor-1#10",
             "authorTabId": "actor-1",
             "reason": "target-deleted"
+          },
+          {
+            "intentId": "actor-0#20",
+            "authorTabId": "actor-0",
+            "reason": "dependent-on-held"
           },
           {
             "intentId": "actor-0#23",
@@ -25195,31 +25555,49 @@
             "authorTabId": "actor-4",
             "baseSeq": 29,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "4f4582bd0ec7de816044b786903fa87b",
               "field": "content",
-              "start": 3,
-              "end": 5,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 3
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             },
             "payloadParts": [
               {
                 "syncId": "4f4582bd0ec7de816044b786903fa87b",
                 "field": "content",
-                "start": 3,
-                "end": 4,
-                "format": "em",
-                "on": true
+                "ops": [
+                  {
+                    "retain": 3
+                  },
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "em": true
+                    }
+                  }
+                ]
               },
               {
                 "syncId": "c1921fc66c3869da5073a495c7fdf243",
                 "field": "content",
-                "start": 0,
-                "end": 1,
-                "format": "em",
-                "on": true
+                "ops": [
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "em": true
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -25805,21 +26183,6 @@
             }
           },
           {
-            "intentId": "actor-0#20",
-            "authorTabId": "actor-0",
-            "baseSeq": 77,
-            "txnId": null,
-            "type": "format_text",
-            "payload": {
-              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
-              "field": "content",
-              "start": 12,
-              "end": 34,
-              "format": "bold",
-              "on": true
-            }
-          },
-          {
             "intentId": "actor-0#21",
             "authorTabId": "actor-0",
             "baseSeq": 77,
@@ -25880,7 +26243,7 @@
           {
             "intentId": "actor-1#22",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -25893,7 +26256,7 @@
           {
             "intentId": "actor-1#23",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -25906,7 +26269,7 @@
           {
             "intentId": "actor-1#24",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -25918,7 +26281,7 @@
           {
             "intentId": "actor-1#25",
             "authorTabId": "actor-1",
-            "baseSeq": 82,
+            "baseSeq": 81,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -25929,7 +26292,7 @@
           {
             "intentId": "actor-2#20",
             "authorTabId": "actor-2",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -25948,7 +26311,7 @@
           {
             "intentId": "actor-2#21",
             "authorTabId": "actor-2",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -25959,7 +26322,7 @@
           {
             "intentId": "actor-3#13",
             "authorTabId": "actor-3",
-            "baseSeq": 88,
+            "baseSeq": 87,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -25981,7 +26344,7 @@
           {
             "intentId": "actor-3#14",
             "authorTabId": "actor-3",
-            "baseSeq": 88,
+            "baseSeq": 87,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -26000,7 +26363,7 @@
           {
             "intentId": "actor-4#23",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -26015,7 +26378,7 @@
           {
             "intentId": "actor-4#24",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -26027,7 +26390,7 @@
           {
             "intentId": "actor-4#25",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "remove_attr",
             "payload": {
@@ -26039,7 +26402,7 @@
           {
             "intentId": "actor-4#28",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -26050,7 +26413,7 @@
           {
             "intentId": "actor-4#31",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -26063,7 +26426,7 @@
           {
             "intentId": "actor-4#33",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -26076,7 +26439,7 @@
           {
             "intentId": "actor-4#35",
             "authorTabId": "actor-4",
-            "baseSeq": 90,
+            "baseSeq": 89,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -26303,13 +26666,7 @@
               "fields": {
                 "content": {
                   "text": "It w dolor loremaa café and storm a😀by nht.",
-                  "formats": [
-                    {
-                      "start": 18,
-                      "end": 40,
-                      "format": "bold"
-                    }
-                  ]
+                  "formats": []
                 }
               },
               "syncParent": null,
@@ -26632,14 +26989,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 13,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 9,
-              "end": 23,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 9
+                },
+                {
+                  "retain": 14,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -26812,14 +27176,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 20,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 9,
-              "end": 15,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 9
+                },
+                {
+                  "retain": 6,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -26980,16 +27351,27 @@
           {
             "intentId": "actor-1#4",
             "authorTabId": "actor-1",
-            "baseSeq": 24,
+            "baseSeq": 20,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 25,
-              "end": 30,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 25
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 4
             }
           },
           {
@@ -27752,16 +28134,27 @@
           {
             "intentId": "actor-1#4",
             "authorTabId": "actor-1",
-            "baseSeq": 24,
+            "baseSeq": 20,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 25,
-              "end": 30,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 25
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
+            },
+            "heldByTab": {
+              "reason": "dependent-on-held",
+              "clashSeq": 4
             }
           },
           {
@@ -28563,14 +28956,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 41,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "82cd770ae5fb5dd8f8403c18e55fbc6a",
               "field": "content",
-              "start": 2,
-              "end": 4,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -28691,14 +29091,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 51,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "fba69ae854b01670d94543a914616a78",
               "field": "content",
-              "start": 2,
-              "end": 5,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -29150,14 +29557,18 @@
             "authorTabId": "actor-2",
             "baseSeq": 36,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "6dace521aa0895150372f947b0c2a919",
               "field": "content",
-              "start": 0,
-              "end": 3,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
               "reason": "dependent-on-held",
@@ -29326,7 +29737,7 @@
           },
           "actor-1#4": {
             "status": "held",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           "actor-1#5": {
             "status": "applied"
@@ -29642,7 +30053,7 @@
           {
             "intentId": "actor-1#4",
             "authorTabId": "actor-1",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           {
             "intentId": "actor-1#6",
@@ -30046,14 +30457,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 13,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 9,
-              "end": 23,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 9
+                },
+                {
+                  "retain": 14,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -30196,14 +30614,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 20,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
-              "start": 9,
-              "end": 15,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 9
+                },
+                {
+                  "retain": 6,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -30563,14 +30988,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 41,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "82cd770ae5fb5dd8f8403c18e55fbc6a",
               "field": "content",
-              "start": 2,
-              "end": 4,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -30643,14 +31075,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 51,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "fba69ae854b01670d94543a914616a78",
               "field": "content",
-              "start": 2,
-              "end": 5,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 3,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -31123,14 +31562,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 0,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
-              "start": 29,
-              "end": 31,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 29
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -31366,14 +31812,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 7,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 16,
-              "end": 24,
-              "format": "code",
-              "on": false
+              "ops": [
+                {
+                  "retain": 16
+                },
+                {
+                  "retain": 8,
+                  "attributes": {
+                    "code": null
+                  }
+                }
+              ]
             }
           }
         ],
@@ -31515,14 +31968,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 18,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 18,
-              "end": 20,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 18
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           }
         ],
@@ -32615,14 +33075,21 @@
             "authorTabId": "actor-3",
             "baseSeq": 7,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 11,
-              "end": 18,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 11
+                },
+                {
+                  "retain": 7,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -33188,14 +33655,21 @@
             "authorTabId": "actor-3",
             "baseSeq": 7,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 11,
-              "end": 18,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 11
+                },
+                {
+                  "retain": 7,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -33590,7 +34064,7 @@
           {
             "intentId": "actor-0#28",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -33606,7 +34080,7 @@
           {
             "intentId": "actor-0#29",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -33618,52 +34092,73 @@
           {
             "intentId": "actor-0#30",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 5,
-              "end": 15,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 5
+                },
+                {
+                  "retain": 10,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-0#31",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 16,
-              "end": 47,
-              "format": "code",
-              "on": false
+              "ops": [
+                {
+                  "retain": 16
+                },
+                {
+                  "retain": 31,
+                  "attributes": {
+                    "code": null
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-0#32",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "b3a08fe699106fe692ef194926aa53a2",
               "field": "content",
-              "start": 2,
-              "end": 8,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 6,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-0#33",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -33674,7 +34169,7 @@
           {
             "intentId": "actor-0#34",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -33684,7 +34179,7 @@
           {
             "intentId": "actor-0#35",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -33695,7 +34190,7 @@
           {
             "intentId": "actor-0#36",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -33714,7 +34209,7 @@
           {
             "intentId": "actor-0#37",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -33733,7 +34228,7 @@
           {
             "intentId": "actor-0#38",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -33746,7 +34241,7 @@
           {
             "intentId": "actor-0#39",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -33758,7 +34253,7 @@
           {
             "intentId": "actor-0#40",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -33775,7 +34270,7 @@
           {
             "intentId": "actor-1#36",
             "authorTabId": "actor-1",
-            "baseSeq": 99,
+            "baseSeq": 98,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -33796,7 +34291,7 @@
           {
             "intentId": "actor-2#21",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": "txn-actor-2-21",
             "type": "edit_text",
             "payload": {
@@ -33812,7 +34307,7 @@
           {
             "intentId": "actor-2#22",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": "txn-actor-2-21",
             "type": "edit_text",
             "payload": {
@@ -33831,22 +34326,29 @@
           {
             "intentId": "actor-2#23",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 14,
-              "end": 16,
-              "format": "em",
-              "on": false
+              "ops": [
+                {
+                  "retain": 14
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": null
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-2#24",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -33858,7 +34360,7 @@
           {
             "intentId": "actor-2#25",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "set_property",
             "payload": {
@@ -33870,7 +34372,7 @@
           {
             "intentId": "actor-2#26",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -33886,7 +34388,7 @@
           {
             "intentId": "actor-2#27",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -33905,7 +34407,7 @@
           {
             "intentId": "actor-2#28",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -33918,16 +34420,20 @@
           {
             "intentId": "actor-2#29",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "content",
-              "start": 0,
-              "end": 1,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -33951,7 +34457,7 @@
           {
             "intentId": "actor-2#31",
             "authorTabId": "actor-2",
-            "baseSeq": 109,
+            "baseSeq": 108,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -33970,7 +34476,7 @@
           {
             "intentId": "actor-2#32",
             "authorTabId": "actor-2",
-            "baseSeq": 92,
+            "baseSeq": 91,
             "txnId": "txn-actor-2-32",
             "type": "edit_text",
             "payload": {
@@ -33984,13 +34490,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 92
+              "clashSeq": 91
             }
           },
           {
             "intentId": "actor-2#33",
             "authorTabId": "actor-2",
-            "baseSeq": 92,
+            "baseSeq": 91,
             "txnId": "txn-actor-2-32",
             "type": "edit_text",
             "payload": {
@@ -34007,13 +34513,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 92
+              "clashSeq": 91
             }
           },
           {
             "intentId": "actor-2#34",
             "authorTabId": "actor-2",
-            "baseSeq": 109,
+            "baseSeq": 108,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -34361,14 +34867,21 @@
             "authorTabId": "actor-3",
             "baseSeq": 7,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 11,
-              "end": 18,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 11
+                },
+                {
+                  "retain": 7,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -34607,7 +35120,7 @@
           {
             "intentId": "actor-3#38",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -34622,7 +35135,7 @@
           {
             "intentId": "actor-3#39",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -34633,7 +35146,7 @@
           {
             "intentId": "actor-3#40",
             "authorTabId": "actor-3",
-            "baseSeq": 92,
+            "baseSeq": 91,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -34650,13 +35163,13 @@
             },
             "heldByTab": {
               "reason": "target-deleted",
-              "clashSeq": 92
+              "clashSeq": 91
             }
           },
           {
             "intentId": "actor-3#41",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -34667,7 +35180,7 @@
           {
             "intentId": "actor-3#42",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -35005,7 +35518,8 @@
             "reason": "dependent-on-held"
           },
           "actor-3#22": {
-            "status": "applied"
+            "status": "held",
+            "reason": "dependent-on-held"
           },
           "actor-3#23": {
             "status": "held",
@@ -35332,6 +35846,11 @@
             "reason": "dependent-on-held"
           },
           {
+            "intentId": "actor-3#22",
+            "authorTabId": "actor-3",
+            "reason": "dependent-on-held"
+          },
+          {
             "intentId": "actor-3#23",
             "authorTabId": "actor-3",
             "reason": "dependent-on-held"
@@ -35412,14 +35931,21 @@
             "authorTabId": "actor-0",
             "baseSeq": 0,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
-              "start": 29,
-              "end": 31,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 29
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -35653,14 +36179,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 7,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 16,
-              "end": 24,
-              "format": "code",
-              "on": false
+              "ops": [
+                {
+                  "retain": 16
+                },
+                {
+                  "retain": 8,
+                  "attributes": {
+                    "code": null
+                  }
+                }
+              ]
             }
           },
           {
@@ -35784,14 +36317,21 @@
             "authorTabId": "actor-2",
             "baseSeq": 18,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 18,
-              "end": 20,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 18
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
@@ -36399,21 +36939,6 @@
             }
           },
           {
-            "intentId": "actor-3#22",
-            "authorTabId": "actor-3",
-            "baseSeq": 7,
-            "txnId": null,
-            "type": "format_text",
-            "payload": {
-              "syncId": "b3a08fe699106fe692ef194926aa53a2",
-              "field": "content",
-              "start": 2,
-              "end": 8,
-              "format": "bold",
-              "on": true
-            }
-          },
-          {
             "intentId": "actor-3#24",
             "authorTabId": "actor-3",
             "baseSeq": 7,
@@ -36680,7 +37205,7 @@
           {
             "intentId": "actor-0#28",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -36696,7 +37221,7 @@
           {
             "intentId": "actor-0#29",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -36708,52 +37233,73 @@
           {
             "intentId": "actor-0#30",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 5,
-              "end": 15,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 5
+                },
+                {
+                  "retain": 10,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-0#31",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
-              "start": 16,
-              "end": 47,
-              "format": "code",
-              "on": false
+              "ops": [
+                {
+                  "retain": 16
+                },
+                {
+                  "retain": 31,
+                  "attributes": {
+                    "code": null
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-0#32",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "b3a08fe699106fe692ef194926aa53a2",
               "field": "content",
-              "start": 2,
-              "end": 8,
-              "format": "code",
-              "on": true
+              "ops": [
+                {
+                  "retain": 2
+                },
+                {
+                  "retain": 6,
+                  "attributes": {
+                    "code": true
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-0#33",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -36764,7 +37310,7 @@
           {
             "intentId": "actor-0#34",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "remove_block",
             "payload": {
@@ -36774,7 +37320,7 @@
           {
             "intentId": "actor-0#35",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -36785,7 +37331,7 @@
           {
             "intentId": "actor-0#36",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -36804,7 +37350,7 @@
           {
             "intentId": "actor-0#37",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -36823,7 +37369,7 @@
           {
             "intentId": "actor-0#38",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "set_attr",
             "payload": {
@@ -36836,7 +37382,7 @@
           {
             "intentId": "actor-0#39",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -36848,7 +37394,7 @@
           {
             "intentId": "actor-0#40",
             "authorTabId": "actor-0",
-            "baseSeq": 86,
+            "baseSeq": 85,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -36863,7 +37409,7 @@
           {
             "intentId": "actor-1#36",
             "authorTabId": "actor-1",
-            "baseSeq": 99,
+            "baseSeq": 98,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -36882,7 +37428,7 @@
           {
             "intentId": "actor-2#21",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": "txn-actor-2-21",
             "type": "edit_text",
             "payload": {
@@ -36898,7 +37444,7 @@
           {
             "intentId": "actor-2#22",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": "txn-actor-2-21",
             "type": "edit_text",
             "payload": {
@@ -36917,22 +37463,29 @@
           {
             "intentId": "actor-2#23",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
-              "start": 17,
-              "end": 19,
-              "format": "em",
-              "on": false
+              "ops": [
+                {
+                  "retain": 17
+                },
+                {
+                  "retain": 2,
+                  "attributes": {
+                    "em": null
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-2#24",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "move_block",
             "payload": {
@@ -36944,7 +37497,7 @@
           {
             "intentId": "actor-2#25",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "set_property",
             "payload": {
@@ -36956,7 +37509,7 @@
           {
             "intentId": "actor-2#26",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -36975,7 +37528,7 @@
           {
             "intentId": "actor-2#27",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -36994,7 +37547,7 @@
           {
             "intentId": "actor-2#28",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
             "type": "split_block",
             "payload": {
@@ -37007,22 +37560,26 @@
           {
             "intentId": "actor-2#29",
             "authorTabId": "actor-2",
-            "baseSeq": 80,
+            "baseSeq": 79,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "content",
-              "start": 0,
-              "end": 1,
-              "format": "em",
-              "on": true
+              "ops": [
+                {
+                  "retain": 1,
+                  "attributes": {
+                    "em": true
+                  }
+                }
+              ]
             }
           },
           {
             "intentId": "actor-2#31",
             "authorTabId": "actor-2",
-            "baseSeq": 109,
+            "baseSeq": 108,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -37041,7 +37598,7 @@
           {
             "intentId": "actor-2#34",
             "authorTabId": "actor-2",
-            "baseSeq": 109,
+            "baseSeq": 108,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -37060,7 +37617,7 @@
           {
             "intentId": "actor-3#38",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "insert_block",
             "payload": {
@@ -37075,7 +37632,7 @@
           {
             "intentId": "actor-3#39",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -37086,7 +37643,7 @@
           {
             "intentId": "actor-3#41",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "transform_block",
             "payload": {
@@ -37097,7 +37654,7 @@
           {
             "intentId": "actor-3#42",
             "authorTabId": "actor-3",
-            "baseSeq": 111,
+            "baseSeq": 110,
             "txnId": null,
             "type": "edit_text",
             "payload": {
@@ -37416,11 +37973,6 @@
                 "content": {
                   "text": "pt up the dolore.",
                   "formats": [
-                    {
-                      "start": 2,
-                      "end": 8,
-                      "format": "bold"
-                    },
                     {
                       "start": 2,
                       "end": 8,
@@ -38278,17 +38830,24 @@
             "authorTabId": "actor-1",
             "baseSeq": 11,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 21,
-              "end": 25,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 21
+                },
+                {
+                  "retain": 4,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
-              "reason": "content-replaced",
+              "reason": "dependent-on-held",
               "clashSeq": 11
             }
           },
@@ -39052,17 +39611,24 @@
             "authorTabId": "actor-1",
             "baseSeq": 11,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
-              "start": 21,
-              "end": 25,
-              "format": "bold",
-              "on": true
+              "ops": [
+                {
+                  "retain": 21
+                },
+                {
+                  "retain": 4,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ]
             },
             "heldByTab": {
-              "reason": "content-replaced",
+              "reason": "dependent-on-held",
               "clashSeq": 11
             }
           },
@@ -40225,7 +40791,7 @@
           },
           "actor-1#15": {
             "status": "held",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           "actor-1#16": {
             "status": "held",
@@ -40492,7 +41058,7 @@
           {
             "intentId": "actor-1#15",
             "authorTabId": "actor-1",
-            "reason": "content-replaced"
+            "reason": "dependent-on-held"
           },
           {
             "intentId": "actor-1#16",
@@ -42390,13 +42956,20 @@
             "authorTabId": "bob",
             "baseSeq": 0,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-              "start": 1,
-              "end": 6,
-              "format": "bold",
-              "on": true,
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ],
               "field": "content"
             }
           }
@@ -42407,13 +42980,20 @@
             "authorTabId": "bob",
             "baseSeq": 0,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-              "start": 1,
-              "end": 6,
-              "format": "bold",
-              "on": true,
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ],
               "field": "content"
             }
           }
@@ -42464,38 +43044,60 @@
             "authorTabId": "bob",
             "baseSeq": 0,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-              "start": 1,
-              "end": 6,
-              "format": "bold",
-              "on": true,
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ],
               "field": "content"
             },
             "payloadParts": [
               {
                 "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-                "start": 1,
-                "end": 3,
-                "format": "bold",
-                "on": true,
+                "ops": [
+                  {
+                    "retain": 1
+                  },
+                  {
+                    "retain": 2,
+                    "attributes": {
+                      "bold": true
+                    }
+                  }
+                ],
                 "field": "content"
               },
               {
                 "syncId": "slice-tail",
-                "start": 0,
-                "end": 2,
-                "format": "bold",
-                "on": true,
+                "ops": [
+                  {
+                    "retain": 2,
+                    "attributes": {
+                      "bold": true
+                    }
+                  }
+                ],
                 "field": "content"
               },
               {
                 "syncId": "slice-tail-2",
-                "start": 0,
-                "end": 1,
-                "format": "bold",
-                "on": true,
+                "ops": [
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "bold": true
+                    }
+                  }
+                ],
                 "field": "content"
               }
             ]
@@ -43635,13 +44237,20 @@
             "authorTabId": "bob",
             "baseSeq": 1,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-              "start": 1,
-              "end": 6,
-              "format": "bold",
-              "on": true,
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ],
               "field": "content"
             }
           }
@@ -43652,13 +44261,20 @@
             "authorTabId": "bob",
             "baseSeq": 1,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-              "start": 1,
-              "end": 6,
-              "format": "bold",
-              "on": true,
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ],
               "field": "content"
             }
           }
@@ -43725,38 +44341,60 @@
             "authorTabId": "bob",
             "baseSeq": 1,
             "txnId": null,
-            "type": "format_text",
+            "type": "edit_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-              "start": 1,
-              "end": 6,
-              "format": "bold",
-              "on": true,
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "bold": true
+                  }
+                }
+              ],
               "field": "content"
             },
             "payloadParts": [
               {
                 "syncId": "WHRudoJFHtfI1pcZUOvNIA",
-                "start": 1,
-                "end": 3,
-                "format": "bold",
-                "on": true,
+                "ops": [
+                  {
+                    "retain": 1
+                  },
+                  {
+                    "retain": 2,
+                    "attributes": {
+                      "bold": true
+                    }
+                  }
+                ],
                 "field": "content"
               },
               {
                 "syncId": "slice-tail",
-                "start": 0,
-                "end": 2,
-                "format": "bold",
-                "on": true,
+                "ops": [
+                  {
+                    "retain": 2,
+                    "attributes": {
+                      "bold": true
+                    }
+                  }
+                ],
                 "field": "content"
               },
               {
                 "syncId": "slice-tail-2",
-                "start": 0,
-                "end": 1,
-                "format": "bold",
-                "on": true,
+                "ops": [
+                  {
+                    "retain": 1,
+                    "attributes": {
+                      "bold": true
+                    }
+                  }
+                ],
                 "field": "content"
               }
             ]

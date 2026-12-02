@@ -22,7 +22,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 	 * `materialize()` persists into content — a round-tripping writer
 	 * carries block identity for free, which is what makes the diff sound:
 	 * changed fields become versioned `set_text` register
-	 * writes (+ `format_text` replays for the new field's spans), changed
+	 * writes (+ one `edit_text` that sets the new field's formats), changed
 	 * attrs become versioned `set_attr`/`remove_attr` writes, structure
 	 * becomes `insert_block`/`remove_block`/`move_block`. Concurrent edits
 	 * since the declared base merge by transform; genuine collisions park
@@ -327,8 +327,8 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 				$versions  = is_array( $base_node['attrVersions'] ?? null ) ? $base_node['attrVersions'] : array();
 
 				// Content field: a versioned whole-field register write,
-				// with the new field's format spans replayed after it
-				// (set_text resets formats by design).
+				// with one text edit after it that sets the new field's
+				// formats (set_text leaves the field without formats).
 				$base_field = is_array( $base_node['fields']['content'] ?? null )
 					? $base_node['fields']['content']
 					: array(
@@ -351,19 +351,35 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 							'seenVersion' => (int) ( $versions['content'] ?? 0 ),
 						),
 					);
+					$new_text  = (string) $new_field['text'];
+					$spans     = array();
 					foreach ( is_array( $new_field['formats'] ?? null ) ? $new_field['formats'] : array() as $span ) {
 						if ( ! is_array( $span ) || (int) ( $span['end'] ?? 0 ) <= (int) ( $span['start'] ?? 0 ) ) {
 							continue;
 						}
+						$spans[] = array(
+							'start'  => (int) $span['start'],
+							'end'    => (int) $span['end'],
+							'format' => (string) $span['format'],
+						);
+					}
+					$format_ops = WP_Intent_Log_Text_Ops::format_change(
+						array(
+							'text'    => $new_text,
+							'formats' => array(),
+						),
+						array(
+							'text'    => $new_text,
+							'formats' => $spans,
+						)
+					);
+					if ( count( $format_ops ) > 0 ) {
 						$intents[] = array(
-							'type'    => 'format_text',
+							'type'    => 'edit_text',
 							'payload' => array(
 								'syncId' => $id,
 								'field'  => 'content',
-								'start'  => (int) $span['start'],
-								'end'    => (int) $span['end'],
-								'format' => (string) $span['format'],
-								'on'     => true,
+								'ops'    => $format_ops,
 							),
 						);
 					}

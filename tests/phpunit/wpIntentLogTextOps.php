@@ -55,6 +55,7 @@ class Tests_Collaboration_WpIntentLogTextOps extends WP_UnitTestCase {
 				'splitAt',
 				'shift',
 				'joinEdits',
+				'formatChange',
 			),
 			array_keys( $decoded['cases'] )
 		);
@@ -189,6 +190,48 @@ class Tests_Collaboration_WpIntentLogTextOps extends WP_UnitTestCase {
 				self::label( 'joinEdits', $index, $case )
 			);
 		}
+	}
+
+	public function test_format_change_matches_every_vector() {
+		foreach ( self::load_cases( 'formatChange' ) as $index => $case ) {
+			$this->assertSame(
+				$case['expected'],
+				WP_Intent_Log_Text_Ops::format_change( $case['before'], $case['after'] ),
+				self::label( 'formatChange', $index, $case )
+			);
+		}
+	}
+
+	/**
+	 * A range that ends inside an emoji must not damage the text when an
+	 * edit is applied. JavaScript keeps the emoji whole, and so must PHP.
+	 */
+	public function test_apply_keeps_an_emoji_whole_when_a_range_ends_inside_it() {
+		// "a🎉b" is 4 units. The bold range ends between the two halves.
+		$field = array(
+			'text'    => 'a🎉b',
+			'formats' => array(
+				array(
+					'start'  => 0,
+					'end'    => 2,
+					'format' => 'bold',
+				),
+			),
+		);
+		$this->assertNull( WP_Intent_Log_Text_Ops::apply( $field, array( array( 'insert' => 'x' ) ) ) );
+		$this->assertSame(
+			array(
+				'text'    => 'xa🎉b',
+				'formats' => array(
+					array(
+						'start'  => 1,
+						'end'    => 3,
+						'format' => 'bold',
+					),
+				),
+			),
+			$field
+		);
 	}
 
 	/**

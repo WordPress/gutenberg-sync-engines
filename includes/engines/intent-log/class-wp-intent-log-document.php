@@ -696,46 +696,6 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					$block['fields'][ $payload['field'] ] = $field;
 					return $applied( $next );
 
-				case 'format_text':
-					$path = self::find_path( $next['root'], $payload['syncId'] );
-					if ( null === $path ) {
-						return $discarded( $next, 'missing-target' );
-					}
-					$block =& self::block_at( $next, $path );
-					$field =& self::ensure_field( $block, $payload['field'] );
-					$start = min( $payload['start'], self::text_length( $field['text'] ) );
-					$end   = min( $payload['end'], self::text_length( $field['text'] ) );
-					if ( $end <= $start ) {
-						return $discarded( $next, 'empty-after-clamp' );
-					}
-					if ( $payload['on'] ) {
-						$field['formats'][] = array(
-							'start'  => $start,
-							'end'    => $end,
-							'format' => $payload['format'],
-						);
-						return $applied( $next );
-					}
-					$next_formats = array();
-					foreach ( $field['formats'] as $span ) {
-						if (
-							$span['format'] !== $payload['format'] ||
-							$span['end'] <= $start ||
-							$span['start'] >= $end
-						) {
-							$next_formats[] = $span;
-							continue;
-						}
-						if ( $span['start'] < $start ) {
-							$next_formats[] = array_merge( $span, array( 'end' => $start ) );
-						}
-						if ( $span['end'] > $end ) {
-							$next_formats[] = array_merge( $span, array( 'start' => $end ) );
-						}
-					}
-					$field['formats'] = $next_formats;
-					return $applied( $next );
-
 				case 'set_text':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {

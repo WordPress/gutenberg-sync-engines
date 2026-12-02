@@ -238,10 +238,6 @@ export function frameKeysOverlap( a, b ) {
  * Frame keys an intent READS — its payload carries offsets or lengths that
  * are only meaningful against a specific text state.
  *
- * `format_text` deliberately does not count: a format never goes to review
- * for following a set-aside edit. A range placed a little off is cosmetic
- * and recoverable; content placement is not.
- *
  * @param {Intent} intent Intent.
  * @return {string[]} Frame keys the payload depends on.
  */
@@ -413,52 +409,6 @@ export function pinMerge( row, getDoc ) {
 }
 
 /**
- * A format range after a text edit: an insert at its start is left out of
- * it, an insert at its end is too, and an insert inside makes it longer.
- *
- * @param {Intent}   intent A format_text intent.
- * @param {TextOp[]} ops    The text edit it moves around.
- * @return {Intent|null} The moved intent, or null when its text is gone.
- */
-function moveFormatRange( intent, ops ) {
-	const start = movePosition( ops, intent.payload.start, false );
-	const end = movePosition( ops, intent.payload.end, true );
-	return end > start ? withPayload( intent, { start, end } ) : null;
-}
-
-/**
- * The parts of a format range on each side of a split.
- *
- * @param {Intent} intent    A format_text intent.
- * @param {number} cut       The split position.
- * @param {string} newSyncId The block that holds the text after the cut.
- * @return {Intent} The intent: unchanged, moved, or in two parts.
- */
-function splitFormatRange( intent, cut, newSyncId ) {
-	const { start, end } = intent.payload;
-	if ( end <= cut ) {
-		return intent;
-	}
-	if ( start >= cut ) {
-		return withPayload( intent, {
-			syncId: newSyncId,
-			start: start - cut,
-			end: end - cut,
-		} );
-	}
-	return /** @type {Intent} */ (
-		fromParts( intent, [
-			withPayload( intent, { end: cut } ),
-			withPayload( intent, {
-				syncId: newSyncId,
-				start: 0,
-				end: end - cut,
-			} ),
-		] )
-	);
-}
-
-/**
  * The parts of a text edit on each side of a split.
  *
  * @param {Intent}  intent              An edit_text intent.
@@ -577,7 +527,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 					? clean( moved.intent )
 					: discard( mine, 'already-deleted' );
 			}
-			return clean( splitFormatRange( mine, cut, other.newSyncId ) );
+			return clean( mine );
 		}
 
 		case IntentTypes.MERGE_BLOCKS: {
@@ -660,9 +610,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 							} )
 						);
 					}
-					return clean(
-						moveFormatRange( mine, landed ) ?? mine
-					);
+					return clean( mine );
 				}
 				return clean( mine );
 			}
@@ -693,13 +641,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 					} )
 				);
 			}
-			return clean(
-				withPayload( mine, {
-					syncId: other.survivorId,
-					start: payload.start + join,
-					end: payload.end + join,
-				} )
-			);
+			return clean( mine );
 		}
 
 		case IntentTypes.EDIT_TEXT: {
@@ -743,8 +685,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 					} )
 				);
 			}
-			const moved = moveFormatRange( mine, other.ops );
-			return moved ? clean( moved ) : discard( mine, 'already-deleted' );
+			return clean( mine );
 		}
 
 		case IntentTypes.SET_TEXT: {
@@ -797,9 +738,8 @@ function mineAfter( mine, theirs, getDoc, force ) {
 			return clean( mine );
 		}
 
-		// insert_block, move_block, transform_block, format_text: never
-		// invalidate concurrent intents (identity addressing; formats do not
-		// shift text).
+		// insert_block, move_block, transform_block: never invalidate
+		// concurrent intents (identity addressing).
 		default:
 			return clean( mine );
 	}
@@ -922,7 +862,7 @@ function theirsAfter( theirs, mine, getDoc ) {
 			if ( type === IntentTypes.EDIT_TEXT ) {
 				return splitTextEdit( theirs, cut, own.newSyncId, false ).intent;
 			}
-			return splitFormatRange( theirs, cut, own.newSyncId );
+			return theirs;
 		}
 
 		case IntentTypes.MERGE_BLOCKS: {
@@ -998,11 +938,7 @@ function theirsAfter( theirs, mine, getDoc ) {
 					ops: shift( payload.ops, join ),
 				} );
 			}
-			return withPayload( theirs, {
-				syncId: own.survivorId,
-				start: payload.start + join,
-				end: payload.end + join,
-			} );
+			return theirs;
 		}
 
 		case IntentTypes.EDIT_TEXT: {
@@ -1045,7 +981,7 @@ function theirsAfter( theirs, mine, getDoc ) {
 					offset: movePosition( own.ops, payload.offset, true ),
 				} );
 			}
-			return moveFormatRange( theirs, own.ops );
+			return theirs;
 		}
 
 		case IntentTypes.SET_TEXT: {
@@ -1061,7 +997,7 @@ function theirsAfter( theirs, mine, getDoc ) {
 		}
 
 		// set_attr, remove_attr, set_property, insert_block, move_block,
-		// transform_block, format_text: move no positions.
+		// transform_block: move no positions.
 		default:
 			return theirs;
 	}

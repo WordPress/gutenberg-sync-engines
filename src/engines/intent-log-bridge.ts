@@ -6,7 +6,7 @@ import type { BlockSpec } from './intent-log/document.js';
 import { applyIntent } from './intent-log/reducer.js';
 import { mintSyncId } from './intent-log/sync-id.js';
 import { fieldToHtml, htmlToField } from './intent-log/rich-text.js';
-import { changeOps } from './intent-log/text-ops.js';
+import { changeOps, formatChange } from './intent-log/text-ops.js';
 import { longestRisingRun } from '../editor/rising-run';
 import { findTextChange } from '../editor/text-change';
 import type {
@@ -636,45 +636,46 @@ function textDelta(
 }
 
 /**
- * Diffs two plain texts by common prefix/suffix into at most one text edit.
+ * Diffs two fields by the common prefix/suffix of their texts into at
+ * most one text edit. Inserted text takes the formats it has in `after`
+ * that the field has already (see changeOps).
  *
- * @param before Old text.
- * @param after  New text.
+ * @param before Old field.
+ * @param after  New field.
  * @param syncId Target block id.
  * @param field  Field name.
- * @return An intent { type, payload }, or null when equal.
+ * @return An intent { type, payload }, or null when the texts are equal.
  */
 function diffText(
-	before: string,
-	after: string,
+	before: EngineField,
+	after: EngineField,
 	syncId: string,
 	field: string
 ): { type: string; payload: Record< string, unknown > } | null {
-	if ( before === after ) {
+	if ( before.text === after.text ) {
 		return null;
 	}
-	const { prefix, removed, inserted } = textDelta( before, after );
+	const { prefix, removed, inserted } = textDelta( before.text, after.text );
 	return {
 		type: 'edit_text',
 		payload: {
 			syncId,
 			field,
-			ops: changeOps( prefix, removed.length, inserted ),
+			ops: changeOps( prefix, removed.length, inserted, after, before ),
 		},
 	};
 }
 
 /**
- * Derives format_text intents transforming one field's spans into
- * another's, for fields whose TEXT already matches. Membership is computed
- * per format id per character; contiguous runs of difference become one
- * intent each.
+ * Derives the edit that brings one field's formats to another's, for
+ * fields whose TEXT already matches: one edit_text whose steps only change
+ * formats.
  *
  * @param before Field with current spans.
  * @param after  Field with target spans.
  * @param syncId Target block id.
  * @param field  Field name.
- * @return format_text intents.
+ * @return The edit, in a list. Empty when the formats are the same.
  */
 export function diffFormats(
 	before: EngineField,
@@ -682,66 +683,14 @@ export function diffFormats(
 	syncId: string,
 	field: string
 ): Array< { type: string; payload: Record< string, unknown > } > {
-	if ( before.text !== after.text ) {
+	const ops = formatChange(
+		{ text: before.text, formats: before.formats ?? [] },
+		{ text: after.text, formats: after.formats ?? [] }
+	);
+	if ( 0 === ops.length ) {
 		return [];
 	}
-	const length = after.text.length;
-	const membership = ( spans: EngineField[ 'formats' ], format: string ) => {
-		const chars = new Array( length ).fill( false );
-		for ( const span of spans ) {
-			if ( span.format !== format ) {
-				continue;
-			}
-			for (
-				let i = Math.max( 0, span.start );
-				i < Math.min( length, span.end );
-				i++
-			) {
-				chars[ i ] = true;
-			}
-		}
-		return chars;
-	};
-	const formatIds = new Set< string >();
-	for ( const span of before.formats ?? [] ) {
-		formatIds.add( span.format );
-	}
-	for ( const span of after.formats ?? [] ) {
-		formatIds.add( span.format );
-	}
-	const intents: Array< {
-		type: string;
-		payload: Record< string, unknown >;
-	} > = [];
-	for ( const format of [ ...formatIds ].sort() ) {
-		const beforeChars = membership( before.formats ?? [], format );
-		const afterChars = membership( after.formats ?? [], format );
-		let run: { on: boolean; start: number } | null = null;
-		for ( let i = 0; i <= length; i++ ) {
-			const state =
-				i < length && beforeChars[ i ] !== afterChars[ i ]
-					? afterChars[ i ]
-					: null;
-			if ( run && ( null === state || state !== run.on ) ) {
-				intents.push( {
-					type: 'format_text',
-					payload: {
-						syncId,
-						field,
-						start: run.start,
-						end: i,
-						format,
-						on: run.on,
-					},
-				} );
-				run = null;
-			}
-			if ( null !== state && ! run ) {
-				run = { on: state, start: i };
-			}
-		}
-	}
-	return intents;
+	return [ { type: 'edit_text', payload: { syncId, field, ops } } ];
 }
 
 /**
@@ -1296,8 +1245,8 @@ export function deriveIntents(
 
 		for ( const field of entryFieldNames( syncId, newType ) ) {
 			const textIntent = diffText(
-				blockField( oldBlock, field ).text,
-				specField( entry.spec, field ).text,
+				blockField( oldBlock, field ),
+				specField( entry.spec, field ),
 				syncId,
 				field
 			);
@@ -1310,7 +1259,7 @@ export function deriveIntents(
 	/*
 	 * Format derivation: apply everything so far to a scratch document (the
 	 * reducer shifts existing spans through the text edits), then diff each
-	 * surviving field's spans against the target and emit format_text runs.
+	 * surviving field's spans against the target and emit the format steps.
 	 */
 	let scratch = doc;
 	for ( const intent of intents ) {
@@ -1354,15 +1303,14 @@ export function deriveIntents(
 
 	/*
 	 * Degrade: replace each divergent field wholesale (text via the coarse
-	 * op, spans restored via format_text — set_text clears
-	 * formats) and retry. If even the coarse batch cannot verify
+	 * op, spans restored by format steps — set_text clears formats) and
+	 * retry. If even the coarse batch cannot verify
 	 * (structural derivation bug), fail loudly — silent divergence is the
 	 * one unacceptable outcome.
 	 */
 	const coarse: DerivedIntents[ 'intents' ] = intents.filter(
 		( intent ) =>
 			'edit_text' !== intent.type &&
-			'format_text' !== intent.type &&
 			'split_block' !== intent.type &&
 			'merge_blocks' !== intent.type
 	);
@@ -1396,21 +1344,14 @@ export function deriveIntents(
 					seenVersion: 0,
 				},
 			} );
-			for ( const span of targetField.formats ?? [] ) {
-				if ( span.end > span.start ) {
-					coarse.push( {
-						type: 'format_text',
-						payload: {
-							syncId,
-							field,
-							start: span.start,
-							end: span.end,
-							format: span.format,
-							on: true,
-						},
-					} );
-				}
-			}
+			coarse.push(
+				...diffFormats(
+					{ text: targetField.text, formats: [] },
+					targetField,
+					syncId,
+					field
+				)
+			);
 		}
 	}
 	if (

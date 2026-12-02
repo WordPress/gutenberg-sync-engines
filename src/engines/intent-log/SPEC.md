@@ -129,10 +129,11 @@ Structure family:
 
 Text family (positions count UTF-16 code units):
 
-- `edit_text { syncId, field, ops }`: every insert, delete and rewrite.
-  `ops` is a list of Delta steps over the field's text: keep N units,
-  insert a string, delete N units.
-- `format_text { syncId, field, start, end, format, on }`
+- `edit_text { syncId, field, ops }`: every insert, delete, rewrite and
+  format change. `ops` is a list of Delta steps over the field's text:
+  keep N units, insert a string, delete N units. A keep or an insert can
+  carry `attributes`, the formats of that text, by format id. `true` turns
+  a format on. `null`, on a keep only, turns it off.
 
 ```js
 // "The quick fox": add "brown " before "fox".
@@ -140,12 +141,22 @@ Text family (positions count UTF-16 code units):
 
 // Select "quick" and type "fast" (a rewrite).
 { syncId: 'p1', field: 'content', ops: [ { retain: 4 }, { insert: 'fast' }, { delete: 5 } ] }
+
+// Make "quick" bold.
+{ syncId: 'p1', field: 'content', ops: [ { retain: 4 }, { retain: 5, attributes: { strong: true } } ] }
+
+// Type a bold "X" inside "quick".
+{ syncId: 'p1', field: 'content', ops: [ { retain: 6 }, { insert: 'X', attributes: { strong: true } } ] }
 ```
 
+This is how the Delta library itself writes formats. There is no separate
+format edit.
+
 The steps are in the one form the library itself writes (`isValid` in
-`text-ops.js`): no empty step, no two steps of one kind in a row, an insert
-before the delete it replaces, no keep at the end. An inserted string holds
-only whole characters. One edit can hold several changes: an edit that was
+`text-ops.js`): no empty step, no two steps of one kind and the same
+formats in a row, an insert before the delete it replaces, no keep at the
+end unless it changes formats. An inserted string holds only whole
+characters. One edit can hold several changes: an edit that was
 adjusted around someone's insert in the middle of a deleted range becomes
 two deletes with a kept stretch between them.
 
@@ -153,10 +164,30 @@ Steps that do not fit the text they meet change nothing, and the edit is
 discarded: `out-of-range` when they reach past the end, `splits-character`
 when a cut falls inside one character that takes two units (an emoji). The
 PHP library throws for such a cut where JavaScript does not, so both sides
-refuse it before the library sees it (`misfit`).
+refuse it before the library sees it (`misfit`). The start and the end of
+a format change count as cuts.
 
-A rewrite removes first and inserts second, so the format ranges come out
-as they always did: text that replaces the end of a bold word is not bold.
+Inserted text has exactly the formats its step names. It does not take
+the formats of the text around it, so the tab names them: text typed
+inside a bold word is sent as a bold insert (`changeOps`). To apply an
+edit, the field becomes a Delta document, the library combines it with the
+steps, and the result becomes a field again (`apply`). Ranges of one
+format that touch become one range. An object (`obj|…`) stays one range
+per unit.
+
+One rule is ours and not the library's. One person formats a range while
+another types strictly inside it, at the same moment:
+
+```
+Start:   "The quick fox"
+A:       makes "quick fox" bold
+B:       types "X" inside "quick"
+Result:  "The quXick fox", with all of "quXick fox" bold
+```
+
+The typed text gets the format, whichever edit the server accepted first
+(`adjust`). The library alone would leave the "X" plain. Text typed
+exactly at the start or the end of the range stays outside it.
 
 Coarse family (server-agent decomposer fallback; escalation storm by design —
 its measured cost enforces decomposer granularity):
@@ -209,8 +240,8 @@ first.
   review (see the rules below). If not, the Delta library moves each around
   the other (`adjust`). Two inserts at one place keep the order the server
   accepted them in.
-- **A split point, a format range, a merge's join position** against a text
-  edit: moved with `movePosition`.
+- **A split point, a merge's join position** against a text edit: moved
+  with `movePosition`.
 - **A text edit against a split or a merge** of its block: cut at the split
   point (`splitAt`), or moved by the join position.
 - **Blocks, settings, post fields:** the rules written out in `mineAfter`.
@@ -347,12 +378,12 @@ An intent holds to the proposal lane iff:
    one batch by the server, and by the author's tab for an edit it has not
    sent (the set-aside mark). Nothing is remembered between requests.
 
-Everything else auto-merges. Formats avoid POSITIONAL escalation (a format
-range crossing a concurrent split follows both halves; a format made on top
-of a set-aside edit may land a little off — cosmetic, recoverable), but a
-format over content a concurrent whole-field rewrite replaced still
-holds with that reason — the content under the range is gone, not
-merely shifted. Moves never conflict with content edits (identity
+Everything else auto-merges. A format change is a text edit and follows
+the text rules: a format range crossing a concurrent split follows both
+halves, a format over content a concurrent whole-field rewrite replaced
+is held, and a format made on top of a set-aside edit is held with it.
+A format change never clashes with typing or deleting in the same text,
+because it inserts and removes nothing. Moves never conflict with content edits (identity
 addressing). Idempotent convergence discards rather than escalating: deleting
 the same content twice (`already-deleted`), removing an already-removed
 block (`already-removed`), and merging an already-merged pair
@@ -373,10 +404,12 @@ rule: it never appears in the frozen vectors and has no JS-twin analog. At
 ingest, before planning, the PHP engine parks any unit containing an intent
 whose payload would materialize markup its author may not publish (per
 `wp_kses_post`, when the authoring user lacks `unfiltered_html`). The
-markup-bearing surfaces are: `format_text` span format ids when turning a
-format ON (element formats are judged through the codec's own serializer;
-`obj|{"html":…}` object formats re-emit verbatim HTML and are judged
-directly), `insert_block` specs (field formats recursively, the `_wrapper`
+markup-bearing surfaces are: the format ids on the steps of an
+`edit_text` (element formats are judged through the codec's own
+serializer; `obj|{"html":…}` object formats re-emit verbatim HTML and are
+judged directly; a format is judged on every step, whether it is turned
+on, turned off, or named by inserted text, so typing inside protected
+markup is held too), `insert_block` specs (field formats recursively, the `_wrapper`
 internal attr — which materialize rebuilds as raw markup — and every other
 attr's string leaves), and `set_attr` writes (`_wrapper` judged as a
 wrapper; other values by their string leaves). Attr strings matter because
@@ -468,13 +501,12 @@ keystroke goes to review, and every letter lands in place.
 
 ## Known simplifications in this prototype
 
-- Format spans are kept unnormalized (overlapping same-type spans allowed).
+- Format spans are joined when a text edit is applied to their field. A
+  field no text edit has touched keeps the spans it was loaded with.
 - Ordering uses ordered child arrays (the log is totally ordered); the
   fractional-index representation for the map layer is deferred.
 - A rewrite across a concurrent split still requires review. Formatting
   and deletion carry all affected parts in one edit.
-- A format range is not sent to review for following a set-aside edit:
-  it may land shifted (cosmetic drift, recoverable), by design.
 - A few rare chains of merges and splits by several people at once still
   leave an edit that the document cannot take (`missing-target`,
   `out-of-range`): about one edit in ten thousand in the adversarial
@@ -499,7 +531,7 @@ malformed input degrades to a whole-field object — round-trip exact,
 opaque to merging, never wrong. Consequences: text intents never carry
 markup characters, concurrent merges cannot corrupt HTML, and the capture
 bridge derives `split_block`/`merge_blocks` from identity + concatenation
-signals and `format_text` from span diffs — the engine's split/merge and
+signals and format steps from span diffs — the engine's split/merge and
 format semantics are reachable from real typing.
 
 ## Text slices across splits
@@ -517,7 +549,7 @@ For the supported history window, persistent instance metadata adds no needed
 position information: the log already supplies it. We therefore keep the
 document format unchanged. Longer offline recovery would need a new design.
 
-Accepted `format_text` and `edit_text` rows may carry `payloadParts`, an array
+Accepted `edit_text` rows may carry `payloadParts`, an array
 of full payloads, one part per block and field. The outer payload stays as
 it was before the edit was first divided; only the parts drive replay.
 There is one envelope, ID, attribution, verdict, and cancellation.
@@ -530,7 +562,7 @@ replaced field remains a conflict.
 
 Formatting reaches both halves. Deletion preserves the split and retains the
 existing concurrent-insertion conflict rule. Replacement across a split still
-requires review. Format boundary extension is unchanged. Undo expands one
+requires review. Undo expands one
 accepted row into one atomic transaction of ordinary inverse edits.
 
 Protocol 2 can replay protocol 1 documents and rows, which have no payloadParts.

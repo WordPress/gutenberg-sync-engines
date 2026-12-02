@@ -777,11 +777,35 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
-	 * A format a tab sends in parts, one per block.
+	 * The steps that turn one format on over a range of a text.
+	 *
+	 *     self::format_steps( 1, 4, 'bold' );
+	 *     // [ { retain: 1 }, { retain: 3, attributes: { bold: true } } ]
+	 *
+	 * @param int       $start  Range start.
+	 * @param int       $end    Range end (exclusive).
+	 * @param string    $format Format id.
+	 * @param bool|null $value  True turns the format on, null turns it off.
+	 * @return array Steps of an `edit_text` intent.
+	 */
+	private static function format_steps( int $start, int $end, string $format, $value = true ): array {
+		$ops = array();
+		if ( $start > 0 ) {
+			$ops[] = array( 'retain' => $start );
+		}
+		$ops[] = array(
+			'retain'     => $end - $start,
+			'attributes' => array( $format => $value ),
+		);
+		return $ops;
+	}
+
+	/**
+	 * A format change a tab sends in parts, one per block.
 	 *
 	 * @param string  $id       Edit id.
 	 * @param int     $base_seq The position the edit holds at.
-	 * @param array[] $parts    The parts: each a format_text payload.
+	 * @param array[] $parts    The parts: each an edit_text payload.
 	 * @return array Typed update.
 	 */
 	private static function format_in_parts( string $id, int $base_seq, array $parts ): array {
@@ -789,14 +813,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array(
 				'intentId'     => $id,
 				'baseSeq'      => $base_seq,
-				'type'         => 'format_text',
+				'type'         => 'edit_text',
 				'payload'      => array(
 					'syncId' => self::paragraph_id(),
 					'field'  => 'content',
-					'start'  => 1,
-					'end'    => 4,
-					'format' => 'bold',
-					'on'     => true,
+					'ops'    => self::format_steps( 1, 4, 'bold' ),
 				),
 				'payloadParts' => $parts,
 			)
@@ -830,32 +851,21 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		 * when the split arrived. It adjusted its edit around the split:
 		 * one part for each block. It sends the edit that way.
 		 */
-		$base   = array(
-			'field'  => 'content',
-			'format' => 'bold',
-			'on'     => true,
-		);
 		$result = $this->poll(
 			array(
 				self::format_in_parts(
 					'bold-in-parts',
 					1,
 					array(
-						array_merge(
-							$base,
-							array(
-								'syncId' => self::paragraph_id(),
-								'start'  => 1,
-								'end'    => 2,
-							)
+						array(
+							'syncId' => self::paragraph_id(),
+							'field'  => 'content',
+							'ops'    => self::format_steps( 1, 2, 'bold' ),
 						),
-						array_merge(
-							$base,
-							array(
-								'syncId' => 'peer-tail',
-								'start'  => 0,
-								'end'    => 2,
-							)
+						array(
+							'syncId' => 'peer-tail',
+							'field'  => 'content',
+							'ops'    => self::format_steps( 0, 2, 'bold' ),
 						),
 					)
 				),
@@ -895,10 +905,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$part = array(
 			'syncId' => self::paragraph_id(),
 			'field'  => 'content',
-			'start'  => 0,
-			'end'    => 1,
-			'format' => 'bold',
-			'on'     => true,
+			'ops'    => self::format_steps( 0, 1, 'bold' ),
 		);
 
 		$result = $this->poll(
@@ -909,9 +916,6 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				self::format_in_parts( 'one-part', 0, array( $part ) ),
 				// A part that is not a payload of the edit's type.
 				self::format_in_parts( 'bad-part', 0, array( $part, array( 'syncId' => 'x' ) ) ),
-				// A part with another format than the edit names. The
-				// check for markup that needs approval reads the edit's.
-				self::format_in_parts( 'other-format', 0, array( $part, array_merge( $part, array( 'format' => 'obj|{"html":"<script>"}' ) ) ) ),
 			)
 		);
 
@@ -919,7 +923,63 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$this->assertSame( 'discarded', $verdict['status'] );
 			$this->assertSame( 'invalid-payload', $verdict['reason'] );
 		}
-		$this->assertCount( 4, $result['verdicts'] );
+		$this->assertCount( 3, $result['verdicts'] );
+	}
+
+	/**
+	 * The check for markup that needs approval reads every part of an
+	 * edit, not only the payload the edit names.
+	 */
+	public function test_a_part_with_protected_markup_holds_the_edit_for_approval() {
+		$this->revoke_unfiltered_html();
+		$split = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'peer-split',
+						'baseSeq'  => 0,
+						'type'     => 'split_block',
+						'payload'  => array(
+							'syncId'    => self::paragraph_id(),
+							'field'     => 'content',
+							'offset'    => 2,
+							'newSyncId' => 'peer-tail',
+						),
+					)
+				),
+			),
+			array( 'client_id' => 202 )
+		);
+		$this->assertSame( 'applied', $split['verdicts'][0]['status'] );
+
+		$result = $this->poll(
+			array(
+				self::format_in_parts(
+					'script-in-a-part',
+					1,
+					array(
+						array(
+							'syncId' => self::paragraph_id(),
+							'field'  => 'content',
+							'ops'    => self::format_steps( 1, 2, 'bold' ),
+						),
+						array(
+							'syncId' => 'peer-tail',
+							'field'  => 'content',
+							'ops'    => self::format_steps( 0, 2, 'obj|{"html":"<script>x</script>"}' ),
+						),
+					)
+				),
+			)
+		);
+		$this->assertSame(
+			array(
+				'intentId' => 'script-in-a-part',
+				'status'   => 'held',
+				'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
+			),
+			$result['verdicts'][0]
+		);
 	}
 
 	public function test_malformed_intent_and_server_emitted_types_are_rejected() {
@@ -1229,14 +1289,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 						array(
 							'intentId' => 'format-for-checkpoint',
 							'baseSeq'  => 0,
-							'type'     => 'format_text',
+							'type'     => 'edit_text',
 							'payload'  => array(
 								'syncId' => $target,
 								'field'  => 'content',
-								'start'  => 3,
-								'end'    => 8,
-								'format' => 'bold',
-								'on'     => true,
+								'ops'    => self::format_steps( 3, 8, 'bold' ),
 							),
 						)
 					),
@@ -1792,7 +1849,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
-	 * A format_text intent update carrying the given span format id.
+	 * An edit_text intent update that puts the given format on "Hello".
 	 *
 	 * @param string $intent_id Intent id.
 	 * @param string $format    Span format id.
@@ -1803,18 +1860,52 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			array(
 				'intentId' => $intent_id,
 				'baseSeq'  => 0,
-				'type'     => 'format_text',
+				'type'     => 'edit_text',
 				'payload'  => array(
 					'syncId' => self::paragraph_id(),
 					'field'  => 'content',
-					'start'  => 0,
-					'end'    => 5,
-					'format' => $format,
-					'on'     => true,
+					'ops'    => self::format_steps( 0, 5, $format ),
 				),
 			)
 		);
 	}
+
+	/**
+	 * An edit_text intent update that types "x" inside "Hello", with the
+	 * given format on the typed letter.
+	 *
+	 * @param string $intent_id Intent id.
+	 * @param string $format    Span format id.
+	 * @return array Typed update.
+	 */
+	private static function typing_with_format_intent( string $intent_id, string $format ): array {
+		return self::intent_update(
+			array(
+				'intentId' => $intent_id,
+				'baseSeq'  => 1,
+				'type'     => 'edit_text',
+				'payload'  => array(
+					'syncId' => self::paragraph_id(),
+					'field'  => 'content',
+					'ops'    => array(
+						array( 'retain' => 2 ),
+						array(
+							'insert'     => 'x',
+							'attributes' => array( $format => true ),
+						),
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * A link format that needs `unfiltered_html`: the filter for ordinary
+	 * authors removes its `onclick`.
+	 *
+	 * @var string
+	 */
+	const PROTECTED_LINK = 'a|{"href":"https://example.com/","onclick":"x()"}';
 
 	/**
 	 * Revokes unfiltered_html from the current user via map_meta_cap
@@ -1942,6 +2033,85 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$this->assertStringContainsString( '<a href="https://example.com/">Hello</a>', $content );
 	}
 
+	public function test_a_protected_format_on_kept_text_from_filtered_author_is_held() {
+		$this->revoke_unfiltered_html();
+
+		$response = $this->poll( array( self::format_intent( 'kses-keep', self::PROTECTED_LINK ) ) );
+		$this->assertSame(
+			array(
+				'intentId' => 'kses-keep',
+				'status'   => 'held',
+				'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
+			),
+			$response['verdicts'][0]
+		);
+
+		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$this->assertStringNotContainsString( 'onclick', (string) $engine->materialize( $this->room() ) );
+	}
+
+	public function test_typing_inside_protected_markup_as_filtered_author_is_held() {
+		// An author who may publish any markup puts the link on "Hello".
+		$this->grant_unfiltered_html();
+		$applied = $this->poll( array( self::format_intent( 'kses-link', self::PROTECTED_LINK ) ) );
+		$this->assertSame( 'applied', $applied['verdicts'][0]['status'] );
+
+		// Another author types inside the link. The typed letter carries
+		// the protected format, so it is held, although the field has that
+		// format already.
+		$this->revoke_unfiltered_html();
+		$typed = $this->poll( array( self::typing_with_format_intent( 'kses-type', self::PROTECTED_LINK ) ) );
+		$this->assertSame(
+			array(
+				'intentId' => 'kses-type',
+				'status'   => 'held',
+				'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
+			),
+			$typed['verdicts'][0]
+		);
+
+		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$block  = WP_Intent_Log_Document::get_block( $engine->document_at( $this->room(), 1 ), self::paragraph_id() );
+		$this->assertSame( 'Hello world', $block['fields']['content']['text'] );
+	}
+
+	public function test_typing_inside_ordinary_markup_as_filtered_author_applies() {
+		$this->revoke_unfiltered_html();
+		$applied = $this->poll( array( self::format_intent( 'kses-strong', 'strong' ) ) );
+		$this->assertSame( 'applied', $applied['verdicts'][0]['status'] );
+
+		$typed = $this->poll( array( self::typing_with_format_intent( 'kses-type', 'strong' ) ) );
+		$this->assertSame( 'applied', $typed['verdicts'][0]['status'] );
+
+		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$this->assertStringContainsString( '<strong>Hexllo</strong> world', (string) $engine->materialize( $this->room() ) );
+	}
+
+	public function test_typing_inside_protected_markup_as_privileged_author_applies() {
+		$this->grant_unfiltered_html();
+		$applied = $this->poll( array( self::format_intent( 'kses-link', self::PROTECTED_LINK ) ) );
+		$this->assertSame( 'applied', $applied['verdicts'][0]['status'] );
+
+		$typed = $this->poll( array( self::typing_with_format_intent( 'kses-type', self::PROTECTED_LINK ) ) );
+		$this->assertSame( 'applied', $typed['verdicts'][0]['status'] );
+
+		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$block  = WP_Intent_Log_Document::get_block( $engine->document_at( $this->room(), 2 ), self::paragraph_id() );
+		$this->assertSame(
+			array(
+				'text'    => 'Hexllo world',
+				'formats' => array(
+					array(
+						'start'  => 0,
+						'end'    => 6,
+						'format' => self::PROTECTED_LINK,
+					),
+				),
+			),
+			$block['fields']['content']
+		);
+	}
+
 	public function test_removing_protected_markup_as_filtered_author_parks_for_approval() {
 		// A privileged author lands a block whose markup rides an object
 		// span over the placeholder character (the custom HTML block shape).
@@ -1957,7 +2127,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		/*
 		 * A filtered author's attempt to REMOVE the protected format parks
 		 * instead of applying. This is the off half of a filtered author's
-		 * format replacement (a custom HTML block edit derives as off/on):
+		 * format replacement (a custom HTML block edit turns one off and one on):
 		 * letting it apply would strip the approved markup out of the
 		 * canonical document without review while the on half parks.
 		 */
@@ -1969,14 +2139,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 					array(
 						'intentId' => 'kses-off',
 						'baseSeq'  => 1,
-						'type'     => 'format_text',
+						'type'     => 'edit_text',
 						'payload'  => array(
 							'syncId' => 'kses-nb',
 							'field'  => 'content',
-							'start'  => 0,
-							'end'    => 1,
-							'format' => $protected,
-							'on'     => false,
+							'ops'    => self::format_steps( 0, 1, $protected, null ),
 						),
 					)
 				),

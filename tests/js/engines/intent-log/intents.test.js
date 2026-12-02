@@ -51,13 +51,6 @@ const VALID_PAYLOADS = {
 		syncId: 'b1',
 		ops: [ { retain: 2 }, { insert: 'LL' }, { delete: 2 } ],
 	},
-	[ IntentTypes.FORMAT_TEXT ]: {
-		syncId: 'b1',
-		start: 0,
-		end: 5,
-		format: 'bold',
-		on: true,
-	},
 	[ IntentTypes.SET_TEXT ]: {
 		syncId: 'b1',
 		newText: 'entirely new',
@@ -103,23 +96,34 @@ test( 'unknown type and malformed payloads are rejected', () => {
 			),
 		/Extraneous payload/
 	);
+	// A format over no text at all.
 	assert.throws(
 		() =>
 			createIntent(
-				IntentTypes.FORMAT_TEXT,
-				{ syncId: 'b1', start: 4, end: 2, format: 'bold', on: true },
+				IntentTypes.EDIT_TEXT,
+				{
+					syncId: 'b1',
+					ops: [
+						{ retain: 4 },
+						{ retain: 0, attributes: { bold: true } },
+					],
+				},
 				ENVELOPE
 			),
-		/Range end before start/
+		/Invalid payload field/
 	);
+	// A format that is neither turned on nor turned off.
 	assert.throws(
 		() =>
 			createIntent(
-				IntentTypes.FORMAT_TEXT,
-				{ syncId: 'b1', start: 4, end: 4, format: 'bold', on: true },
+				IntentTypes.EDIT_TEXT,
+				{
+					syncId: 'b1',
+					ops: [ { retain: 4, attributes: { bold: false } } ],
+				},
 				ENVELOPE
 			),
-		/Empty range/
+		/Invalid payload field/
 	);
 } );
 
@@ -135,6 +139,17 @@ test( 'the removed text edits are no longer part of the vocabulary', () => {
 			/Unknown intent type/
 		);
 	}
+	// A format change is a step of edit_text now.
+	assert.equal( 'FORMAT_TEXT' in IntentTypes, false );
+	assert.throws(
+		() =>
+			createIntent(
+				'format_text',
+				{ syncId: 'b1', start: 0, end: 5, format: 'bold', on: true },
+				ENVELOPE
+			),
+		/Unknown intent type/
+	);
 } );
 
 test( 'edit_text takes only well-formed steps', () => {
@@ -146,6 +161,10 @@ test( 'edit_text takes only well-formed steps', () => {
 		[ { retain: 3 }, { delete: 2 } ],
 		[ { retain: 3 }, { insert: 'é你🎉' }, { delete: 2 } ],
 		[ { insert: 'a' }, { delete: 1 }, { retain: 2 }, { delete: 1 } ],
+		// Formats: on a range, off a range, and on typed text.
+		[ { retain: 4 }, { retain: 5, attributes: { bold: true } } ],
+		[ { retain: 5, attributes: { bold: null } } ],
+		[ { retain: 6 }, { insert: 'X', attributes: { bold: true } } ],
 	] ) {
 		assert.deepEqual( make( ops ).payload.ops, ops );
 	}
@@ -170,8 +189,12 @@ test( 'edit_text takes only well-formed steps', () => {
 		[ { insert: 'a' }, { retain: 3 } ],
 		[ { insert: 'a' }, { insert: 'b' } ],
 		[ { delete: 1 }, { insert: 'a' } ],
-		// A step with formatting, which this engine keeps elsewhere.
-		[ { insert: 'a', attributes: { bold: true } } ],
+		// Formats that are not well formed: typed text cannot turn a
+		// format off, a delete has none, and a value is true or null.
+		[ { insert: 'a', attributes: { bold: null } } ],
+		[ { delete: 1, attributes: { bold: true } } ],
+		[ { retain: 1, attributes: { bold: 'yes' } } ],
+		[ { retain: 1, attributes: {} } ],
 	] ) {
 		assert.throws(
 			() => make( ops ),

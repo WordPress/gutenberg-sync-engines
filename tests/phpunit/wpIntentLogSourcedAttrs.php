@@ -95,7 +95,7 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 		$new_inner = '<img src="https://example.com/a.png" alt="new alt"/>';
 		$field     = WP_Intent_Log_Rich_Text::html_to_field( $new_inner );
 
-		$updates = array(
+		$updates    = array(
 			self::intent_update(
 				array(
 					'intentId' => 'i-alt',
@@ -139,23 +139,26 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 				)
 			),
 		);
-		foreach ( $field['formats'] as $index => $span ) {
-			$updates[] = self::intent_update(
-				array(
-					'intentId' => 'i-fmt-' . $index,
-					'baseSeq'  => 0,
-					'type'     => 'format_text',
-					'payload'  => array(
-						'syncId' => $sync_id,
-						'field'  => 'content',
-						'start'  => $span['start'],
-						'end'    => $span['end'],
-						'format' => $span['format'],
-						'on'     => true,
-					),
-				)
-			);
-		}
+		$format_ops = WP_Intent_Log_Text_Ops::format_change(
+			array(
+				'text'    => $field['text'],
+				'formats' => array(),
+			),
+			$field
+		);
+		$this->assertNotEmpty( $format_ops );
+		$updates[] = self::intent_update(
+			array(
+				'intentId' => 'i-fmt',
+				'baseSeq'  => 0,
+				'type'     => 'edit_text',
+				'payload'  => array(
+					'syncId' => $sync_id,
+					'field'  => 'content',
+					'ops'    => $format_ops,
+				),
+			)
+		);
 
 		$result = $engine->handle_updates( $this->room(), 301, 0, $updates, array() );
 		foreach ( $result['verdicts'] as $verdict ) {

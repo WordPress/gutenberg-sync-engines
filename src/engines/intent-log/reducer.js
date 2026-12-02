@@ -313,43 +313,6 @@ export function applyIntent( doc, intent ) {
 			return applied( next );
 		}
 
-		case IntentTypes.FORMAT_TEXT: {
-			const block = getBlock( next, payload.syncId );
-			if ( ! block ) {
-				return discarded( next, 'missing-target' );
-			}
-			const field = ensureField( block, payload.field );
-			const start = Math.min( payload.start, field.text.length );
-			const end = Math.min( payload.end, field.text.length );
-			if ( end <= start ) {
-				return discarded( next, 'empty-after-clamp' );
-			}
-			if ( payload.on ) {
-				field.formats.push( { start, end, format: payload.format } );
-				return applied( next );
-			}
-			/** @type {FormatSpan[]} */
-			const nextFormats = [];
-			for ( const span of field.formats ) {
-				if (
-					span.format !== payload.format ||
-					span.end <= start ||
-					span.start >= end
-				) {
-					nextFormats.push( span );
-					continue;
-				}
-				if ( span.start < start ) {
-					nextFormats.push( { ...span, end: start } );
-				}
-				if ( span.end > end ) {
-					nextFormats.push( { ...span, start: end } );
-				}
-			}
-			field.formats = nextFormats;
-			return applied( next );
-		}
-
 		case IntentTypes.SET_TEXT: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {

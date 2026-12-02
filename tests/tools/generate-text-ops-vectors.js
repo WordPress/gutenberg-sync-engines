@@ -24,6 +24,7 @@ import {
 	baseLength,
 	changeLength,
 	changes,
+	formatChange,
 	isInsideRemoved,
 	isValid,
 	joinEdits,
@@ -81,30 +82,77 @@ function randomOps( length ) {
 		}
 		const kind = pick( kinds );
 		if ( kind === 'insert' ) {
-			ops.push( { insert: randomText( 1 + int( 3 ) ) } );
+			const op = { insert: randomText( 1 + int( 3 ) ) };
+			if ( rng() < 0.3 ) {
+				op.attributes = randomAttributes( false );
+			}
+			ops.push( op );
 		} else {
 			const size = 1 + int( Math.min( left, 6 ) );
-			ops.push( { [ kind ]: size } );
+			const op = { [ kind ]: size };
+			if ( kind === 'retain' && rng() < 0.4 ) {
+				op.attributes = randomAttributes( true );
+			}
+			ops.push( op );
 			at += size;
 		}
 		last = kind;
 	}
-	while ( ops.length > 0 && 'retain' in ops[ ops.length - 1 ] ) {
+	while (
+		ops.length > 0 &&
+		'retain' in ops[ ops.length - 1 ] &&
+		! ops[ ops.length - 1 ].attributes
+	) {
 		ops.pop();
 	}
 	return ops.length > 0 ? ops : [ { insert: pick( PIECES ) } ];
 }
 
-function randomFormats( length ) {
+/**
+ * One or two random formats for a step, names in order.
+ *
+ * @param {boolean} allowOff Whether a format may be turned off.
+ * @return {Object} Formats.
+ */
+function randomAttributes( allowOff ) {
+	const names = [ pick( FORMATS ) ];
+	if ( rng() < 0.3 ) {
+		const second = pick( FORMATS );
+		if ( ! names.includes( second ) ) {
+			names.push( second );
+		}
+	}
+	const attributes = {};
+	for ( const name of names.sort() ) {
+		attributes[ name ] = allowOff && rng() < 0.35 ? null : true;
+	}
+	return attributes;
+}
+
+/**
+ * Random format ranges over a text. No range starts or ends inside an
+ * emoji: the document never holds such a range.
+ *
+ * @param {string} text Text.
+ * @return {Array} Ranges.
+ */
+function randomFormats( text ) {
+	const length = text.length;
+	const whole = ( index ) => {
+		const code = text.charCodeAt( index );
+		if ( index > 0 && code >= 0xdc00 && code <= 0xdfff ) {
+			return index - 1;
+		}
+		return index;
+	};
 	const formats = [];
 	const count = int( 4 );
 	for ( let i = 0; i < count && length > 0; i++ ) {
-		const start = int( length );
-		formats.push( {
-			start,
-			end: start + 1 + int( length - start ),
-			format: pick( FORMATS ),
-		} );
+		const start = whole( int( length ) );
+		const end = whole( start + 1 + int( length - start ) );
+		if ( end > start ) {
+			formats.push( { start, end, format: pick( FORMATS ) } );
+		}
 	}
 	return formats;
 }
@@ -121,6 +169,7 @@ const cases = {
 	splitAt: [],
 	shift: [],
 	joinEdits: [],
+	formatChange: [],
 };
 
 // Shapes a tab could send: the valid ones, and one of each kind of fault.
@@ -147,6 +196,42 @@ for ( const value of [
 	[ { delete: 1 }, { delete: 1 } ],
 	[ { delete: 1 }, { insert: 'a' } ],
 	[ { insert: 'a', attributes: { bold: true } } ],
+	[ { insert: 'a', attributes: { bold: null } } ],
+	[ { insert: 'a', attributes: {} } ],
+	[ { insert: 'a', attributes: [] } ],
+	[ { insert: 'a', attributes: { bold: 'yes' } } ],
+	[ { insert: 'a', attributes: { '': true } } ],
+	[ { retain: 3, attributes: { bold: true } } ],
+	[ { retain: 3, attributes: { bold: null, em: true } } ],
+	[ { retain: 3, attributes: { bold: false } } ],
+	[ { retain: 3 }, { retain: 2, attributes: { bold: true } } ],
+	[ { retain: 2, attributes: { bold: true } }, { retain: 3 } ],
+	[
+		{ retain: 2, attributes: { bold: true } },
+		{ retain: 3, attributes: { bold: true } },
+	],
+	[
+		{ retain: 2, attributes: { bold: true, em: true } },
+		{ retain: 3, attributes: { em: true, bold: true } },
+	],
+	[
+		{ retain: 2, attributes: { bold: true } },
+		{ retain: 3, attributes: { bold: null } },
+	],
+	[ { insert: 'a' }, { insert: 'b', attributes: { em: true } } ],
+	[
+		{ insert: 'a', attributes: { em: true } },
+		{ insert: 'b', attributes: { em: true } },
+	],
+	[ { delete: 1, attributes: { bold: true } } ],
+	[ { insert: 'a' }, { delete: 1 }, { retain: 2, attributes: { em: null } } ],
+	[
+		{
+			retain: 1,
+			attributes: { 'a|{"href":"https://example.org/é"}': true },
+		},
+	],
+	[ { retain: 1, attributes: null } ],
 	[ { insert: 'a', retain: 1 } ],
 	[ {} ],
 	[ null ],
@@ -171,6 +256,11 @@ for ( const [ text, ops ] of [
 	[ 'a🎉b', [ { retain: 3 }, { delete: 2 } ] ],
 	[ '', [ { insert: 'x' } ] ],
 	[ '', [ { delete: 1 } ] ],
+	[ 'a🎉b', [ { retain: 2, attributes: { bold: true } } ] ],
+	[ 'a🎉b', [ { retain: 1 }, { retain: 1, attributes: { bold: true } } ] ],
+	[ 'a🎉b', [ { retain: 1 }, { retain: 2, attributes: { bold: null } } ] ],
+	[ 'a🎉b', [ { retain: 5, attributes: { bold: true } } ] ],
+	[ 'a🎉b', [ { retain: 2 }, { insert: 'x', attributes: { bold: true } } ] ],
 	[ '🎉😀', [ { retain: 2 }, { insert: 'é' }, { delete: 2 } ] ],
 	[ '🎉😀', [ { retain: 1 }, { insert: 'é' }, { delete: 2 } ] ],
 ] ) {
@@ -187,7 +277,7 @@ for ( let i = 0; i < 160; i++ ) {
 					{ insert: pick( PIECES ) },
 			  ]
 			: randomOps( text.length );
-	const field = { text, formats: randomFormats( text.length ) };
+	const field = { text, formats: randomFormats( text ) };
 	const after = JSON.parse( JSON.stringify( field ) );
 	const problem = apply( after, ops );
 	cases.misfit.push( { text, ops, expected: misfit( ops, text ) } );
@@ -251,6 +341,20 @@ for ( let i = 0; i < 60; i++ ) {
 		second,
 		join,
 		expected: joinEdits( first, second, join ),
+	} );
+}
+
+for ( let i = 0; i < 80; i++ ) {
+	const text = randomText( 2 + int( 10 ) );
+	const before = { text, formats: randomFormats( text ) };
+	const after = {
+		text: i % 10 === 0 ? `${ text }x` : text,
+		formats: randomFormats( text ),
+	};
+	cases.formatChange.push( {
+		before,
+		after,
+		expected: formatChange( before, after ),
 	} );
 }
 

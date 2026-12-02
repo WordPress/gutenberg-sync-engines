@@ -42,7 +42,16 @@ export interface EngineDocument {
  * N units, insert a string, or delete N units. Positions count UTF-16
  * units.
  */
-export type TextOp = { retain: number } | { insert: string } | { delete: number };
+export type TextOp =
+	| { retain: number; attributes?: TextAttributes }
+	| { insert: string; attributes?: TextAttributes }
+	| { delete: number };
+
+/**
+ * The formats of one step of a text edit, by format id. `true` turns a
+ * format on. `null` turns it off, and only a keep may hold it.
+ */
+export type TextAttributes = Record< string, true | null >;
 
 /**
  * The mark a tab puts on an edit it has not sent yet, when the edit
@@ -273,14 +282,6 @@ export interface TextPayload {
 	offset: number;
 	/** The steps of a text edit (edit_text). */
 	ops: TextOp[];
-	/** Range start (format_text). */
-	start: number;
-	/** Range end (exclusive). */
-	end: number;
-	/** Whether format_text adds (true) or removes. */
-	on: boolean;
-	/** Format id (format_text). */
-	format: string;
 	/** Whole replacement (set_text). */
 	newText: string;
 }

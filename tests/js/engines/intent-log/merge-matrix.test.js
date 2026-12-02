@@ -50,7 +50,7 @@ import {
 	takeAnswers,
 	takeToSend,
 } from '../../../../src/engines/intent-log/client.js';
-import { textOps, verifyEffect } from './simulator.js';
+import { formatOps, textOps, verifyEffect } from './simulator.js';
 
 const baseDoc = () =>
 	createDocument( [
@@ -103,9 +103,9 @@ const FACTORIES = {
 		IntentTypes.EDIT_TEXT,
 		{ syncId: 'p1', ops: textOps( 4, 3, 'OW' ) },
 	],
-	'format_text span': () => [
-		IntentTypes.FORMAT_TEXT,
-		{ syncId: 'p1', start: 2, end: 9, format: 'bold', on: true },
+	'edit_text format span': () => [
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'p1', ops: formatOps( 2, 9, 'bold', true ) },
 	],
 	'split_block mid': ( actor ) => [
 		IntentTypes.SPLIT_BLOCK,

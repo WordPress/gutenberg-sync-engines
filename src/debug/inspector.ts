@@ -135,10 +135,6 @@ function summarizeIntentPayload(
 	switch ( type ) {
 		case 'edit_text':
 			return `${ target } ${ summarizeOps( payload.ops ) }`;
-		case 'format_text':
-			return `${ target } [${ payload.start },${ payload.end }) ${
-				payload.format
-			} ${ payload.on ? 'on' : 'off' }`;
 		case 'set_attr':
 			return `${ payload.syncId } ${ payload.key }=${ JSON.stringify(
 				payload.value

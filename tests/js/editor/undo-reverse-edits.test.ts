@@ -187,6 +187,32 @@ describe( 'undo: the reverse of one text edit', () => {
 		expect( reverseOf( [ { retain: 3 } ] ) ).toBeNull();
 	} );
 
+	it( 'turns off the format an edit turned on', () => {
+		// "quick" became bold.
+		expect(
+			reverseOf( [
+				{ retain: 4 },
+				{ retain: 5, attributes: { bold: true } },
+			] )?.payload.ops
+		).toEqual( [
+			{ retain: 4 },
+			{ retain: 5, attributes: { bold: null } },
+		] );
+	} );
+
+	it( 'has no reverse for a format turned off where the text did not have it', () => {
+		// Bold is turned off for "quick", which was not bold. The edit
+		// changed nothing, so there is nothing to undo. A reverse that
+		// said "off" once more would take away bold that someone else
+		// added in the meantime.
+		expect(
+			reverseOf( [
+				{ retain: 4 },
+				{ retain: 5, attributes: { bold: null } },
+			] )
+		).toBeNull();
+	} );
+
 	it( 'reverses the parts of an edit that a split divided, the last part first', () => {
 		// One removal that reaches from the first paragraph into the
 		// second: "fox" and "ju".
@@ -224,9 +250,19 @@ describe( 'undo: the reverse of one text edit', () => {
 } );
 
 describe( 'undo: the reverse edits', () => {
-	it.each( [ 'format_text', 'edit_text' ] )(
+	it.each( [
+		// The format covers "lo wo". The delete removes it.
+		[
+			'format',
+			[
+				{ retain: 3 },
+				{ retain: 5, attributes: { bold: true as const } },
+			],
+		],
+		[ 'delete', changeOps( 3, 5, '' ) ],
+	] )(
 		'undo and redo keep a %s that a split divided in one piece',
-		( type ) => {
+		( kind, ops ) => {
 			const { wire, session, link, undo, edit, serverText } = harness();
 			const peer = createIntentLogSession( { userId: 2, clientId: 22 } );
 			const peerLink = connect( wire, peer );
@@ -234,16 +270,8 @@ describe( 'undo: the reverse edits', () => {
 			// Both edits are authored against the unsplit text; the split arrives first.
 			edit( [
 				{
-					type,
-					payload: {
-						syncId: 'p1',
-						field: 'content',
-						// The format covers "lo wo". The text edit
-						// removes it.
-						...( type === 'format_text'
-							? { start: 3, end: 8, format: 'bold', on: true }
-							: { ops: changeOps( 3, 5, '' ) } ),
-					},
+					type: 'edit_text',
+					payload: { syncId: 'p1', field: 'content', ops },
 				},
 			] );
 			peer.author( 'split_block', {
@@ -255,14 +283,26 @@ describe( 'undo: the reverse edits', () => {
 			peerLink.poll();
 			link.settle();
 			const expected = wire.doc();
-			if ( type === 'edit_text' ) {
+			const serverFormats = ( syncId: string ) =>
+				getBlock( wire.doc(), syncId )?.fields.content?.formats;
+			if ( kind === 'delete' ) {
 				expect( serverText( 'p1' ) ).toBe( 'Hel' );
 				expect( serverText( 'tail' ) ).toBe( 'rld' );
+			} else {
+				// "lo" in the first block and " wo" in the second.
+				expect( serverFormats( 'p1' ) ).toEqual( [
+					{ start: 3, end: 5, format: 'bold' },
+				] );
+				expect( serverFormats( 'tail' ) ).toEqual( [
+					{ start: 0, end: 3, format: 'bold' },
+				] );
 			}
 			undo.undo();
 			link.settle();
 			expect( serverText( 'p1' ) ).toBe( 'Hello' );
 			expect( serverText( 'tail' ) ).toBe( ' world' );
+			expect( serverFormats( 'p1' ) ).toEqual( [] );
+			expect( serverFormats( 'tail' ) ).toEqual( [] );
 			undo.redo();
 			link.settle();
 			expect( wire.doc() ).toEqual( expected );

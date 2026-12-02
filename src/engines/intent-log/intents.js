@@ -42,10 +42,9 @@ export const IntentTypes = {
 	SPLIT_BLOCK: 'split_block',
 	MERGE_BLOCKS: 'merge_blocks',
 	TRANSFORM_BLOCK: 'transform_block',
-	// Text family. One edit carries every insert, delete and rewrite, as
-	// Delta steps (see text-ops.js).
+	// Text family. One edit carries every insert, delete, rewrite and
+	// format change, as Delta steps (see text-ops.js).
 	EDIT_TEXT: 'edit_text',
-	FORMAT_TEXT: 'format_text',
 	// Coarse family (server-agent decomposer fallback).
 	SET_TEXT: 'set_text',
 };
@@ -57,8 +56,6 @@ const isStringOrNull = ( v ) => v === null || isString( v );
 /** @type {PayloadPredicate} */
 const isNonNegativeInt = ( v ) =>
 	Number.isInteger( v ) && /** @type {number} */ ( v ) >= 0;
-/** @type {PayloadPredicate} */
-const isBoolean = ( v ) => typeof v === 'boolean';
 /** @type {PayloadPredicate} */
 const isText = ( v ) => typeof v === 'string';
 /** @type {PayloadPredicate} */
@@ -136,14 +133,6 @@ const PAYLOAD_SCHEMAS = {
 		field: isString,
 		ops: isValidOps,
 	},
-	[ IntentTypes.FORMAT_TEXT ]: {
-		syncId: isString,
-		field: isString,
-		start: isNonNegativeInt,
-		end: isNonNegativeInt,
-		format: isString,
-		on: isBoolean,
-	},
 	[ IntentTypes.SET_TEXT ]: {
 		syncId: isString,
 		field: isString,
@@ -152,10 +141,7 @@ const PAYLOAD_SCHEMAS = {
 	},
 };
 
-export const TEXT_INTENT_TYPES = new Set( [
-	IntentTypes.EDIT_TEXT,
-	IntentTypes.FORMAT_TEXT,
-] );
+export const TEXT_INTENT_TYPES = new Set( [ IntentTypes.EDIT_TEXT ] );
 
 /**
  * Creates a validated, frozen intent.
@@ -196,16 +182,6 @@ export function createIntent( type, payload, envelope ) {
 				', '
 			) }`
 		);
-	}
-	if (
-		type === IntentTypes.FORMAT_TEXT &&
-		/** @type {number} */ ( payload.end ) <
-			/** @type {number} */ ( payload.start )
-	) {
-		throw new TypeError( `Range end before start for "${ type }"` );
-	}
-	if ( type === IntentTypes.FORMAT_TEXT && payload.end === payload.start ) {
-		throw new TypeError( `Empty range for "${ type }"` );
 	}
 	if ( ! envelope || ! isString( envelope.authorTabId ) ) {
 		throw new TypeError( 'Envelope requires an authorTabId' );

@@ -26,7 +26,7 @@ import {
 	serverDocAt,
 	serverIngestBatch,
 } from '../../../../src/engines/intent-log/rebase.js';
-import { textOps } from './simulator.js';
+import { formatOps, textOps } from './simulator.js';
 
 const baseDoc = () =>
 	createDocument( [
@@ -236,7 +236,7 @@ test( 'escalation rule 1: edits inside a deleted subtree hold; delete-delete dis
 	assert.equal( server.proposals[ 0 ].authorTabId, 'bob' );
 } );
 
-test( 'escalation rule 2: destructive range intersections hold; formats never do', () => {
+test( 'escalation rule 2: destructive range intersections hold; a format over the same text does not', () => {
 	const server = createServer( baseDoc() );
 	// alice deletes "lo wo".
 	serverIngestBatch( server, [ edit( 'alice', 'p1', textOps( 3, 5, '' ) ) ] );
@@ -248,12 +248,9 @@ test( 'escalation rule 2: destructive range intersections hold; formats never do
 		edit( 'carol', 'p1', textOps( 6, 4, 'WORL' ) ),
 	] );
 	const [ formatOverlap ] = serverIngestBatch( server, [
-		makeActor( 'dave' )( IntentTypes.FORMAT_TEXT, {
+		makeActor( 'dave' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 0,
-			end: 11,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 0, 11, 'bold', true ),
 		} ),
 	] );
 	assert.deepEqual( insertInside, {
@@ -340,13 +337,11 @@ test( 'an edit that follows a set-aside edit of the same batch goes to review wi
 			syncId: 'p3',
 			ops: textOps( 4, 0, '.' ),
 		} ),
-		// A format range never follows a set-aside edit.
-		bob( IntentTypes.FORMAT_TEXT, {
+		// A format in the field the split changed: it reads that field
+		// like typing does.
+		bob( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 0,
-			end: 2,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 0, 2, 'bold', true ),
 		} ),
 	] );
 	const follows = { status: 'held', reason: 'dependent-on-held' };
@@ -356,7 +351,7 @@ test( 'an edit that follows a set-aside edit of the same batch goes to review wi
 		follows,
 		follows,
 		{ status: 'applied' },
-		{ status: 'applied' },
+		follows,
 	] );
 	// Every one of them names the row that settled the first.
 	assert.deepEqual(
@@ -369,10 +364,12 @@ test( 'an edit that follows a set-aside edit of the same batch goes to review wi
 			[ 'dependent-on-held', 0 ],
 			[ 'dependent-on-held', 0 ],
 			[ 'dependent-on-held', 0 ],
+			[ 'dependent-on-held', 0 ],
 		]
 	);
 	const doc = headDoc( server );
 	assert.equal( textOf( doc, 'p1' ), 'Helrld' );
+	assert.deepEqual( getBlock( doc, 'p1' ).fields.content.formats, [] );
 	assert.equal( getBlock( doc, 'p1b' ), null );
 	assert.equal( textOf( doc, 'p3' ), 'Tail.' );
 } );
@@ -1145,8 +1142,27 @@ describe( 'phantomOf and dependsOnPhantom', () => {
 			),
 			phantom
 		);
-		// Another field of the block, another block, a format range, and
-		// a setting do not count on it.
+		// A format in that field reads it too.
+		assert.equal(
+			dependsOnPhantom(
+				[ phantom ],
+				edit( 'bob', 'p1', formatOps( 0, 2, 'bold', true ) )
+			),
+			phantom
+		);
+		// Another field of the block, another block, and a setting do not
+		// count on it.
+		assert.equal(
+			dependsOnPhantom(
+				[ phantom ],
+				bob( IntentTypes.EDIT_TEXT, {
+					syncId: 'p1',
+					field: 'citation',
+					ops: formatOps( 0, 2, 'bold', true ),
+				} )
+			),
+			null
+		);
 		for ( const later of [
 			bob( IntentTypes.EDIT_TEXT, {
 				syncId: 'p1',
@@ -1154,13 +1170,6 @@ describe( 'phantomOf and dependsOnPhantom', () => {
 				ops: textOps( 0, 0, 'y' ),
 			} ),
 			edit( 'bob', 'p3', textOps( 0, 0, 'y' ) ),
-			bob( IntentTypes.FORMAT_TEXT, {
-				syncId: 'p1',
-				start: 0,
-				end: 2,
-				format: 'bold',
-				on: true,
-			} ),
 			bob( IntentTypes.SET_ATTR, {
 				syncId: 'p1',
 				key: 'align',

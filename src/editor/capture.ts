@@ -49,8 +49,7 @@ import { findTextChange, type CaretHint, type TextChange } from './text-change';
  *   remove                     remove_block
  *   move                       move_block, for the block that moved
  *   set-attribute, plain       set_attr, or remove_attr when cleared
- *   set-attribute, text        edit_text,
- *                              format_text
+ *   set-attribute, text        edit_text (text and formats)
  *   set-block-property "name"  transform_block
  *
  * Four shapes are recognised across the operations of one batch, so that
@@ -1103,7 +1102,9 @@ export function captureBlockOperations(
 	const emitTextChange = (
 		syncId: string,
 		field: string,
-		change: TextChange
+		change: TextChange,
+		next: EngineField,
+		current: EngineField
 	) => {
 		emit( 'edit_text', {
 			syncId,
@@ -1111,7 +1112,9 @@ export function captureBlockOperations(
 			ops: changeOps(
 				change.start,
 				change.removed.length,
-				change.inserted
+				change.inserted,
+				next,
+				current
 			),
 		} );
 	};
@@ -1190,7 +1193,7 @@ export function captureBlockOperations(
 		}
 
 		if ( change ) {
-			emitTextChange( syncId, name, change );
+			emitTextChange( syncId, name, change, next, current );
 		}
 
 		const after = getBlock( working, syncId )?.fields[ name ];

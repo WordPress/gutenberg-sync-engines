@@ -4,13 +4,13 @@
  * A format range is `{ start, end, format }` over the field's text. A text
  * edit moves the ranges with the text:
  *
- * - text typed inside a range joins it;
- * - text typed at the start of a range, or at its end, does not;
- * - a rewrite removes first and types second, so text that replaces the end
- *   of a bold word is not bold.
+ * - typed text has exactly the formats its step names, so plain text typed
+ *   inside a bold word is not bold, and it cuts the range in two;
+ * - typed text that names bold joins the bold range it touches;
+ * - a format change is a step of a text edit too: a keep with formats.
  *
- * The same rules hold when one person formats a word while another types
- * in it: both orders give the same ranges.
+ * When one person formats a word while another types strictly inside it,
+ * the typed text gets the format. Both orders give the same ranges.
  */
 
 import assert from 'node:assert/strict';
@@ -36,7 +36,7 @@ import {
 	createClient,
 	flushClient,
 } from '../../../../src/engines/intent-log/client.js';
-import { textOps } from './simulator.js';
+import { formatOps, textOps } from './simulator.js';
 
 // "quick" is at 4..9.
 const TEXT = 'The quick brown fox';
@@ -67,12 +67,21 @@ const textEdit = ( authorTabId, ops ) =>
 		{ authorTabId, baseSeq: 0, intentId: `${ authorTabId }#0` }
 	);
 
-const boldQuick = ( authorTabId ) =>
-	createIntent(
-		IntentTypes.FORMAT_TEXT,
-		{ syncId: 'p1', start: 4, end: 9, format: 'bold', on: true },
-		{ authorTabId, baseSeq: 0, intentId: `${ authorTabId }#0` }
-	);
+const boldQuick = ( authorTabId, on = true ) =>
+	textEdit( authorTabId, formatOps( 4, 9, 'bold', on ) );
+
+// The steps that type bold text at one place.
+const boldTyped = ( start, removed, inserted ) => {
+	const ops = [];
+	if ( start > 0 ) {
+		ops.push( { retain: start } );
+	}
+	ops.push( { insert: inserted, attributes: { bold: true } } );
+	if ( removed > 0 ) {
+		ops.push( { delete: removed } );
+	}
+	return ops;
+};
 
 // The field after one text edit of the paragraph with "quick" bold.
 const afterEdit = ( ops ) => {
@@ -91,13 +100,36 @@ const boldText = ( field ) =>
 		.map( ( range ) => field.text.slice( range.start, range.end ) );
 
 describe( 'typing next to and inside a bold word', () => {
-	test( 'text typed inside the word is bold', () => {
-		const field = afterEdit( textOps( 6, 0, 'XX' ) );
+	test( 'text typed inside the word is bold when its step names bold', () => {
+		const field = afterEdit( boldTyped( 6, 0, 'XX' ) );
 		assert.equal( field.text, 'The quXXick brown fox' );
 		assert.deepEqual( field.formats, [
 			{ start: 4, end: 11, format: 'bold' },
 		] );
 		assert.deepEqual( boldText( field ), [ 'quXXick' ] );
+	} );
+
+	test( 'plain text typed inside the word is not bold, and cuts the range in two', () => {
+		const field = afterEdit( textOps( 6, 0, 'XX' ) );
+		assert.equal( field.text, 'The quXXick brown fox' );
+		assert.deepEqual( field.formats, [
+			{ start: 4, end: 6, format: 'bold' },
+			{ start: 8, end: 11, format: 'bold' },
+		] );
+		assert.deepEqual( boldText( field ), [ 'qu', 'ick' ] );
+	} );
+
+	test( 'bold text typed at the start or the end of the word joins the range', () => {
+		const atStart = afterEdit( boldTyped( 4, 0, 'XX' ) );
+		assert.deepEqual( atStart.formats, [
+			{ start: 4, end: 11, format: 'bold' },
+		] );
+		assert.deepEqual( boldText( atStart ), [ 'XXquick' ] );
+		const atEnd = afterEdit( boldTyped( 9, 0, 'XX' ) );
+		assert.deepEqual( atEnd.formats, [
+			{ start: 4, end: 11, format: 'bold' },
+		] );
+		assert.deepEqual( boldText( atEnd ), [ 'quickXX' ] );
 	} );
 
 	test( 'text typed at the start of the word is not bold', () => {
@@ -139,14 +171,25 @@ describe( 'replacing part of a bold word', () => {
 		assert.deepEqual( boldText( field ), [ 'ick' ] );
 	} );
 
-	test( 'text that replaces the middle of the word is bold', () => {
+	test( 'text that replaces the middle of the word is bold when its step names bold', () => {
 		// "uic" becomes "XY".
-		const field = afterEdit( textOps( 5, 3, 'XY' ) );
+		const field = afterEdit( boldTyped( 5, 3, 'XY' ) );
 		assert.equal( field.text, 'The qXYk brown fox' );
 		assert.deepEqual( field.formats, [
 			{ start: 4, end: 8, format: 'bold' },
 		] );
 		assert.deepEqual( boldText( field ), [ 'qXYk' ] );
+	} );
+
+	test( 'plain text that replaces the middle of the word is not bold', () => {
+		// "uic" becomes "XY".
+		const field = afterEdit( textOps( 5, 3, 'XY' ) );
+		assert.equal( field.text, 'The qXYk brown fox' );
+		assert.deepEqual( field.formats, [
+			{ start: 4, end: 5, format: 'bold' },
+			{ start: 7, end: 8, format: 'bold' },
+		] );
+		assert.deepEqual( boldText( field ), [ 'q', 'k' ] );
 	} );
 
 	test( 'text that replaces the end of the word is NOT bold', () => {
@@ -217,21 +260,24 @@ describe( 'one person makes a word bold while the other types in it', () => {
 	 * Both edits were made on the plain paragraph. Runs them on the server
 	 * alone and through two tabs, with each of the two accepted first.
 	 *
-	 * @param {Array} typing The steps of the person who types.
+	 * @param {Array}   typing  The steps of the person who types.
+	 * @param {Array}   formats The format ranges both started from.
+	 * @param {boolean} on      Whether the other person turns bold on.
 	 * @return {Object[]} The field every run ends with.
 	 */
-	const everyRun = ( typing ) => {
+	const everyRun = ( typing, formats = [], on = true ) => {
+		const startDoc = () => docWith( formats );
 		const fields = [];
 		for ( const typingFirst of [ true, false ] ) {
 			const typed = textEdit( 'alice', typing );
-			const bold = boldQuick( 'bob' );
+			const bold = boldQuick( 'bob', on );
 			let order = [ bold, typed ];
 			if ( typingFirst ) {
 				order = [ typed, bold ];
 			}
 
 			// The server alone.
-			const server = createServer( docWith() );
+			const server = createServer( startDoc() );
 			for ( const intent of order ) {
 				const [ verdict ] = serverIngestBatch( server, [ intent ] );
 				assert.deepEqual( verdict, { status: 'applied' } );
@@ -239,10 +285,10 @@ describe( 'one person makes a word bold while the other types in it', () => {
 			fields.push( contentOf( headDoc( server ) ) );
 
 			// Two tabs.
-			const tabServer = createServer( docWith() );
+			const tabServer = createServer( startDoc() );
 			const tabs = {
-				alice: createClient( 'alice', docWith() ),
-				bob: createClient( 'bob', docWith() ),
+				alice: createClient( 'alice', startDoc() ),
+				bob: createClient( 'bob', startDoc() ),
 			};
 			authorIntent( tabs.alice, typed );
 			authorIntent( tabs.bob, bold );
@@ -290,6 +336,47 @@ describe( 'one person makes a word bold while the other types in it', () => {
 			assert.equal( field.text, 'The quickXX brown fox' );
 			assert.deepEqual( field.formats, [
 				{ start: 4, end: 9, format: 'bold' },
+			] );
+		}
+	} );
+
+	test( 'bold text typed at the start or the end of the word joins the range', () => {
+		// The typed text names bold itself, so it touches the new range
+		// and the two become one.
+		for ( const field of everyRun( boldTyped( 4, 0, 'XX' ) ) ) {
+			assert.equal( field.text, 'The XXquick brown fox' );
+			assert.deepEqual( field.formats, [
+				{ start: 4, end: 11, format: 'bold' },
+			] );
+		}
+		for ( const field of everyRun( boldTyped( 9, 0, 'XX' ) ) ) {
+			assert.equal( field.text, 'The quickXX brown fox' );
+			assert.deepEqual( field.formats, [
+				{ start: 4, end: 11, format: 'bold' },
+			] );
+		}
+	} );
+
+	test( 'a bold letter typed inside the word loses bold when the other person turns bold off for the word', () => {
+		for ( const field of everyRun(
+			boldTyped( 6, 0, 'X' ),
+			[ BOLD_QUICK ],
+			false
+		) ) {
+			assert.equal( field.text, 'The quXick brown fox' );
+			assert.deepEqual( field.formats, [] );
+		}
+	} );
+
+	test( 'a bold letter typed at the end of the word keeps bold when the other person turns bold off for the word', () => {
+		for ( const field of everyRun(
+			boldTyped( 9, 0, 'X' ),
+			[ BOLD_QUICK ],
+			false
+		) ) {
+			assert.equal( field.text, 'The quickX brown fox' );
+			assert.deepEqual( field.formats, [
+				{ start: 9, end: 10, format: 'bold' },
 			] );
 		}
 	} );

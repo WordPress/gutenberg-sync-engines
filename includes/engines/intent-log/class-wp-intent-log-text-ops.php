@@ -26,6 +26,17 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 	 *     // Select "quick" and type "fast" (a rewrite).
 	 *     array( array( 'retain' => 4 ), array( 'insert' => 'fast' ), array( 'delete' => 5 ) )
 	 *
+	 * A keep or an insert can carry `attributes`: the formats of that text,
+	 * the way the Delta library itself writes them. A name is a format id
+	 * (see WP_Intent_Log_Rich_Text). `true` turns the format on, and `null`
+	 * on a keep turns it off. An insert has exactly the formats it names.
+	 *
+	 *     // Make "quick" bold.
+	 *     array( array( 'retain' => 4 ), array( 'retain' => 5, 'attributes' => array( 'strong' => true ) ) )
+	 *
+	 *     // Type a bold "X" inside "quick".
+	 *     array( array( 'retain' => 6 ), array( 'insert' => 'X', 'attributes' => array( 'strong' => true ) ) )
+	 *
 	 * Steps travel as PHP arrays, the shape `json_decode( $json, true )`
 	 * gives. The library works with objects, so this class converts on the
 	 * way in and on the way out.
@@ -194,10 +205,102 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		}
 
 		/**
+		 * The formats of a step, or null when it has none.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $op A step.
+		 * @return array|null The formats: format id => true or null.
+		 */
+		private static function step_formats( array $op ): ?array {
+			if ( array_key_exists( 'attributes', $op ) && is_array( $op['attributes'] ) ) {
+				return $op['attributes'];
+			}
+			return null;
+		}
+
+		/**
+		 * Whether a value is a well-formed set of formats for one step: at
+		 * least one name, no empty name, and only the values a step may
+		 * hold.
+		 *
+		 * A JSON list is refused. PHP reads `[ true ]` and `{ "0": true }`
+		 * as the same array, so both are refused.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $attributes Candidate formats.
+		 * @param bool  $allow_off  Whether `null` (turn the format off) is
+		 *                          allowed. It is on a keep, not on an insert.
+		 * @return bool Whether the formats are well formed.
+		 */
+		private static function is_valid_attributes( $attributes, bool $allow_off ): bool {
+			if ( ! is_array( $attributes ) || 0 === count( $attributes ) ) {
+				return false;
+			}
+			if ( array_keys( $attributes ) === range( 0, count( $attributes ) - 1 ) ) {
+				return false;
+			}
+			foreach ( $attributes as $name => $value ) {
+				$name = (string) $name;
+				if ( '' === $name || ! self::is_well_formed( $name ) ) {
+					return false;
+				}
+				if ( true !== $value && ! ( $allow_off && null === $value ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/**
+		 * Compares two format ids the way the rest of the engine orders
+		 * them.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param int|string $a A format id.
+		 * @param int|string $b Another format id.
+		 * @return int Below zero, zero, or above zero.
+		 */
+		private static function compare_names( $a, $b ): int {
+			return strcmp( (string) $a, (string) $b );
+		}
+
+		/**
+		 * The formats of a step as one string, the same for the same
+		 * formats in any order. Empty for a step without formats.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $op A step.
+		 * @return string The formats, as text.
+		 */
+		private static function attributes_key( array $op ): string {
+			$attributes = self::step_formats( $op );
+			if ( null === $attributes ) {
+				return '';
+			}
+			uksort( $attributes, array( self::class, 'compare_names' ) );
+			$key = '';
+			foreach ( $attributes as $name => $value ) {
+				$name = (string) $name;
+				$key .= strlen( $name ) . ':' . $name;
+				if ( true === $value ) {
+					$key .= '+';
+				} else {
+					$key .= '-';
+				}
+			}
+			return $key;
+		}
+
+		/**
 		 * Whether a value is a well-formed list of steps, in the one form
 		 * the library itself writes: no empty step, no two steps of the same
-		 * kind in a row, an insert before the delete it replaces, and no
-		 * keep at the end. Says nothing about a text: see misfit().
+		 * kind and the same formats in a row, an insert before the delete it
+		 * replaces, and no keep at the end unless it changes formats. Says
+		 * nothing about a text: see misfit().
 		 *
 		 * @since n.e.x.t
 		 *
@@ -213,12 +316,23 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 			if ( array_keys( $ops ) !== range( 0, count( $ops ) - 1 ) ) {
 				return false;
 			}
-			$previous = '';
+			$previous         = '';
+			$previous_formats = '';
 			foreach ( $ops as $op ) {
-				if ( ! is_array( $op ) || 1 !== count( $op ) ) {
+				if ( ! is_array( $op ) ) {
 					return false;
 				}
-				$kind = key( $op );
+				$has_attributes = array_key_exists( 'attributes', $op );
+				$kinds          = array();
+				foreach ( array_keys( $op ) as $key ) {
+					if ( 'attributes' !== $key ) {
+						$kinds[] = $key;
+					}
+				}
+				if ( 1 !== count( $kinds ) ) {
+					return false;
+				}
+				$kind = $kinds[0];
 				if ( 'insert' === $kind ) {
 					if ( ! is_string( $op['insert'] ) || '' === $op['insert'] || ! self::is_well_formed( $op['insert'] ) ) {
 						return false;
@@ -230,12 +344,22 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 				} else {
 					return false;
 				}
-				if ( $kind === $previous || ( 'delete' === $previous && 'insert' === $kind ) ) {
+				if ( $has_attributes ) {
+					if ( 'delete' === $kind || ! self::is_valid_attributes( $op['attributes'], 'retain' === $kind ) ) {
+						return false;
+					}
+				}
+				$formats = self::attributes_key( $op );
+				if (
+					( $kind === $previous && $formats === $previous_formats ) ||
+					( 'delete' === $previous && 'insert' === $kind )
+				) {
 					return false;
 				}
-				$previous = $kind;
+				$previous         = $kind;
+				$previous_formats = $formats;
 			}
-			return 'retain' !== $previous;
+			return 'retain' !== $previous || '' !== $previous_formats;
 		}
 
 		/**
@@ -268,7 +392,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 					return 'out-of-range';
 				}
 				if (
-					$is_delete &&
+					( $is_delete || null !== self::step_formats( $op ) ) &&
 					$has_pairs &&
 					( self::cuts_character( $text, $at ) || self::cuts_character( $text, $at + $length ) )
 				) {
@@ -280,95 +404,188 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		}
 
 		/**
-		 * Shifts format ranges to account for `$length` units inserted at
-		 * `$offset`.
+		 * The steps with the kind first and the format names of every step
+		 * in one order, so that JavaScript and PHP write the same steps the
+		 * same way.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $formats Ranges (by reference).
-		 * @param int   $offset  Insert position.
-		 * @param int   $length  Inserted length.
+		 * @param array $ops Steps.
+		 * @return array The steps.
 		 */
-		public static function shift_formats_for_insert( array &$formats, int $offset, int $length ): void {
-			foreach ( $formats as &$span ) {
-				if ( $offset <= $span['start'] ) {
-					$span['start'] += $length;
-					$span['end']   += $length;
-				} elseif ( $offset < $span['end'] ) {
-					$span['end'] += $length;
+		private static function in_one_order( array $ops ): array {
+			$result = array();
+			foreach ( $ops as $op ) {
+				$attributes = self::step_formats( $op );
+				if ( null === $attributes ) {
+					$result[] = $op;
+					continue;
+				}
+				uksort( $attributes, array( self::class, 'compare_names' ) );
+				if ( array_key_exists( 'insert', $op ) ) {
+					$result[] = array(
+						'insert'     => $op['insert'],
+						'attributes' => $attributes,
+					);
+				} else {
+					$result[] = array(
+						'retain'     => $op['retain'],
+						'attributes' => $attributes,
+					);
 				}
 			}
-			unset( $span );
-		}
-
-		/**
-		 * Shifts format ranges to account for a removed range. Ranges that
-		 * end up empty are dropped.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param array $formats Ranges.
-		 * @param int   $start   Removed range start.
-		 * @param int   $end     Removed range end (exclusive).
-		 * @return array The ranges that are left.
-		 */
-		public static function shift_formats_for_delete( array $formats, int $start, int $end ): array {
-			$removed = $end - $start;
-			$adjust  = static function ( int $position ) use ( $start, $end, $removed ): int {
-				if ( $position <= $start ) {
-					return $position;
-				}
-				if ( $position >= $end ) {
-					return $position - $removed;
-				}
-				return $start;
-			};
-			$result  = array();
-			foreach ( $formats as $span ) {
-				$span['start'] = $adjust( $span['start'] );
-				$span['end']   = $adjust( $span['end'] );
-				if ( $span['end'] > $span['start'] ) {
-					$result[] = $span;
-				}
-			}
-
 			return $result;
 		}
 
 		/**
-		 * Removes a range from a field: its text and its format ranges.
+		 * The positions where the formats of a text can change: its two
+		 * ends and both ends of every range, in order.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $field Field (by reference).
-		 * @param int   $start Range start.
-		 * @param int   $end   Range end (exclusive).
+		 * @param int   $length Length of the text.
+		 * @param array $spans  Format ranges.
+		 * @return int[] Positions, low to high.
 		 */
-		public static function apply_text_delete( array &$field, int $start, int $end ): void {
-			$field['text']    = self::text_slice( $field['text'], 0, $start ) . self::text_slice( $field['text'], $end );
-			$field['formats'] = self::shift_formats_for_delete( $field['formats'], $start, $end );
+		private static function format_cuts( int $length, array $spans ): array {
+			$cuts = array(
+				0       => true,
+				$length => true,
+			);
+			foreach ( $spans as $span ) {
+				$cuts[ max( 0, min( $length, $span['start'] ) ) ] = true;
+				$cuts[ max( 0, min( $length, $span['end'] ) ) ]   = true;
+			}
+			ksort( $cuts, SORT_NUMERIC );
+			return array_keys( $cuts );
 		}
 
 		/**
-		 * Inserts text into a field: its text and its format ranges.
+		 * The formats that cover all of one stretch of a text.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array  $field  Field (by reference).
-		 * @param int    $offset Insert position.
-		 * @param string $text   Inserted text.
+		 * @param array $spans Format ranges.
+		 * @param int   $start Stretch start.
+		 * @param int   $end   Stretch end.
+		 * @return array Format id => true, sorted by format id.
 		 */
-		public static function apply_text_insert( array &$field, int $offset, string $text ): void {
-			$field['text'] = self::text_slice( $field['text'], 0, $offset ) . $text . self::text_slice( $field['text'], $offset );
-			self::shift_formats_for_insert( $field['formats'], $offset, self::text_length( $text ) );
+		private static function formats_covering( array $spans, int $start, int $end ): array {
+			$names = array();
+			foreach ( $spans as $span ) {
+				if ( $span['start'] <= $start && $span['end'] >= $end ) {
+					$names[ $span['format'] ] = true;
+				}
+			}
+			uksort( $names, array( self::class, 'compare_names' ) );
+			return $names;
+		}
+
+		/**
+		 * The formats of a text as the library's document: pieces of text,
+		 * each with the formats that cover all of it.
+		 *
+		 * Only the lengths and the formats matter here, so every unit of
+		 * the text is written as "x". A range that ends inside an emoji
+		 * would otherwise cut it in two, and a PHP string cannot hold half
+		 * of one.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param int   $length Length of the text in UTF-16 units.
+		 * @param array $spans  Format ranges.
+		 * @return Delta The document.
+		 */
+		private static function formats_to_delta( int $length, array $spans ): Delta {
+			$points = self::format_cuts( $length, $spans );
+			$count  = count( $points );
+			$doc    = new Delta();
+			for ( $i = 0; $i + 1 < $count; $i++ ) {
+				$start = $points[ $i ];
+				$end   = $points[ $i + 1 ];
+				$doc->insert( str_repeat( 'x', $end - $start ), self::formats_covering( $spans, $start, $end ) );
+			}
+			return $doc;
+		}
+
+		/**
+		 * The format ranges of the library's document, as formats_to_delta()
+		 * writes it. Neighbouring pieces with the same format become one
+		 * range. An object (a format id that starts with `obj|`) is always
+		 * one range per unit, because each one is a thing of its own. The
+		 * ranges come out by start, then by format id.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param Delta $doc The document.
+		 * @return array Format ranges.
+		 */
+		private static function delta_to_formats( Delta $doc ): array {
+			$at      = 0;
+			$formats = array();
+			$open    = array();
+			foreach ( $doc->ops as $op ) {
+				if ( ! is_string( $op->insert ?? null ) ) {
+					continue;
+				}
+				$start      = $at;
+				$at        += strlen( $op->insert );
+				$attributes = array();
+				if ( isset( $op->attributes ) ) {
+					$attributes = get_object_vars( $op->attributes );
+				}
+				foreach ( $open as $name => $span ) {
+					if ( ! array_key_exists( $name, $attributes ) || true !== $attributes[ $name ] ) {
+						$formats[] = $span;
+						unset( $open[ $name ] );
+					}
+				}
+				foreach ( $attributes as $name => $value ) {
+					if ( true !== $value ) {
+						continue;
+					}
+					$format = (string) $name;
+					if ( 0 === strpos( $format, 'obj|' ) ) {
+						for ( $unit = $start; $unit < $at; $unit++ ) {
+							$formats[] = array(
+								'start'  => $unit,
+								'end'    => $unit + 1,
+								'format' => $format,
+							);
+						}
+						continue;
+					}
+					if ( array_key_exists( $name, $open ) ) {
+						$open[ $name ]['end'] = $at;
+					} else {
+						$open[ $name ] = array(
+							'start'  => $start,
+							'end'    => $at,
+							'format' => $format,
+						);
+					}
+				}
+			}
+			foreach ( $open as $span ) {
+				$formats[] = $span;
+			}
+			usort(
+				$formats,
+				static function ( array $a, array $b ): int {
+					if ( $a['start'] !== $b['start'] ) {
+						return $a['start'] - $b['start'];
+					}
+					return strcmp( $a['format'], $b['format'] );
+				}
+			);
+			return $formats;
 		}
 
 		/**
 		 * Applies steps to a field: its text and its format ranges.
 		 *
-		 * A rewrite removes first and inserts second. The library writes it
-		 * the other way round, and that order would make text that replaces
-		 * the end of a bold word come out bold.
+		 * Inserted text has exactly the formats its step names. It does not
+		 * take the formats of the text around it.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -383,25 +600,37 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 			if ( null !== $problem ) {
 				return $problem;
 			}
-			$ops   = array_values( $ops );
-			$count = count( $ops );
-			$at    = 0;
-			for ( $i = 0; $i < $count; $i++ ) {
-				$op = $ops[ $i ];
-				if ( array_key_exists( 'retain', $op ) ) {
-					$at += $op['retain'];
-				} elseif ( array_key_exists( 'insert', $op ) ) {
-					$next = $ops[ $i + 1 ] ?? null;
-					if ( null !== $next && array_key_exists( 'delete', $next ) ) {
-						self::apply_text_delete( $field, $at, $at + $next['delete'] );
-						++$i;
-					}
-					self::apply_text_insert( $field, $at, $op['insert'] );
-					$at += self::text_length( $op['insert'] );
+			$text      = $field['text'];
+			$spans     = $field['formats'] ?? array();
+			$next_text = '';
+			$at        = 0;
+			// The same steps over a text of "x" units, for the formats.
+			$stand_in    = array();
+			$has_formats = count( $spans ) > 0;
+			foreach ( $ops as $op ) {
+				if ( array_key_exists( 'insert', $op ) ) {
+					$next_text   .= $op['insert'];
+					$op['insert'] = str_repeat( 'x', self::text_length( $op['insert'] ) );
+				} elseif ( array_key_exists( 'retain', $op ) ) {
+					$next_text .= self::text_slice( $text, $at, $at + $op['retain'] );
+					$at        += $op['retain'];
 				} else {
-					self::apply_text_delete( $field, $at, $at + $op['delete'] );
+					$at += $op['delete'];
 				}
+				if ( null !== self::step_formats( $op ) ) {
+					$has_formats = true;
+				}
+				$stand_in[] = $op;
 			}
+			$next_text .= self::text_slice( $text, $at );
+
+			$next_formats = array();
+			if ( $has_formats ) {
+				$doc          = self::formats_to_delta( self::text_length( $text ), $spans );
+				$next_formats = self::delta_to_formats( $doc->compose( new Delta( $stand_in ) ) );
+			}
+			$field['text']    = $next_text;
+			$field['formats'] = $next_formats;
 			return null;
 		}
 
@@ -416,14 +645,221 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		private static function to_steps( Delta $delta ): array {
 			$steps = array();
 			foreach ( $delta->ops as $op ) {
-				$steps[] = get_object_vars( $op );
+				$step = get_object_vars( $op );
+				if ( array_key_exists( 'attributes', $step ) && is_object( $step['attributes'] ) ) {
+					$step['attributes'] = get_object_vars( $step['attributes'] );
+				}
+				$steps[] = $step;
 			}
 			return $steps;
 		}
 
 		/**
+		 * The formats an edit sets on one unit of the text it was made on,
+		 * or null when it sets none there (the unit is removed, or kept as
+		 * it is).
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $ops   The edit.
+		 * @param int   $index The unit, in the text before the edit.
+		 * @return array|null The formats.
+		 */
+		private static function formats_at( array $ops, int $index ): ?array {
+			$at = 0;
+			foreach ( $ops as $op ) {
+				if ( array_key_exists( 'insert', $op ) ) {
+					continue;
+				}
+				$is_retain = array_key_exists( 'retain', $op );
+				if ( $is_retain ) {
+					$length = $op['retain'];
+				} else {
+					$length = $op['delete'];
+				}
+				if ( $index < $at + $length ) {
+					if ( $is_retain ) {
+						return self::step_formats( $op );
+					}
+					return null;
+				}
+				$at += $length;
+			}
+			return null;
+		}
+
+		/**
+		 * The format changes an edit makes on both sides of a position: the
+		 * ones it makes to the unit before the position and to the unit
+		 * after it alike. Text typed at that position at the same time is
+		 * inside the formatted text, so it gets the same changes.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $ops   The edit.
+		 * @param int   $index The position, in the text before the edit.
+		 * @return array|null The changes, or null when there are none.
+		 */
+		private static function formats_around( array $ops, int $index ): ?array {
+			if ( $index <= 0 ) {
+				return null;
+			}
+			$before = self::formats_at( $ops, $index - 1 );
+			if ( null === $before ) {
+				return null;
+			}
+			$after = self::formats_at( $ops, $index );
+			if ( null === $after ) {
+				return null;
+			}
+			$shared = array();
+			foreach ( $before as $name => $value ) {
+				if ( array_key_exists( $name, $after ) && $after[ $name ] === $value ) {
+					$shared[ $name ] = $value;
+				}
+			}
+			if ( 0 === count( $shared ) ) {
+				return null;
+			}
+			uksort( $shared, array( self::class, 'compare_names' ) );
+			return $shared;
+		}
+
+		/**
+		 * Whether any step of an edit changes formats on text it keeps.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $ops The edit.
+		 * @return bool Whether it does.
+		 */
+		private static function formats_kept_text( array $ops ): bool {
+			foreach ( $ops as $op ) {
+				if ( array_key_exists( 'retain', $op ) && null !== self::step_formats( $op ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * My inserts, with the format changes their edit makes around each
+		 * one.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $mine   My edit.
+		 * @param array $theirs Their edit, made on the same text.
+		 * @return array My edit.
+		 */
+		private static function inserts_take_formats( array $mine, array $theirs ): array {
+			if ( ! self::formats_kept_text( $theirs ) ) {
+				return $mine;
+			}
+			$at     = 0;
+			$result = new Delta();
+			foreach ( $mine as $op ) {
+				if ( ! array_key_exists( 'insert', $op ) ) {
+					$result->push( $op );
+					if ( array_key_exists( 'retain', $op ) ) {
+						$at += $op['retain'];
+					} else {
+						$at += $op['delete'];
+					}
+					continue;
+				}
+				$around = self::formats_around( $theirs, $at );
+				if ( null === $around ) {
+					$result->push( $op );
+					continue;
+				}
+				$attributes = self::step_formats( $op );
+				if ( null === $attributes ) {
+					$attributes = array();
+				}
+				foreach ( $around as $name => $value ) {
+					if ( true === $value ) {
+						$attributes[ $name ] = true;
+					} else {
+						unset( $attributes[ $name ] );
+					}
+				}
+				if ( count( $attributes ) > 0 ) {
+					$result->push(
+						array(
+							'insert'     => $op['insert'],
+							'attributes' => $attributes,
+						)
+					);
+				} else {
+					$result->push( array( 'insert' => $op['insert'] ) );
+				}
+			}
+			return self::to_steps( $result );
+		}
+
+		/**
+		 * My edit, already moved around theirs, with my format changes also
+		 * made to the text their edit inserted inside the text I formatted.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $moved  My edit after theirs.
+		 * @param array $mine   My edit as it was made.
+		 * @param array $theirs Their edit, made on the same text.
+		 * @return array My edit after theirs.
+		 */
+		private static function formats_cover_inserts( array $moved, array $mine, array $theirs ): array {
+			if ( ! self::formats_kept_text( $mine ) ) {
+				return $moved;
+			}
+			// Where each of their inserts is in the text after their edit,
+			// and the format changes I make around it.
+			$cover   = new Delta();
+			$covered = 0;
+			$any     = false;
+			$at      = 0;
+			$after   = 0;
+			foreach ( $theirs as $op ) {
+				if ( array_key_exists( 'insert', $op ) ) {
+					$length     = self::text_length( $op['insert'] );
+					$attributes = self::formats_around( $mine, $at );
+					if ( null !== $attributes ) {
+						$cover->retain( $after - $covered );
+						$cover->retain( $length, $attributes );
+						$covered = $after + $length;
+						$any     = true;
+					}
+					$after += $length;
+				} elseif ( array_key_exists( 'retain', $op ) ) {
+					$at    += $op['retain'];
+					$after += $op['retain'];
+				} else {
+					$at += $op['delete'];
+				}
+			}
+			if ( ! $any ) {
+				return $moved;
+			}
+
+			/*
+			 * `$cover` keeps every unit of the text after their edit and
+			 * sets formats on their inserts. My moved edit keeps those
+			 * inserts too, so the two change different things and can be
+			 * put together: my edit first, then the cover moved past what
+			 * my edit inserts and removes.
+			 */
+			$mine_moved = new Delta( $moved );
+			return self::to_steps( $mine_moved->compose( $mine_moved->transform( $cover, true ) ) );
+		}
+
+		/**
 		 * Moves one edit around another edit made on the same text at the
 		 * same time: returns `$mine` as it applies after `$theirs`.
+		 *
+		 * Text typed inside text that the other edit formats gets that
+		 * format, whichever of the two the server accepted first. The
+		 * library alone would leave the typed text as its author sent it.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -434,8 +870,13 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * @return array The moved edit. Empty when nothing is left of it.
 		 */
 		public static function adjust( array $mine, array $theirs, bool $theirs_first ): array {
-			$theirs_delta = new Delta( array_values( $theirs ) );
-			return self::to_steps( $theirs_delta->transform( new Delta( array_values( $mine ) ), $theirs_first ) );
+			$mine         = array_values( $mine );
+			$theirs       = array_values( $theirs );
+			$theirs_delta = new Delta( $theirs );
+			$moved        = self::to_steps(
+				$theirs_delta->transform( new Delta( self::inserts_take_formats( $mine, $theirs ) ), $theirs_first )
+			);
+			return self::in_one_order( self::formats_cover_inserts( $moved, $mine, $theirs ) );
 		}
 
 		/**
@@ -535,6 +976,54 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 				$ops[] = array( 'delete' => $removed );
 			}
 			return $ops;
+		}
+
+		/**
+		 * The steps that bring the formats of one field to those of another
+		 * with the same text: a keep with formats over every stretch whose
+		 * formats differ.
+		 *
+		 *     // "The quick fox": make "quick" bold.
+		 *     WP_Intent_Log_Text_Ops::format_change( $plain, $with_bold );
+		 *     // array( array( 'retain' => 4 ), array( 'retain' => 5, 'attributes' => array( 'strong' => true ) ) )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $before The field as it is.
+		 * @param array $after  The field as it should be.
+		 * @return array Steps. Empty when the formats are the same already,
+		 *               or when the texts differ.
+		 */
+		public static function format_change( array $before, array $after ): array {
+			if ( $before['text'] !== $after['text'] ) {
+				return array();
+			}
+			$points = self::format_cuts(
+				self::text_length( $before['text'] ),
+				array_merge( $before['formats'], $after['formats'] )
+			);
+			$count  = count( $points );
+			$ops    = new Delta();
+			for ( $i = 0; $i + 1 < $count; $i++ ) {
+				$start      = $points[ $i ];
+				$end        = $points[ $i + 1 ];
+				$had        = self::formats_covering( $before['formats'], $start, $end );
+				$has        = self::formats_covering( $after['formats'], $start, $end );
+				$attributes = array();
+				foreach ( $has as $name => $on ) {
+					if ( ! array_key_exists( $name, $had ) ) {
+						$attributes[ $name ] = true;
+					}
+				}
+				foreach ( $had as $name => $on ) {
+					if ( ! array_key_exists( $name, $has ) ) {
+						$attributes[ $name ] = null;
+					}
+				}
+				uksort( $attributes, array( self::class, 'compare_names' ) );
+				$ops->retain( $end - $start, $attributes );
+			}
+			return self::to_steps( $ops->chop() );
 		}
 
 		/**
@@ -681,9 +1170,9 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 				$op = $ops[ $i ];
 				if ( array_key_exists( 'insert', $op ) ) {
 					if ( $at < $index || ( $at === $index && ! $insert_at_cut_goes_last ) ) {
-						$before->insert( $op['insert'] );
+						$before->insert( $op['insert'], self::step_formats( $op ) );
 					} else {
-						$after->insert( $op['insert'] );
+						$after->insert( $op['insert'], self::step_formats( $op ) );
 					}
 					$next = $ops[ $i + 1 ] ?? null;
 					if (
@@ -706,10 +1195,10 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 				$tail = $length - $head;
 				if ( $is_retain ) {
 					if ( $head > 0 ) {
-						$before->retain( $head );
+						$before->retain( $head, self::step_formats( $op ) );
 					}
 					if ( $tail > 0 ) {
-						$after->retain( $tail );
+						$after->retain( $tail, self::step_formats( $op ) );
 					}
 				} else {
 					if ( $head > 0 ) {
@@ -722,8 +1211,8 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 				$at += $length;
 			}
 			return array(
-				'before'  => self::to_steps( $before->chop() ),
-				'after'   => self::to_steps( $after->chop() ),
+				'before'  => self::in_one_order( self::to_steps( $before->chop() ) ),
+				'after'   => self::in_one_order( self::to_steps( $after->chop() ) ),
 				'crosses' => $crosses,
 			);
 		}

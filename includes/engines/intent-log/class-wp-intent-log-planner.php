@@ -65,13 +65,13 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		const HELD_BY_TAB_REASONS = self::HOLD_REASONS;
 
 		/**
-		 * The text family: a text edit (every insert, delete and rewrite,
-		 * as Delta steps) and a format.
+		 * The text family: a text edit (every insert, delete, rewrite and
+		 * format change, as Delta steps).
 		 *
 		 * @since 7.2.0
 		 * @var string[]
 		 */
-		const TEXT_INTENT_TYPES = array( 'edit_text', 'format_text' );
+		const TEXT_INTENT_TYPES = array( 'edit_text' );
 
 		/**
 		 * Deterministic genesis syncId:
@@ -160,8 +160,6 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		/**
 		 * Frame keys an intent READS: its payload carries positions or
 		 * lengths that only mean something against one state of that text.
-		 * A format does not count. A range placed a little off can be
-		 * fixed by hand, and misplaced content cannot.
 		 *
 		 * @since 7.2.0
 		 *
@@ -362,14 +360,6 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					'field'  => $is_nonempty_string,
 					'ops'    => array( 'WP_Intent_Log_Text_Ops', 'is_valid' ),
 				),
-				'format_text'     => array(
-					'syncId' => $is_sync_id,
-					'field'  => $is_nonempty_string,
-					'start'  => $is_nn_int,
-					'end'    => $is_nn_int,
-					'format' => $is_nonempty_string,
-					'on'     => 'is_bool',
-				),
 				'set_text'        => array(
 					'syncId'      => $is_sync_id,
 					'field'       => $is_nonempty_string,
@@ -391,10 +381,6 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 				if ( ! isset( $schema[ $field ] ) ) {
 					return false; // Extraneous field.
 				}
-			}
-			// Range sanity, mirroring createIntent().
-			if ( 'format_text' === $type && $payload['end'] <= $payload['start'] ) {
-				return false;
 			}
 			return true;
 		}
@@ -499,8 +485,8 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 
 		/**
 		 * Whether the intent carries text coordinates in the given block
-		 * and field (text edits, formats and splits: the edits whose
-		 * payloads a concurrent edit of that text can move).
+		 * and field (text edits and splits: the edits whose payloads a
+		 * concurrent edit of that text can move).
 		 *
 		 * @since 7.2.0
 		 *
@@ -598,75 +584,6 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			);
 			$pinned['absorbedLength'] = self::field_length( $absorbed, $row['payload']['field'] );
 			return $pinned;
-		}
-
-		/**
-		 * A format range after a text edit: an insert at its start is left
-		 * out of it, an insert at its end is too, and an insert inside makes
-		 * it longer.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param array $intent A format_text intent.
-		 * @param array $ops    The text edit it moves around.
-		 * @return array|null The moved intent, or null when its text is gone.
-		 */
-		private static function move_format_range( array $intent, array $ops ): ?array {
-			$start = WP_Intent_Log_Text_Ops::move_position( $ops, $intent['payload']['start'], false );
-			$end   = WP_Intent_Log_Text_Ops::move_position( $ops, $intent['payload']['end'], true );
-			if ( $end > $start ) {
-				return self::with_payload(
-					$intent,
-					array(
-						'start' => $start,
-						'end'   => $end,
-					)
-				);
-			}
-			return null;
-		}
-
-		/**
-		 * The parts of a format range on each side of a split.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param array  $intent      A format_text intent.
-		 * @param int    $cut         The split position.
-		 * @param string $new_sync_id The block that holds the text after the
-		 *                            cut.
-		 * @return array The intent: unchanged, moved, or in two parts.
-		 */
-		private static function split_format_range( array $intent, int $cut, string $new_sync_id ): array {
-			$start = $intent['payload']['start'];
-			$end   = $intent['payload']['end'];
-			if ( $end <= $cut ) {
-				return $intent;
-			}
-			if ( $start >= $cut ) {
-				return self::with_payload(
-					$intent,
-					array(
-						'syncId' => $new_sync_id,
-						'start'  => $start - $cut,
-						'end'    => $end - $cut,
-					)
-				);
-			}
-			return WP_Intent_Log_Document::from_parts(
-				$intent,
-				array(
-					self::with_payload( $intent, array( 'end' => $cut ) ),
-					self::with_payload(
-						$intent,
-						array(
-							'syncId' => $new_sync_id,
-							'start'  => 0,
-							'end'    => $end - $cut,
-						)
-					),
-				)
-			);
 		}
 
 		/**
@@ -806,7 +723,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 						}
 						return self::discard( $mine, 'already-deleted' );
 					}
-					return self::clean( self::split_format_range( $mine, $cut, $other['newSyncId'] ) );
+					return self::clean( $mine );
 
 				case 'merge_blocks':
 					if ( ! self::targets_any_text_of( $mine, $other['absorbedId'] ) ) {
@@ -881,7 +798,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 									)
 								);
 							}
-							return self::clean( self::move_format_range( $mine, $landed ) ?? $mine );
+							return self::clean( $mine );
 						}
 						return self::clean( $mine );
 					}
@@ -916,16 +833,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 							)
 						);
 					}
-					return self::clean(
-						self::with_payload(
-							$mine,
-							array(
-								'syncId' => $other['survivorId'],
-								'start'  => $payload['start'] + $join,
-								'end'    => $payload['end'] + $join,
-							)
-						)
-					);
+					return self::clean( $mine );
 
 				case 'edit_text':
 					if ( self::joins_onto( $mine, $other['syncId'], $other['field'] ) ) {
@@ -968,11 +876,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 							)
 						);
 					}
-					$moved = self::move_format_range( $mine, $other['ops'] );
-					if ( null !== $moved ) {
-						return self::clean( $moved );
-					}
-					return self::discard( $mine, 'already-deleted' );
+					return self::clean( $mine );
 
 				case 'set_text':
 					// Field-scoped: a rewrite of one whole field leaves
@@ -1020,9 +924,8 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					return self::clean( $mine );
 			}
 
-			// insert_block, move_block, transform_block, format_text: never
-			// invalidate concurrent intents (blocks are named by id, and
-			// formats do not shift text).
+			// insert_block, move_block, transform_block: never invalidate
+			// concurrent intents (blocks are named by id).
 			return self::clean( $mine );
 		}
 
@@ -1148,7 +1051,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					if ( 'edit_text' === $type ) {
 						return self::split_text_edit( $theirs, $cut, $own['newSyncId'], false )['intent'];
 					}
-					return self::split_format_range( $theirs, $cut, $own['newSyncId'] );
+					return $theirs;
 
 				case 'merge_blocks':
 					if ( 'merge_blocks' === $type ) {
@@ -1237,14 +1140,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 							)
 						);
 					}
-					return self::with_payload(
-						$theirs,
-						array(
-							'syncId' => $own['survivorId'],
-							'start'  => $payload['start'] + $join,
-							'end'    => $payload['end'] + $join,
-						)
-					);
+					return $theirs;
 
 				case 'edit_text':
 					if ( 'merge_blocks' === $type ) {
@@ -1285,7 +1181,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 							array( 'offset' => WP_Intent_Log_Text_Ops::move_position( $own['ops'], $payload['offset'], true ) )
 						);
 					}
-					return self::move_format_range( $theirs, $own['ops'] );
+					return $theirs;
 
 				case 'set_text':
 					if ( self::joins_onto( $theirs, $own['syncId'], $own['field'] ) ) {
@@ -1302,7 +1198,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			}
 
 			// set_attr, remove_attr, set_property, insert_block, move_block,
-			// transform_block, format_text: move no positions.
+			// transform_block: move no positions.
 			return $theirs;
 		}
 

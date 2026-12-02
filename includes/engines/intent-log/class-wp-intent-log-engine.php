@@ -105,14 +105,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		const PROTOCOL_META_KEY = 'intent_log_protocol';
 
 		/**
-		 * The text edit types of protocol 3 and earlier. No tab may send
-		 * them, and a stored row of one of these types marks a room this
-		 * version cannot read.
+		 * The edit types of earlier protocols. No tab may send them, and a
+		 * stored row of one of these types marks a room this version cannot
+		 * read.
 		 *
 		 * @since n.e.x.t
 		 * @var string[]
 		 */
-		const REMOVED_EDIT_TYPES = array( 'insert_text', 'delete_text', 'replace_text' );
+		const REMOVED_EDIT_TYPES = array( 'insert_text', 'delete_text', 'replace_text', 'format_text' );
 
 		/**
 		 * The most parts one edit from a tab may have (see
@@ -1421,10 +1421,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * A tab adjusts the edits it has not sent around the rows it
 		 * receives. When someone else splits the block, an edit of its
 		 * text gets one part per block (`payloadParts`), and the tab sends
-		 * it that way. Only a text edit or a format can have parts. Each
-		 * part must be a valid payload of the edit's own type, and the
-		 * parts of a format must carry the format the edit itself names:
-		 * the check for markup that needs approval reads that one.
+		 * it that way. Only a text edit can have parts. Each part must be
+		 * a valid payload of a text edit.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -1436,7 +1434,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$parts   = $intent['payloadParts'];
 			$payload = $intent['payload'] ?? null;
 			if (
-				! in_array( $type, array( 'edit_text', 'format_text' ), true ) ||
+				'edit_text' !== $type ||
 				! is_array( $payload ) ||
 				! is_array( $parts ) ||
 				array_values( $parts ) !== $parts ||
@@ -1447,12 +1445,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 			foreach ( $parts as $part ) {
 				if ( ! is_array( $part ) || ! WP_Intent_Log_Planner::is_valid_payload( $type, $part ) ) {
-					return false;
-				}
-				if (
-					'format_text' === $type &&
-					( ( $payload['format'] ?? null ) !== $part['format'] || ( $payload['on'] ?? null ) !== $part['on'] )
-				) {
 					return false;
 				}
 			}
@@ -1807,8 +1799,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * Whether applying this intent would introduce markup its author may
 		 * not publish without `unfiltered_html`.
 		 *
-		 * Markup-bearing payload surfaces: format_text (the span format id,
-		 * whether turning it on OR off), insert_block (the block spec's field
+		 * Markup-bearing payload surfaces: edit_text (the format ids of its
+		 * steps, see text_edit_requires_unfiltered_html()), insert_block
+		 * (the block spec's field
 		 * formats, plus every attr's string leaves), set_attr (string
 		 * leaves; blocks like core/html render an attr as raw markup), and
 		 * set_property (string values — title and excerpt are kses-filtered
@@ -1825,19 +1818,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		public static function intent_requires_unfiltered_html( array $intent ): bool {
 			$payload = $intent['payload'];
 			switch ( $intent['type'] ) {
-				case 'format_text':
-					/*
-					 * Judged in BOTH directions. Applying a protected format
-					 * is the obvious case. REMOVING one is gated too: a
-					 * filtered author's change to protected markup derives
-					 * as an off/on format pair (a custom HTML block edit is
-					 * the canonical case), and letting the off half apply
-					 * would strip the previously approved markup out of the
-					 * canonical document while the on half parks. Parking
-					 * both keeps the block at its approved content until
-					 * review, and restoring re-authors the pair.
-					 */
-					return self::format_requires_unfiltered_html( $payload['format'] );
+				case 'edit_text':
+					// An edit that a split divided is applied part by part.
+					foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
+						if ( self::text_edit_requires_unfiltered_html( $part['payload']['ops'] ) ) {
+							return true;
+						}
+					}
+					return false;
 				case 'insert_block':
 					return self::block_spec_requires_unfiltered_html( $payload['block'] );
 				case 'set_attr':
@@ -1854,6 +1842,44 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				default:
 					return false;
 			}
+		}
+
+		/**
+		 * Whether the steps of a text edit carry markup their author may
+		 * not publish without `unfiltered_html`.
+		 *
+		 * A format on any step is judged, a keep and an insert alike, and
+		 * in BOTH directions. Turning a protected format on is the obvious
+		 * case. Turning one off is held too: an author's change to
+		 * protected markup arrives as an off and an on (a custom HTML block
+		 * edit, for example), and letting the off half apply would strip
+		 * the approved markup out of the document while the on half waits.
+		 * Holding both keeps the block at its approved content until
+		 * review. Typing inside protected markup is therefore held too,
+		 * because the typed text carries the protected format.
+		 *
+		 *     // Held when `$link` is a protected format.
+		 *     array( array( 'retain' => 3 ), array( 'insert' => 'x', 'attributes' => array( $link => true ) ) )
+		 *     array( array( 'retain' => 3, 'attributes' => array( $link => null ) ) )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $ops The steps of the edit.
+		 * @return bool True when the steps require the capability.
+		 */
+		private static function text_edit_requires_unfiltered_html( array $ops ): bool {
+			foreach ( $ops as $op ) {
+				if ( ! array_key_exists( 'attributes', $op ) || ! is_array( $op['attributes'] ) ) {
+					continue;
+				}
+				// A value can be null (format off), so read the names.
+				foreach ( array_keys( $op['attributes'] ) as $name ) {
+					if ( self::format_requires_unfiltered_html( (string) $name ) ) {
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 
 		/**

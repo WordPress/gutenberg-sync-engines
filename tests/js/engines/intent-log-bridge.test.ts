@@ -732,7 +732,7 @@ describe( 'rich-text coordinate capture', () => {
 		expect( derived.coarseBlockCount ).toBe( 0 );
 	} );
 
-	it( 'derives format_text for a newly bolded range, no text intents', () => {
+	it( 'derives one edit with a format step for a newly bolded range, and no text change', () => {
 		const doc = docFromBlocks( [ paragraph( 'p1', 'Hello World' ) ] );
 		const derived = deriveIntents( doc, [
 			paragraph( 'p1', 'Hello <strong>World</strong>' ),
@@ -740,14 +740,14 @@ describe( 'rich-text coordinate capture', () => {
 
 		expect( derived.intents ).toEqual( [
 			{
-				type: 'format_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					start: 6,
-					end: 11,
-					format: 'strong',
-					on: true,
+					ops: [
+						{ retain: 6 },
+						{ retain: 5, attributes: { strong: true } },
+					],
 				},
 			},
 		] );
@@ -778,7 +778,7 @@ describe( 'rich-text coordinate capture', () => {
 		expect( derived.coarseBlockCount ).toBe( 0 );
 	} );
 
-	it( 'unformatting derives format_text off', () => {
+	it( 'unformatting derives a format step that turns the format off', () => {
 		const doc = docFromBlocks( [
 			paragraph( 'p1', 'Hello <em>World</em>' ),
 		] );
@@ -787,17 +787,86 @@ describe( 'rich-text coordinate capture', () => {
 		] )!;
 		expect( derived.intents ).toEqual( [
 			{
-				type: 'format_text',
+				type: 'edit_text',
 				payload: {
 					syncId: 'p1',
 					field: 'content',
-					start: 6,
-					end: 11,
-					format: 'em',
-					on: false,
+					ops: [
+						{ retain: 6 },
+						{ retain: 5, attributes: { em: null } },
+					],
 				},
 			},
 		] );
+	} );
+
+	it( 'several format changes in one field are one edit', () => {
+		// Bold moves from "Hello" to "World", and "World" becomes italic.
+		const doc = docFromBlocks( [
+			paragraph( 'p1', '<strong>Hello</strong> World' ),
+		] );
+		const derived = deriveIntents( doc, [
+			paragraph( 'p1', 'Hello <strong><em>World</em></strong>' ),
+		] )!;
+		expect( derived.intents ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [
+						{ retain: 5, attributes: { strong: null } },
+						{ retain: 1 },
+						{ retain: 5, attributes: { em: true, strong: true } },
+					],
+				},
+			},
+		] );
+		expect( derived.coarseBlockCount ).toBe( 0 );
+	} );
+
+	it( 'text typed inside a bold word names bold in its own step', () => {
+		const doc = docFromBlocks( [
+			paragraph( 'p1', 'Hello <strong>World</strong>' ),
+		] );
+		const derived = deriveIntents( doc, [
+			paragraph( 'p1', 'Hello <strong>WoXrld</strong>' ),
+		] )!;
+		// One edit, and no format step after it.
+		expect( derived.intents ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [
+						{ retain: 8 },
+						{ insert: 'X', attributes: { strong: true } },
+					],
+				},
+			},
+		] );
+		expect( derived.coarseBlockCount ).toBe( 0 );
+	} );
+
+	it( 'plain text typed into a bold word is a plain insert', () => {
+		const doc = docFromBlocks( [
+			paragraph( 'p1', 'Hello <strong>World</strong>' ),
+		] );
+		const derived = deriveIntents( doc, [
+			paragraph( 'p1', 'Hello <strong>Wo</strong>X<strong>rld</strong>' ),
+		] )!;
+		expect( derived.intents ).toEqual( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: [ { retain: 8 }, { insert: 'X' } ],
+				},
+			},
+		] );
+		expect( derived.coarseBlockCount ).toBe( 0 );
 	} );
 
 	it( 'a resolver-less field stays engine-side in both directions', () => {

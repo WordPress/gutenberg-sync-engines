@@ -15,7 +15,7 @@ import {
 	applyIntent,
 	replay,
 } from '../../../../src/engines/intent-log/reducer.js';
-import { textOps } from './simulator.js';
+import { formatOps, textOps } from './simulator.js';
 
 const ENVELOPE = { authorTabId: 'dana', baseSeq: 0 };
 
@@ -152,12 +152,9 @@ test( 'move_block reparents and refuses cycles', () => {
 test( 'split_block divides text and formats, stamps syncParent, keeps first-half identity', () => {
 	const withFormat = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 3,
-			end: 8,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 3, 8, 'bold', true ),
 		} )
 	).doc;
 	const { doc } = applyIntent(
@@ -188,12 +185,9 @@ test( 'split_block divides text and formats, stamps syncParent, keeps first-half
 test( 'merge_blocks joins text/formats/children into the survivor', () => {
 	const withFormat = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p3',
-			start: 0,
-			end: 4,
-			format: 'em',
-			on: true,
+			ops: formatOps( 0, 4, 'em', true ),
 		} )
 	).doc;
 	const { doc } = applyIntent(
@@ -231,22 +225,16 @@ test( 'text edits: insert, delete, format on/off, rewrite', () => {
 	assert.equal( getBlock( doc, 'p1' ).fields.content.text, 'Helloworld' );
 	( { doc } = applyIntent(
 		doc,
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 0,
-			end: 10,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 0, 10, 'bold', true ),
 		} )
 	) );
 	( { doc } = applyIntent(
 		doc,
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 2,
-			end: 4,
-			format: 'bold',
-			on: false,
+			ops: formatOps( 2, 4, 'bold', false ),
 		} )
 	) );
 	assert.deepEqual( getBlock( doc, 'p1' ).fields.content.formats, [
@@ -285,12 +273,9 @@ test( 'a rewrite removes first and inserts second, so format ranges come out as 
 	// "Hello world" with "Hello" bold.
 	const bold = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 0,
-			end: 5,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 0, 5, 'bold', true ),
 		} )
 	).doc;
 	const rewrite = ( start, removed, inserted ) =>
@@ -455,7 +440,7 @@ test( 'a discarded text edit does not add its field to the block', () => {
 	} );
 } );
 
-test( 'split and format positions past the end are clamped', () => {
+test( 'a split position past the end is clamped, and a format past the end is refused', () => {
 	const split = applyIntent(
 		baseDoc(),
 		intent( IntentTypes.SPLIT_BLOCK, {
@@ -470,17 +455,33 @@ test( 'split and format positions past the end are clamped', () => {
 		'Hello world'
 	);
 	assert.equal( getBlock( split.doc, 'p1b' ).fields.content.text, '' );
+	// A format is a text edit, and a text edit that reaches past the end
+	// is refused whole. Nothing is cut to fit.
 	const format = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 6,
-			end: 999,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 6, 999, 'bold', true ),
 		} )
 	);
-	assert.deepEqual( getBlock( format.doc, 'p1' ).fields.content.formats, [
+	assert.deepEqual( format.verdict, {
+		status: 'discarded',
+		reason: 'out-of-range',
+	} );
+	assert.deepEqual( getBlock( format.doc, 'p1' ).fields.content, {
+		text: 'Hello world',
+		formats: [],
+	} );
+	// The same format up to the end of the text is applied.
+	const fits = applyIntent(
+		baseDoc(),
+		intent( IntentTypes.EDIT_TEXT, {
+			syncId: 'p1',
+			ops: formatOps( 6, 11, 'bold', true ),
+		} )
+	);
+	assert.deepEqual( fits.verdict, { status: 'applied' } );
+	assert.deepEqual( getBlock( fits.doc, 'p1' ).fields.content.formats, [
 		{ start: 6, end: 11, format: 'bold' },
 	] );
 } );

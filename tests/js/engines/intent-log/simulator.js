@@ -259,12 +259,34 @@ function wholeCharacter( text, index ) {
 }
 
 /**
+ * The steps that turn one format on or off over a range.
+ *
+ * @param {number}  start  Range start.
+ * @param {number}  end    Range end (exclusive).
+ * @param {string}  format Format id.
+ * @param {boolean} on     Whether the format is turned on.
+ * @return {Array<Record<string, unknown>>} Steps (see text-ops.js).
+ */
+export function formatOps( start, end, format, on ) {
+	/** @type {Array<Record<string, unknown>>} */
+	const ops = [];
+	if ( start > 0 ) {
+		ops.push( { retain: start } );
+	}
+	ops.push( {
+		retain: end - start,
+		attributes: { [ format ]: on ? true : null },
+	} );
+	return ops;
+}
+
+/**
  * The steps of one change: keep `start` units, insert, remove.
  *
  * @param {number} start    Position of the change.
  * @param {number} removed  Units removed there.
  * @param {string} inserted Text inserted there.
- * @return {Array<Record<string, unknown>>} Steps (see text-ops.js).
+ * @return {Array<Record<string, unknown>>} Steps.
  */
 export function textOps( start, removed, inserted ) {
 	/** @type {Array<Record<string, unknown>>} */
@@ -387,18 +409,12 @@ export function authorRandomIntent( client, rng, options = {} ) {
 		);
 	} else if ( roll < 0.49 && textLength >= 4 ) {
 		const start = whole( randInt( rng, textLength - 2 ) );
+		const end = whole( start + 1 + randInt( rng, textLength - start - 1 ) );
+		const format = pick( rng, FORMATS );
+		const on = rng() < 0.8;
 		intent = createIntent(
-			IntentTypes.FORMAT_TEXT,
-			{
-				syncId,
-				field,
-				start,
-				end: whole(
-					start + 1 + randInt( rng, textLength - start - 1 )
-				),
-				format: pick( rng, FORMATS ),
-				on: rng() < 0.8,
-			},
+			IntentTypes.EDIT_TEXT,
+			{ syncId, field, ops: formatOps( start, end, format, on ) },
 			envelopeFor( client )
 		);
 	} else if ( roll < 0.57 ) {
@@ -978,6 +994,46 @@ function textAfterOps( text, ops ) {
 }
 
 /**
+ * Whether a field shows the format changes of the steps applied to it:
+ * every unit of a step that turns a format on has it, and no unit of a
+ * step that turns one off has it.
+ *
+ * @param {EngineField}                    field Field after the steps.
+ * @param {Array<Record<string, unknown>>} ops   The steps.
+ * @return {boolean} Whether it does.
+ */
+function formatStepsShow( field, ops ) {
+	let at = 0;
+	for ( const op of ops ) {
+		if ( op.delete !== undefined ) {
+			continue;
+		}
+		const length =
+			typeof op.insert === 'string'
+				? op.insert.length
+				: Number( op.retain );
+		const attributes = /** @type {Record<string, unknown>} */ (
+			op.attributes ?? {}
+		);
+		for ( const [ format, value ] of Object.entries( attributes ) ) {
+			for ( let unit = at; unit < at + length; unit++ ) {
+				const has = field.formats.some(
+					( span ) =>
+						span.format === format &&
+						span.start <= unit &&
+						unit < span.end
+				);
+				if ( has !== ( value === true ) ) {
+					return false;
+				}
+			}
+		}
+		at += length;
+	}
+	return true;
+}
+
+/**
  * Mechanical intention check for one applied log entry: the documented
  * effect of its (transformed) payload must be visible in the document at its
  * log position. This is the "applied (effect verifiable)" half of the
@@ -1145,29 +1201,9 @@ export function verifyEffect( before, after, entry ) {
 			if ( field.text !== expected ) {
 				return fail( 'text steps not applied in place' );
 			}
-			return null;
-		}
-		case IntentTypes.FORMAT_TEXT: {
-			const source = fieldOf( blockBefore( payload.syncId ) );
-			const field = fieldOf( blockAfter( payload.syncId ) );
-			const start = Math.min( payload.start, source.text.length );
-			const end = Math.min( payload.end, source.text.length );
-			if ( payload.on ) {
-				const present = field.formats.some(
-					( span ) =>
-						span.start === start &&
-						span.end === end &&
-						span.format === payload.format
-				);
-				return present ? null : fail( 'format span not applied' );
-			}
-			const lingering = field.formats.some(
-				( span ) =>
-					span.format === payload.format &&
-					span.start < end &&
-					span.end > start
-			);
-			return lingering ? fail( 'format not removed from range' ) : null;
+			return formatStepsShow( field, payload.ops )
+				? null
+				: fail( 'format steps not applied in place' );
 		}
 		case IntentTypes.SET_TEXT: {
 			const block = blockAfter( payload.syncId );

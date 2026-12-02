@@ -101,6 +101,21 @@ Protocol 4 changed how text edits are sent and combined:
                  "ops": [ { "retain": 5 }, { "insert": "x" } ] } }
   ```
 
+- **Formats are steps of a text edit.** There is no `format_text`. A keep
+  or an insert step can carry `attributes`, the way the Delta library
+  writes formats: a format id with `true` (on), or with `null` on a keep
+  (off). Inserted text has exactly the formats its step names.
+
+  ```json
+  { "type": "edit_text",
+    "payload": { "syncId": "p1", "field": "content",
+                 "ops": [ { "retain": 4 },
+                          { "retain": 5, "attributes": { "strong": true } } ] } }
+  ```
+
+  When one person formats a range while another types inside it, the
+  typed text gets the format, whichever edit arrives first.
+
 - **One group at a time.** A tab sends a group of edits and waits for the
   answer before it sends the next. Each edit names the tab's position
   (`baseSeq`) when it was sent, and counts only on the rows up to there
@@ -137,7 +152,7 @@ Protocol 4 changed how text edits are sent and combined:
   A mark the server cannot use makes the edit `invalid-payload`.
 
 - **An edit in parts.** When someone else split the block, an unsent
-  text edit or format that reaches across the split point gets one part
+  text edit that reaches across the split point gets one part
   per block. The tab sends the parts as `payloadParts`, a list of payloads
   of the edit's own type, beside the payload as it was made. The server
   stores rows it adjusts itself the same way.

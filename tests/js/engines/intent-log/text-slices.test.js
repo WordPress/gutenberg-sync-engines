@@ -1,5 +1,5 @@
 /** Exact-result contract for text that moves between blocks. */
-import { textOps, verifyEffect } from './simulator.js';
+import { formatOps, textOps, verifyEffect } from './simulator.js';
 import {
 	createDocument,
 	getBlock,
@@ -36,8 +36,8 @@ const split = ( id = 'p', offset = 5, tail = 'q', base = 0 ) =>
 	);
 const format = ( on = true ) =>
 	intent(
-		'format_text',
-		{ syncId: 'p', start: 3, end: 8, format: 'bold', on },
+		'edit_text',
+		{ syncId: 'p', ops: formatOps( 3, 8, 'bold', on ) },
 		'bob'
 	);
 const text = ( server ) =>
@@ -367,8 +367,8 @@ test( 'nested named fields keep Unicode positions and leave other fields alone',
 	serverIngestBatch( server, [ split( 'p', 3 ) ] );
 	serverIngestBatch( server, [
 		intent(
-			'format_text',
-			{ syncId: 'p', start: 1, end: 5, format: 'bold', on: true },
+			'edit_text',
+			{ syncId: 'p', ops: formatOps( 1, 5, 'bold', true ) },
 			'bob'
 		),
 	] );
@@ -385,30 +385,21 @@ test( 'nested named fields keep Unicode positions and leave other fields alone',
 	} );
 } );
 
-test.each( [ 'format_text', 'edit_text' ] )(
-	'the oracle detects a broken second %s slice',
-	( type ) => {
-		const server = createServer( initial() );
-		serverIngestBatch( server, [ split() ] );
-		const before = head( server );
-		const edit = intent(
-			type,
-			{
-				syncId: 'p',
-				...( type === 'format_text'
-					? { start: 3, end: 8, format: 'bold', on: true }
-					: { ops: textOps( 3, 5, '' ) } ),
-			},
-			'bob'
-		);
-		serverIngestBatch( server, [ edit ] );
-		const accepted = server.log.at( -1 );
-		expect( verifyEffect( before, head( server ), accepted ) ).toBeNull();
-		const broken = JSON.parse( JSON.stringify( head( server ) ) );
-		getBlock( broken, 'q' ).fields.content = getBlock(
-			before,
-			'q'
-		).fields.content;
-		expect( verifyEffect( before, broken, accepted ) ).not.toBeNull();
-	}
-);
+test.each( [
+	[ 'format', formatOps( 3, 8, 'bold', true ) ],
+	[ 'delete', textOps( 3, 5, '' ) ],
+] )( 'the oracle detects a broken second slice of a %s', ( kind, ops ) => {
+	const server = createServer( initial() );
+	serverIngestBatch( server, [ split() ] );
+	const before = head( server );
+	const edit = intent( 'edit_text', { syncId: 'p', ops }, 'bob' );
+	serverIngestBatch( server, [ edit ] );
+	const accepted = server.log.at( -1 );
+	expect( verifyEffect( before, head( server ), accepted ) ).toBeNull();
+	const broken = JSON.parse( JSON.stringify( head( server ) ) );
+	getBlock( broken, 'q' ).fields.content = getBlock(
+		before,
+		'q'
+	).fields.content;
+	expect( verifyEffect( before, broken, accepted ) ).not.toBeNull();
+} );

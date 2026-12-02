@@ -1,7 +1,9 @@
 /**
  * The text module by itself: a text edit as a list of steps (keep N units,
  * insert a string, delete N units), and everything the planner asks about
- * two such edits. Positions count UTF-16 units, so an emoji is two.
+ * two such edits. Positions count UTF-16 units, so an emoji is two. A keep
+ * or an insert can name formats: `{ retain: 5, attributes: { bold: true } }`
+ * makes five units bold, and `null` in place of `true` turns bold off.
  *
  * The frozen vectors in `test-vectors/text-ops.json` pin the same functions
  * against the PHP twin (see text-ops-vectors.test.js). This file says what
@@ -13,12 +15,14 @@ import assert from 'node:assert/strict';
 import {
 	adjust,
 	apply,
-	applyTextDelete,
-	applyTextInsert,
 	baseLength,
 	changeLength,
 	changeOps,
 	changes,
+	deltaToField,
+	fieldToDelta,
+	formatChange,
+	formatStepsWithin,
 	insertedText,
 	isInsideRemoved,
 	isValid,
@@ -29,14 +33,22 @@ import {
 	overlaps,
 	reverse,
 	shift,
-	shiftFormatsForDelete,
-	shiftFormatsForInsert,
 	splitAt,
 } from '../../../../src/engines/intent-log/text-ops.js';
-import { textOps } from './simulator.js';
+import { formatOps, textOps } from './simulator.js';
 
 // A field with this text and the given format ranges.
 const fieldOf = ( text, formats = [] ) => ( { text, formats } );
+
+// The field after the steps. Fails when the steps do not fit.
+const fieldAfter = ( text, formats, ops ) => {
+	const field = fieldOf(
+		text,
+		formats.map( ( range ) => ( { ...range } ) )
+	);
+	assert.equal( apply( field, ops ), null, JSON.stringify( ops ) );
+	return field;
+};
 
 // The text after the steps. Fails when the steps do not fit.
 const textAfter = ( text, ops ) => {
@@ -108,8 +120,6 @@ describe( 'isValid', () => {
 			[ { format: 1 } ],
 			// Two kinds in one step.
 			[ { insert: 'a', retain: 1 } ],
-			// Formatting on a step: this engine keeps formats elsewhere.
-			[ { insert: 'a', attributes: { bold: true } } ],
 			// The library's embeds.
 			[ { insert: { image: 'x' } } ],
 		] ) {
@@ -152,6 +162,82 @@ describe( 'isValid', () => {
 		assert.equal( isValid( [ { insert: HIGH_HALF } ] ), false );
 		assert.equal( isValid( [ { insert: `a${ LOW_HALF }` } ] ), false );
 		assert.equal( isValid( [ { insert: 'a🎉' } ] ), true );
+	} );
+
+	test( 'takes formats on a keep and on an insert', () => {
+		for ( const ops of [
+			[ { insert: 'a', attributes: { bold: true } } ],
+			// A keep at the end is fine when it changes formats.
+			[ { retain: 3, attributes: { bold: true } } ],
+			[ { retain: 3 }, { retain: 2, attributes: { bold: true } } ],
+			[ { insert: 'a' }, { retain: 3, attributes: { bold: true } } ],
+			// A keep can turn a format off, and do both in one step.
+			[ { retain: 3, attributes: { bold: null } } ],
+			[ { retain: 3, attributes: { bold: null, em: true } } ],
+			// Two steps of one kind in a row, with different formats.
+			[
+				{ retain: 2, attributes: { bold: true } },
+				{ retain: 3, attributes: { bold: null } },
+			],
+			[ { insert: 'a' }, { insert: 'b', attributes: { em: true } } ],
+			[
+				{ insert: 'a', attributes: { bold: true } },
+				{ insert: 'b', attributes: { em: true } },
+			],
+			// A format id can hold any whole characters.
+			[
+				{
+					retain: 1,
+					attributes: { 'a|{"href":"https://example.org/é"}': true },
+				},
+			],
+		] ) {
+			assert.equal( isValid( ops ), true, JSON.stringify( ops ) );
+		}
+	} );
+
+	test( 'refuses formats that are not well formed', () => {
+		for ( const ops of [
+			// An insert cannot turn a format off.
+			[ { insert: 'a', attributes: { bold: null } } ],
+			// Only true and null are values.
+			[ { insert: 'a', attributes: { bold: 'yes' } } ],
+			[ { retain: 3, attributes: { bold: false } } ],
+			[ { retain: 3, attributes: { bold: 1 } } ],
+			// No formats at all is written without `attributes`.
+			[ { insert: 'a', attributes: {} } ],
+			[ { insert: 'a', attributes: [] } ],
+			[ { retain: 1, attributes: null } ],
+			// A format needs a name, made of whole characters.
+			[ { insert: 'a', attributes: { '': true } } ],
+			[ { insert: 'a', attributes: { [ HIGH_HALF ]: true } } ],
+			// A delete has no formats.
+			[ { delete: 1, attributes: { bold: true } } ],
+		] ) {
+			assert.equal( isValid( ops ), false, JSON.stringify( ops ) );
+		}
+	} );
+
+	test( 'refuses two steps of one kind and the same formats in a row, and a plain keep at the end', () => {
+		for ( const ops of [
+			[
+				{ retain: 2, attributes: { bold: true } },
+				{ retain: 3, attributes: { bold: true } },
+			],
+			// The same formats, named in another order.
+			[
+				{ retain: 2, attributes: { bold: true, em: true } },
+				{ retain: 3, attributes: { em: true, bold: true } },
+			],
+			[
+				{ insert: 'a', attributes: { em: true } },
+				{ insert: 'b', attributes: { em: true } },
+			],
+			// A keep without formats at the end does nothing.
+			[ { retain: 2, attributes: { bold: true } }, { retain: 3 } ],
+		] ) {
+			assert.equal( isValid( ops ), false, JSON.stringify( ops ) );
+		}
 	} );
 } );
 
@@ -198,6 +284,87 @@ describe( 'misfit', () => {
 		assert.equal( misfit( textOps( 1, 2, '' ), text ), null );
 		assert.equal( misfit( textOps( 0, 3, '' ), text ), null );
 		assert.equal( misfit( textOps( 2, 2, 'é' ), '🎉😀' ), null );
+	} );
+
+	test( 'gives null for format steps that fit the text', () => {
+		assert.equal(
+			misfit( formatOps( 0, 5, 'bold', true ), 'Hello' ),
+			null
+		);
+		assert.equal(
+			misfit( formatOps( 1, 3, 'bold', false ), 'Hello' ),
+			null
+		);
+		assert.equal(
+			misfit(
+				[ { retain: 5 }, { insert: '!', attributes: { bold: true } } ],
+				'Hello'
+			),
+			null
+		);
+	} );
+
+	test( 'says out-of-range for a format step that reaches past the end', () => {
+		assert.equal(
+			misfit( formatOps( 0, 6, 'bold', true ), 'Hello' ),
+			'out-of-range'
+		);
+		assert.equal(
+			misfit( formatOps( 3, 6, 'bold', false ), 'Hello' ),
+			'out-of-range'
+		);
+		assert.equal(
+			misfit( formatOps( 0, 5, 'bold', true ), 'a🎉b' ),
+			'out-of-range'
+		);
+	} );
+
+	test( 'refuses a format that starts or ends inside an emoji', () => {
+		// "a🎉b": "a" is at 0, the emoji at 1 and 2, "b" at 3.
+		const text = 'a🎉b';
+		// The format ends between the two halves, or starts there.
+		for ( const [ start, end ] of [
+			[ 0, 2 ],
+			[ 1, 2 ],
+			[ 2, 3 ],
+			[ 2, 4 ],
+		] ) {
+			assert.equal(
+				misfit( formatOps( start, end, 'bold', true ), text ),
+				'splits-character',
+				`${ start } to ${ end }`
+			);
+			assert.equal(
+				misfit( formatOps( start, end, 'bold', false ), text ),
+				'splits-character',
+				`${ start } to ${ end }, off`
+			);
+		}
+		// A formatted insert between the two halves.
+		assert.equal(
+			misfit(
+				[ { retain: 2 }, { insert: 'x', attributes: { bold: true } } ],
+				text
+			),
+			'splits-character'
+		);
+	} );
+
+	test( 'takes a format over a whole emoji, and beside it', () => {
+		const text = 'a🎉b';
+		for ( const [ start, end ] of [
+			[ 1, 3 ],
+			[ 0, 1 ],
+			[ 0, 3 ],
+			[ 3, 4 ],
+			[ 0, 4 ],
+		] ) {
+			assert.equal(
+				misfit( formatOps( start, end, 'bold', true ), text ),
+				null,
+				`${ start } to ${ end }`
+			);
+		}
 	} );
 } );
 
@@ -317,27 +484,43 @@ describe( 'apply', () => {
 	} );
 } );
 
-describe( 'the format range helpers', () => {
+describe( 'apply: format ranges and plain text', () => {
 	const span = ( start, end ) => ( { start, end, format: 'bold' } );
+	const ranges = ( field ) =>
+		field.formats.map( ( range ) => [ range.start, range.end ] );
 
-	test( 'shiftFormatsForInsert: text before or at the start moves the range, text inside makes it longer, text at or after the end leaves it', () => {
-		const at = ( offset ) => {
-			const formats = [ span( 4, 9 ) ];
-			shiftFormatsForInsert( formats, offset, 2 );
-			return [ formats[ 0 ].start, formats[ 0 ].end ];
-		};
-		assert.deepEqual( at( 0 ), [ 6, 11 ] );
-		assert.deepEqual( at( 4 ), [ 6, 11 ] );
-		assert.deepEqual( at( 5 ), [ 4, 11 ] );
-		assert.deepEqual( at( 8 ), [ 4, 11 ] );
-		assert.deepEqual( at( 9 ), [ 4, 9 ] );
-		assert.deepEqual( at( 12 ), [ 4, 9 ] );
+	test( 'plain text typed before or at the start moves the range, inside it cuts the range in two, at or after the end leaves it', () => {
+		const at = ( offset ) =>
+			ranges(
+				fieldAfter(
+					'The quick brown fox',
+					[ span( 4, 9 ) ],
+					textOps( offset, 0, 'XX' )
+				)
+			);
+		assert.deepEqual( at( 0 ), [ [ 6, 11 ] ] );
+		assert.deepEqual( at( 4 ), [ [ 6, 11 ] ] );
+		// The typed text names no format, so it is not bold.
+		assert.deepEqual( at( 5 ), [
+			[ 4, 5 ],
+			[ 7, 11 ],
+		] );
+		assert.deepEqual( at( 8 ), [
+			[ 4, 8 ],
+			[ 10, 11 ],
+		] );
+		assert.deepEqual( at( 9 ), [ [ 4, 9 ] ] );
+		assert.deepEqual( at( 12 ), [ [ 4, 9 ] ] );
 	} );
 
-	test( 'shiftFormatsForDelete: a range gets shorter by what it loses and is dropped when nothing is left', () => {
+	test( 'a range gets shorter by what a delete takes from it and is dropped when nothing is left', () => {
 		const cut = ( start, end ) =>
-			shiftFormatsForDelete( [ span( 4, 9 ) ], start, end ).map(
-				( range ) => [ range.start, range.end ]
+			ranges(
+				fieldAfter(
+					'The quick brown fox',
+					[ span( 4, 9 ) ],
+					textOps( start, end - start, '' )
+				)
 			);
 		// Before the range, across its start, inside, across its end,
 		// after it, and all of it.
@@ -350,18 +533,252 @@ describe( 'the format range helpers', () => {
 		assert.deepEqual( cut( 2, 11 ), [] );
 	} );
 
-	test( 'applyTextInsert and applyTextDelete change the text and the ranges together', () => {
+	test( 'an insert and a delete change the text and the ranges together', () => {
 		const field = fieldOf( 'Hello world', [ span( 6, 11 ) ] );
-		applyTextInsert( field, 8, 'XX' );
+		apply( field, textOps( 8, 0, 'XX' ) );
 		assert.deepEqual( field, {
 			text: 'Hello woXXrld',
-			formats: [ span( 6, 13 ) ],
+			formats: [ span( 6, 8 ), span( 10, 13 ) ],
 		} );
-		applyTextDelete( field, 0, 8 );
+		apply( field, textOps( 0, 8, '' ) );
 		assert.deepEqual( field, {
 			text: 'XXrld',
-			formats: [ span( 0, 5 ) ],
+			formats: [ span( 2, 5 ) ],
 		} );
+	} );
+} );
+
+describe( 'apply: format steps', () => {
+	const TEXT = 'The quick brown fox';
+	const bold = ( start, end ) => ( { start, end, format: 'bold' } );
+
+	test( 'turns a format on over a range', () => {
+		assert.deepEqual(
+			fieldAfter( TEXT, [], formatOps( 4, 9, 'bold', true ) ),
+			{ text: TEXT, formats: [ bold( 4, 9 ) ] }
+		);
+	} );
+
+	test( 'turns a format off over a range, and keeps what is left on each side', () => {
+		// "ui" loses bold: "q" and "ck" keep it.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 4, 9 ) ],
+				formatOps( 5, 7, 'bold', false )
+			).formats,
+			[ bold( 4, 5 ), bold( 7, 9 ) ]
+		);
+		// All of it.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 4, 9 ) ],
+				formatOps( 4, 9, 'bold', false )
+			).formats,
+			[]
+		);
+		// Turning off a format the text does not have changes nothing.
+		assert.deepEqual(
+			fieldAfter( TEXT, [ bold( 4, 9 ) ], formatOps( 4, 9, 'em', false ) )
+				.formats,
+			[ bold( 4, 9 ) ]
+		);
+	} );
+
+	test( 'one step can turn one format on and another off', () => {
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 4, 9 ) ],
+				[
+					{ retain: 4 },
+					{ retain: 5, attributes: { bold: null, em: true } },
+				]
+			).formats,
+			[ { start: 4, end: 9, format: 'em' } ]
+		);
+	} );
+
+	test( 'inserted text has exactly the formats its step names', () => {
+		// A bold letter inside the bold word joins the range.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 4, 9 ) ],
+				[ { retain: 6 }, { insert: 'X', attributes: { bold: true } } ]
+			),
+			{ text: 'The quXick brown fox', formats: [ bold( 4, 10 ) ] }
+		);
+		// A plain letter there does not.
+		assert.deepEqual(
+			fieldAfter( TEXT, [ bold( 4, 9 ) ], textOps( 6, 0, 'X' ) ).formats,
+			[ bold( 4, 6 ), bold( 7, 10 ) ]
+		);
+		// A letter with another format has that format only.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 4, 9 ) ],
+				[ { retain: 6 }, { insert: 'X', attributes: { em: true } } ]
+			).formats,
+			[ bold( 4, 6 ), { start: 6, end: 7, format: 'em' }, bold( 7, 10 ) ]
+		);
+		// A bold letter in plain text is a range of its own.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[],
+				[ { retain: 12 }, { insert: 'X', attributes: { bold: true } } ]
+			).formats,
+			[ bold( 12, 13 ) ]
+		);
+	} );
+
+	test( 'a rewrite and a format change in one edit', () => {
+		// "The" becomes "A", and "quick" becomes bold.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[],
+				[
+					{ insert: 'A' },
+					{ delete: 3 },
+					{ retain: 1 },
+					{ retain: 5, attributes: { bold: true } },
+				]
+			),
+			{ text: 'A quick brown fox', formats: [ bold( 2, 7 ) ] }
+		);
+	} );
+
+	test( 'ranges of one format that touch or overlap become one range', () => {
+		// A format next to a range of the same format.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 4, 9 ) ],
+				formatOps( 9, 15, 'bold', true )
+			).formats,
+			[ bold( 4, 15 ) ]
+		);
+		// A format over part of a range, and past it.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 4, 9 ) ],
+				formatOps( 6, 12, 'bold', true )
+			).formats,
+			[ bold( 4, 12 ) ]
+		);
+		// Ranges the field already held are joined by any edit.
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[ bold( 6, 12 ), bold( 4, 9 ), bold( 12, 15 ) ],
+				textOps( 0, 0, 'X' )
+			).formats,
+			[ bold( 5, 16 ) ]
+		);
+	} );
+
+	test( 'the ranges come out by start, then by format id', () => {
+		assert.deepEqual(
+			fieldAfter(
+				TEXT,
+				[
+					{ start: 10, end: 15, format: 'em' },
+					{ start: 4, end: 9, format: 'em' },
+					{ start: 4, end: 15, format: 'bold' },
+				],
+				formatOps( 0, 3, 'strike', true )
+			).formats,
+			[
+				{ start: 0, end: 3, format: 'strike' },
+				{ start: 4, end: 15, format: 'bold' },
+				{ start: 4, end: 9, format: 'em' },
+				{ start: 10, end: 15, format: 'em' },
+			]
+		);
+	} );
+
+	test( 'an object format is one range for each unit', () => {
+		// A format id that starts with "obj|" marks one thing, like an
+		// image. Two side by side stay two.
+		assert.deepEqual(
+			fieldAfter( 'abcd', [], formatOps( 1, 3, 'obj|img', true ) )
+				.formats,
+			[
+				{ start: 1, end: 2, format: 'obj|img' },
+				{ start: 2, end: 3, format: 'obj|img' },
+			]
+		);
+		assert.deepEqual(
+			fieldAfter(
+				'abcd',
+				[
+					{ start: 1, end: 2, format: 'obj|img' },
+					{ start: 2, end: 3, format: 'obj|img' },
+				],
+				textOps( 0, 0, 'X' )
+			).formats,
+			[
+				{ start: 2, end: 3, format: 'obj|img' },
+				{ start: 3, end: 4, format: 'obj|img' },
+			]
+		);
+	} );
+
+	test( 'refuses a format that ends inside an emoji and leaves the field alone', () => {
+		const field = fieldOf( 'a🎉b', [ { start: 1, end: 3, format: 'em' } ] );
+		assert.equal(
+			apply( field, formatOps( 0, 2, 'bold', true ) ),
+			'splits-character'
+		);
+		assert.deepEqual( field, {
+			text: 'a🎉b',
+			formats: [ { start: 1, end: 3, format: 'em' } ],
+		} );
+	} );
+} );
+
+describe( 'fieldToDelta and deltaToField', () => {
+	test( 'a field becomes pieces of text, each with the formats that cover it', () => {
+		assert.deepEqual(
+			fieldToDelta(
+				fieldOf( 'Hello world', [
+					{ start: 0, end: 8, format: 'bold' },
+					{ start: 6, end: 11, format: 'em' },
+				] )
+			).ops,
+			[
+				{ insert: 'Hello ', attributes: { bold: true } },
+				{ insert: 'wo', attributes: { bold: true, em: true } },
+				{ insert: 'rld', attributes: { em: true } },
+			]
+		);
+		assert.deepEqual( fieldToDelta( fieldOf( 'Hello' ) ).ops, [
+			{ insert: 'Hello' },
+		] );
+		assert.deepEqual( fieldToDelta( fieldOf( '' ) ).ops, [] );
+	} );
+
+	test( 'there and back gives the same field', () => {
+		for ( const field of [
+			fieldOf( '' ),
+			fieldOf( 'Hello world' ),
+			fieldOf( 'Hello world', [
+				{ start: 0, end: 8, format: 'bold' },
+				{ start: 6, end: 11, format: 'em' },
+			] ),
+			fieldOf( 'a🎉b', [ { start: 1, end: 3, format: 'bold' } ] ),
+			fieldOf( 'abc', [
+				{ start: 0, end: 1, format: 'obj|img' },
+				{ start: 1, end: 2, format: 'obj|img' },
+			] ),
+		] ) {
+			assert.deepEqual( deltaToField( fieldToDelta( field ) ), field );
+		}
 	} );
 } );
 
@@ -533,6 +950,193 @@ describe( 'adjust', () => {
 	} );
 } );
 
+describe( 'adjust: one person formats while the other types', () => {
+	const TEXT = 'The quick brown fox';
+	const bold = ( start, end ) => ( { start, end, format: 'bold' } );
+	const boldQuick = formatOps( 4, 9, 'bold', true );
+
+	// Two edits made on one field at the same time. Returns the field both
+	// ways: with `first` accepted first, and with `second` accepted first.
+	const bothOrders = ( formats, first, second ) => ( {
+		firstThenSecond: fieldAfter(
+			fieldAfter( TEXT, formats, first ).text,
+			fieldAfter( TEXT, formats, first ).formats,
+			adjust( second, first, true )
+		),
+		secondThenFirst: fieldAfter(
+			fieldAfter( TEXT, formats, second ).text,
+			fieldAfter( TEXT, formats, second ).formats,
+			adjust( first, second, false )
+		),
+	} );
+
+	test( 'text typed strictly inside the formatted range gets the format, whichever arrives first', () => {
+		const typed = textOps( 6, 0, 'XX' );
+		// The typing moved around the format: it now names the format.
+		for ( const theirsFirst of [ true, false ] ) {
+			assert.deepEqual( adjust( typed, boldQuick, theirsFirst ), [
+				{ retain: 6 },
+				{ insert: 'XX', attributes: { bold: true } },
+			] );
+			// The format moved around the typing: it covers the typed text.
+			assert.deepEqual(
+				adjust( boldQuick, typed, theirsFirst ),
+				formatOps( 4, 11, 'bold', true )
+			);
+		}
+		const expected = {
+			text: 'The quXXick brown fox',
+			formats: [ bold( 4, 11 ) ],
+		};
+		assert.deepEqual( bothOrders( [], boldQuick, typed ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+		assert.deepEqual( bothOrders( [], typed, boldQuick ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+	} );
+
+	test( 'text typed exactly at the start of the range stays outside it', () => {
+		const typed = textOps( 4, 0, 'XX' );
+		for ( const theirsFirst of [ true, false ] ) {
+			assert.deepEqual( adjust( typed, boldQuick, theirsFirst ), typed );
+			assert.deepEqual(
+				adjust( boldQuick, typed, theirsFirst ),
+				formatOps( 6, 11, 'bold', true )
+			);
+		}
+		const expected = {
+			text: 'The XXquick brown fox',
+			formats: [ bold( 6, 11 ) ],
+		};
+		assert.deepEqual( bothOrders( [], boldQuick, typed ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+		assert.deepEqual( bothOrders( [], typed, boldQuick ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+	} );
+
+	test( 'text typed exactly at the end of the range stays outside it', () => {
+		const typed = textOps( 9, 0, 'XX' );
+		for ( const theirsFirst of [ true, false ] ) {
+			assert.deepEqual( adjust( typed, boldQuick, theirsFirst ), typed );
+			assert.deepEqual(
+				adjust( boldQuick, typed, theirsFirst ),
+				boldQuick
+			);
+		}
+		const expected = {
+			text: 'The quickXX brown fox',
+			formats: [ bold( 4, 9 ) ],
+		};
+		assert.deepEqual( bothOrders( [], boldQuick, typed ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+		assert.deepEqual( bothOrders( [], typed, boldQuick ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+	} );
+
+	test( 'text typed at the first place of the text is never inside a range', () => {
+		const boldThe = formatOps( 0, 3, 'bold', true );
+		const typed = textOps( 0, 0, 'X' );
+		assert.deepEqual( adjust( typed, boldThe, true ), typed );
+		const expected = {
+			text: 'XThe quick brown fox',
+			formats: [ bold( 1, 4 ) ],
+		};
+		assert.deepEqual( bothOrders( [], boldThe, typed ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+	} );
+
+	test( 'turning a format off around a typed letter that has it: the letter loses it too', () => {
+		// "quick" is bold. One person types a bold "X" inside it while the
+		// other turns bold off for the whole word.
+		const typed = [
+			{ retain: 6 },
+			{ insert: 'X', attributes: { bold: true } },
+		];
+		const unbold = formatOps( 4, 9, 'bold', false );
+		for ( const theirsFirst of [ true, false ] ) {
+			assert.deepEqual(
+				adjust( typed, unbold, theirsFirst ),
+				textOps( 6, 0, 'X' )
+			);
+			assert.deepEqual(
+				adjust( unbold, typed, theirsFirst ),
+				formatOps( 4, 10, 'bold', false )
+			);
+		}
+		const expected = { text: 'The quXick brown fox', formats: [] };
+		assert.deepEqual( bothOrders( [ bold( 4, 9 ) ], unbold, typed ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+		assert.deepEqual( bothOrders( [ bold( 4, 9 ) ], typed, unbold ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+	} );
+
+	test( 'typed text keeps a format of its own and gets the other one added', () => {
+		const typed = [
+			{ retain: 6 },
+			{ insert: 'X', attributes: { em: true } },
+		];
+		assert.deepEqual( adjust( typed, boldQuick, true ), [
+			{ retain: 6 },
+			{ insert: 'X', attributes: { bold: true, em: true } },
+		] );
+		const expected = {
+			text: 'The quXick brown fox',
+			formats: [ bold( 4, 10 ), { start: 6, end: 7, format: 'em' } ],
+		};
+		assert.deepEqual( bothOrders( [], boldQuick, typed ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+		assert.deepEqual( bothOrders( [], typed, boldQuick ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+	} );
+
+	test( 'a format follows its text when the other person types in front of it or deletes part of it', () => {
+		assert.deepEqual(
+			adjust( boldQuick, textOps( 0, 0, 'Look: ' ), true ),
+			formatOps( 10, 15, 'bold', true )
+		);
+		// "ic" is deleted: three units of the word are left.
+		assert.deepEqual(
+			adjust( boldQuick, textOps( 6, 2, '' ), true ),
+			formatOps( 4, 7, 'bold', true )
+		);
+		// The whole word is deleted: nothing is left to format.
+		assert.deepEqual( adjust( boldQuick, textOps( 4, 5, '' ), true ), [] );
+	} );
+
+	test( 'two people format ranges that share text: both formats hold', () => {
+		const emBrown = formatOps( 6, 15, 'em', true );
+		const expected = {
+			text: TEXT,
+			formats: [ bold( 4, 9 ), { start: 6, end: 15, format: 'em' } ],
+		};
+		assert.deepEqual( bothOrders( [], boldQuick, emBrown ), {
+			firstThenSecond: expected,
+			secondThenFirst: expected,
+		} );
+	} );
+} );
+
 describe( 'movePosition', () => {
 	test( 'a position before the edit stays, a position after it moves', () => {
 		const typed = textOps( 4, 0, 'ab' );
@@ -567,15 +1171,15 @@ describe( 'reverse', () => {
 	const TEXT = 'The quick brown fox';
 
 	test( 'gives the edit that undoes an insert, a delete and a rewrite', () => {
-		assert.deepEqual( reverse( textOps( 4, 0, 'very ' ), TEXT ), [
-			{ retain: 4 },
-			{ delete: 5 },
-		] );
-		assert.deepEqual( reverse( textOps( 4, 6, '' ), TEXT ), [
+		assert.deepEqual(
+			reverse( textOps( 4, 0, 'very ' ), fieldOf( TEXT ) ),
+			[ { retain: 4 }, { delete: 5 } ]
+		);
+		assert.deepEqual( reverse( textOps( 4, 6, '' ), fieldOf( TEXT ) ), [
 			{ retain: 4 },
 			{ insert: 'quick ' },
 		] );
-		assert.deepEqual( reverse( textOps( 4, 5, 'fast' ), TEXT ), [
+		assert.deepEqual( reverse( textOps( 4, 5, 'fast' ), fieldOf( TEXT ) ), [
 			{ retain: 4 },
 			{ insert: 'quick' },
 			{ delete: 4 },
@@ -601,7 +1205,7 @@ describe( 'reverse', () => {
 				],
 			],
 		] ) {
-			const undo = reverse( ops, text );
+			const undo = reverse( ops, fieldOf( text ) );
 			assert.equal( isValid( undo ), true, JSON.stringify( undo ) );
 			assert.equal(
 				textAfter( textAfter( text, ops ), undo ),
@@ -612,10 +1216,107 @@ describe( 'reverse', () => {
 	} );
 
 	test( 'puts back a whole emoji', () => {
-		assert.deepEqual( reverse( textOps( 1, 2, '' ), 'a🎉b' ), [
+		assert.deepEqual( reverse( textOps( 1, 2, '' ), fieldOf( 'a🎉b' ) ), [
 			{ retain: 1 },
 			{ insert: '🎉' },
 		] );
+	} );
+
+	test( 'turns a format off again where the edit turned it on, and only there', () => {
+		const boldQuick = formatOps( 4, 9, 'bold', true );
+		assert.deepEqual(
+			reverse( boldQuick, fieldOf( TEXT ) ),
+			formatOps( 4, 9, 'bold', false )
+		);
+		// "qu" was bold already: the reverse leaves it bold.
+		assert.deepEqual(
+			reverse(
+				boldQuick,
+				fieldOf( TEXT, [ { start: 4, end: 6, format: 'bold' } ] )
+			),
+			formatOps( 6, 9, 'bold', false )
+		);
+		// All of it was bold already: the edit changed nothing.
+		assert.deepEqual(
+			reverse(
+				boldQuick,
+				fieldOf( TEXT, [ { start: 0, end: 19, format: 'bold' } ] )
+			),
+			[]
+		);
+	} );
+
+	test( 'turns a format on again where the edit turned it off', () => {
+		const before = fieldOf( TEXT, [
+			{ start: 4, end: 9, format: 'bold' },
+		] );
+		assert.deepEqual(
+			reverse( formatOps( 5, 7, 'bold', false ), before ),
+			formatOps( 5, 7, 'bold', true )
+		);
+		// Bold is turned off for the whole text, and only "quick" was bold.
+		// The reverse puts bold back on "quick" and leaves the rest alone.
+		// Saying "off" again for the rest would take away bold that
+		// someone else added there in the meantime.
+		assert.deepEqual(
+			reverse( formatOps( 0, 19, 'bold', false ), before ),
+			formatOps( 4, 9, 'bold', true )
+		);
+	} );
+
+	test( 'puts removed text back with the formats it had', () => {
+		// "quick " is deleted, and "quick" was bold.
+		assert.deepEqual(
+			reverse(
+				textOps( 4, 6, '' ),
+				fieldOf( TEXT, [ { start: 4, end: 9, format: 'bold' } ] )
+			),
+			[
+				{ retain: 4 },
+				{ insert: 'quick', attributes: { bold: true } },
+				{ insert: ' ' },
+			]
+		);
+	} );
+
+	test( 'removes a formatted insert', () => {
+		assert.deepEqual(
+			reverse(
+				[ { retain: 6 }, { insert: 'X', attributes: { bold: true } } ],
+				fieldOf( TEXT, [ { start: 4, end: 9, format: 'bold' } ] )
+			),
+			[ { retain: 6 }, { delete: 1 } ]
+		);
+	} );
+
+	test( 'applying an edit and then its reverse gives the field back, formats too', () => {
+		const formats = [
+			{ start: 4, end: 9, format: 'bold' },
+			{ start: 6, end: 15, format: 'em' },
+		];
+		for ( const ops of [
+			formatOps( 4, 9, 'bold', false ),
+			formatOps( 0, 19, 'bold', true ),
+			formatOps( 0, 19, 'em', false ),
+			textOps( 4, 6, '' ),
+			textOps( 5, 9, 'XY' ),
+			[ { retain: 7 }, { insert: 'X', attributes: { bold: true } } ],
+			[
+				{ insert: 'A' },
+				{ delete: 3 },
+				{ retain: 1 },
+				{ retain: 5, attributes: { bold: null, strike: true } },
+			],
+		] ) {
+			const undo = reverse( ops, fieldOf( TEXT, formats ) );
+			assert.equal( isValid( undo ), true, JSON.stringify( undo ) );
+			const after = fieldAfter( TEXT, formats, ops );
+			assert.deepEqual(
+				fieldAfter( after.text, after.formats, undo ),
+				fieldOf( TEXT, formats ),
+				JSON.stringify( ops )
+			);
+		}
 	} );
 } );
 
@@ -686,6 +1387,303 @@ describe( 'changeOps', () => {
 	test( 'gives no steps for a change that does nothing', () => {
 		assert.deepEqual( changeOps( 4, 0, '' ), [] );
 		assert.deepEqual( changeOps( 0, 0, '' ), [] );
+	} );
+} );
+
+describe( 'changeOps with the field before and after', () => {
+	// "quick" is bold. The tab compares the field as it is with the field
+	// as it will be, where the typed text sits at `start`.
+	const TEXT = 'The quick brown fox';
+	const current = fieldOf( TEXT, [ { start: 4, end: 9, format: 'bold' } ] );
+
+	test( 'text typed into a bold word names bold', () => {
+		const target = fieldOf( 'The quXick brown fox', [
+			{ start: 4, end: 10, format: 'bold' },
+		] );
+		assert.deepEqual( changeOps( 6, 0, 'X', target, current ), [
+			{ retain: 6 },
+			{ insert: 'X', attributes: { bold: true } },
+		] );
+		// A rewrite does too.
+		assert.deepEqual(
+			changeOps(
+				5,
+				3,
+				'XY',
+				fieldOf( 'The qXYk brown fox', [
+					{ start: 4, end: 8, format: 'bold' },
+				] ),
+				current
+			),
+			[
+				{ retain: 5 },
+				{ insert: 'XY', attributes: { bold: true } },
+				{ delete: 3 },
+			]
+		);
+	} );
+
+	test( 'text typed outside the bold word is plain', () => {
+		const target = fieldOf( 'The quick Xbrown fox', [
+			{ start: 4, end: 9, format: 'bold' },
+		] );
+		assert.deepEqual(
+			changeOps( 10, 0, 'X', target, current ),
+			textOps( 10, 0, 'X' )
+		);
+	} );
+
+	test( 'typed text that is only partly bold becomes one insert for each part', () => {
+		// "XY" is typed at the end of the word, and only "X" is bold.
+		const target = fieldOf( 'The quickXY brown fox', [
+			{ start: 4, end: 10, format: 'bold' },
+		] );
+		assert.deepEqual( changeOps( 9, 0, 'XY', target, current ), [
+			{ retain: 9 },
+			{ insert: 'X', attributes: { bold: true } },
+			{ insert: 'Y' },
+		] );
+	} );
+
+	test( 'takes only the formats the field has already', () => {
+		// The typed letter is bold and italic. The field has no italic
+		// text yet, so italic is left to a format step of its own.
+		const target = fieldOf( 'The quXick brown fox', [
+			{ start: 4, end: 10, format: 'bold' },
+			{ start: 6, end: 7, format: 'em' },
+		] );
+		assert.deepEqual( changeOps( 6, 0, 'X', target, current ), [
+			{ retain: 6 },
+			{ insert: 'X', attributes: { bold: true } },
+		] );
+		// A field without any format gives a plain insert.
+		assert.deepEqual(
+			changeOps( 6, 0, 'X', target, fieldOf( TEXT ) ),
+			textOps( 6, 0, 'X' )
+		);
+		// Italic alone, new to the field: a plain insert too.
+		assert.deepEqual(
+			changeOps(
+				12,
+				0,
+				'X',
+				fieldOf( 'The quick brXown fox', [
+					{ start: 4, end: 9, format: 'bold' },
+					{ start: 12, end: 13, format: 'em' },
+				] ),
+				current
+			),
+			textOps( 12, 0, 'X' )
+		);
+	} );
+
+	test( 'never takes an object format, even one the field has already', () => {
+		const withImage = fieldOf( TEXT, [
+			{ start: 0, end: 1, format: 'obj|img' },
+			{ start: 4, end: 9, format: 'bold' },
+		] );
+		const target = fieldOf( 'The quXick brown fox', [
+			{ start: 0, end: 1, format: 'obj|img' },
+			{ start: 4, end: 10, format: 'bold' },
+			{ start: 6, end: 7, format: 'obj|img' },
+		] );
+		assert.deepEqual( changeOps( 6, 0, 'X', target, withImage ), [
+			{ retain: 6 },
+			{ insert: 'X', attributes: { bold: true } },
+		] );
+	} );
+
+	test( 'gives a plain insert when the field after does not hold the text at that place', () => {
+		const target = fieldOf( 'The quick brown fox', [
+			{ start: 4, end: 9, format: 'bold' },
+		] );
+		assert.deepEqual(
+			changeOps( 6, 0, 'X', target, current ),
+			textOps( 6, 0, 'X' )
+		);
+	} );
+
+	test( 'gives valid steps', () => {
+		const target = fieldOf( 'The quickXY brown fox', [
+			{ start: 4, end: 10, format: 'bold' },
+		] );
+		assert.equal(
+			isValid( changeOps( 9, 0, 'XY', target, current ) ),
+			true
+		);
+	} );
+} );
+
+describe( 'formatChange', () => {
+	const TEXT = 'The quick brown fox';
+	const bold = ( start, end ) => ( { start, end, format: 'bold' } );
+
+	test( 'gives the steps that turn a format on, or off', () => {
+		assert.deepEqual(
+			formatChange( fieldOf( TEXT ), fieldOf( TEXT, [ bold( 4, 9 ) ] ) ),
+			formatOps( 4, 9, 'bold', true )
+		);
+		assert.deepEqual(
+			formatChange( fieldOf( TEXT, [ bold( 4, 9 ) ] ), fieldOf( TEXT ) ),
+			formatOps( 4, 9, 'bold', false )
+		);
+	} );
+
+	test( 'covers only the stretch that differs', () => {
+		// Bold grows from "quick" to "quick brown".
+		assert.deepEqual(
+			formatChange(
+				fieldOf( TEXT, [ bold( 4, 9 ) ] ),
+				fieldOf( TEXT, [ bold( 4, 15 ) ] )
+			),
+			formatOps( 9, 15, 'bold', true )
+		);
+		// Bold shrinks to "ui".
+		assert.deepEqual(
+			formatChange(
+				fieldOf( TEXT, [ bold( 4, 9 ) ] ),
+				fieldOf( TEXT, [ bold( 5, 7 ) ] )
+			),
+			[
+				{ retain: 4 },
+				{ retain: 1, attributes: { bold: null } },
+				{ retain: 2 },
+				{ retain: 2, attributes: { bold: null } },
+			]
+		);
+	} );
+
+	test( 'puts several formats in one list of steps', () => {
+		// Bold moves from "quick" to "brown", and "fox" becomes italic.
+		assert.deepEqual(
+			formatChange(
+				fieldOf( TEXT, [ bold( 4, 9 ) ] ),
+				fieldOf( TEXT, [
+					bold( 10, 15 ),
+					{ start: 16, end: 19, format: 'em' },
+				] )
+			),
+			[
+				{ retain: 4 },
+				{ retain: 5, attributes: { bold: null } },
+				{ retain: 1 },
+				{ retain: 5, attributes: { bold: true } },
+				{ retain: 1 },
+				{ retain: 3, attributes: { em: true } },
+			]
+		);
+		// One stretch can change two formats.
+		assert.deepEqual(
+			formatChange(
+				fieldOf( TEXT, [ bold( 4, 9 ) ] ),
+				fieldOf( TEXT, [ { start: 4, end: 9, format: 'em' } ] )
+			),
+			[
+				{ retain: 4 },
+				{ retain: 5, attributes: { bold: null, em: true } },
+			]
+		);
+	} );
+
+	test( 'gives no steps when the formats are the same, or the texts differ', () => {
+		assert.deepEqual(
+			formatChange(
+				fieldOf( TEXT, [ bold( 4, 9 ) ] ),
+				fieldOf( TEXT, [ bold( 4, 9 ) ] )
+			),
+			[]
+		);
+		// The same formats, written as two ranges that touch.
+		assert.deepEqual(
+			formatChange(
+				fieldOf( TEXT, [ bold( 4, 9 ) ] ),
+				fieldOf( TEXT, [ bold( 4, 6 ), bold( 6, 9 ) ] )
+			),
+			[]
+		);
+		assert.deepEqual(
+			formatChange(
+				fieldOf( TEXT ),
+				fieldOf( `${ TEXT }!`, [ bold( 4, 9 ) ] )
+			),
+			[]
+		);
+	} );
+
+	test( 'the steps are valid and bring the first field to the second', () => {
+		for ( const [ before, after ] of [
+			[ [], [ bold( 4, 9 ) ] ],
+			[ [ bold( 4, 9 ) ], [] ],
+			[ [ bold( 4, 9 ) ], [ bold( 5, 7 ) ] ],
+			[ [ bold( 0, 19 ) ], [ bold( 0, 4 ), bold( 15, 19 ) ] ],
+			[
+				[ bold( 4, 9 ), { start: 6, end: 15, format: 'em' } ],
+				[ { start: 0, end: 8, format: 'em' }, bold( 10, 15 ) ],
+			],
+		] ) {
+			const ops = formatChange(
+				fieldOf( TEXT, before ),
+				fieldOf( TEXT, after )
+			);
+			assert.equal( isValid( ops ), true, JSON.stringify( ops ) );
+			assert.deepEqual(
+				fieldAfter( TEXT, before, ops ),
+				fieldOf( TEXT, after ),
+				JSON.stringify( ops )
+			);
+		}
+	} );
+} );
+
+describe( 'formatStepsWithin', () => {
+	const boldQuick = formatOps( 4, 9, 'bold', true );
+
+	test( 'gives the steps back when they fit the text', () => {
+		assert.deepEqual( formatStepsWithin( boldQuick, 19 ), boldQuick );
+		assert.deepEqual( formatStepsWithin( boldQuick, 9 ), boldQuick );
+	} );
+
+	test( 'cuts the steps to a shorter text', () => {
+		assert.deepEqual(
+			formatStepsWithin( boldQuick, 6 ),
+			formatOps( 4, 6, 'bold', true )
+		);
+		// The second format is past the end, and the keep in front of it
+		// is left out with it.
+		assert.deepEqual(
+			formatStepsWithin(
+				[
+					{ retain: 2, attributes: { bold: true } },
+					{ retain: 4 },
+					{ retain: 3, attributes: { em: null } },
+				],
+				5
+			),
+			[ { retain: 2, attributes: { bold: true } } ]
+		);
+	} );
+
+	test( 'gives no steps when nothing of the format is left', () => {
+		assert.deepEqual( formatStepsWithin( boldQuick, 4 ), [] );
+		assert.deepEqual( formatStepsWithin( boldQuick, 0 ), [] );
+	} );
+
+	test( 'gives no steps for an edit that also inserts or removes text', () => {
+		assert.deepEqual(
+			formatStepsWithin(
+				[ { retain: 4, attributes: { bold: true } }, { insert: 'X' } ],
+				19
+			),
+			[]
+		);
+		assert.deepEqual(
+			formatStepsWithin(
+				[ { retain: 4, attributes: { bold: true } }, { delete: 2 } ],
+				19
+			),
+			[]
+		);
+		assert.deepEqual( formatStepsWithin( textOps( 4, 0, 'X' ), 19 ), [] );
 	} );
 } );
 
@@ -1006,6 +2004,80 @@ describe( 'splitAt', () => {
 				JSON.stringify( ops )
 			);
 		}
+	} );
+} );
+
+describe( 'splitAt: format steps', () => {
+	// "Hello world" is split after "Hello", at 5.
+	test( 'a format across the cut is divided, and does not count as crossing', () => {
+		assert.deepEqual( splitAt( formatOps( 2, 8, 'bold', true ), 5, true ), {
+			before: formatOps( 2, 5, 'bold', true ),
+			after: formatOps( 0, 3, 'bold', true ),
+			crosses: false,
+		} );
+		assert.deepEqual(
+			splitAt( formatOps( 2, 8, 'bold', false ), 5, true ),
+			{
+				before: formatOps( 2, 5, 'bold', false ),
+				after: formatOps( 0, 3, 'bold', false ),
+				crosses: false,
+			}
+		);
+	} );
+
+	test( 'a format on one side of the cut stays whole in that part', () => {
+		assert.deepEqual( splitAt( formatOps( 1, 5, 'bold', true ), 5, true ), {
+			before: formatOps( 1, 5, 'bold', true ),
+			after: [],
+			crosses: false,
+		} );
+		assert.deepEqual(
+			splitAt( formatOps( 6, 11, 'bold', true ), 5, true ),
+			{
+				before: [],
+				after: formatOps( 1, 6, 'bold', true ),
+				crosses: false,
+			}
+		);
+	} );
+
+	test( 'an insert keeps its formats in the part it goes to', () => {
+		const typed = [
+			{ retain: 5 },
+			{ insert: '!', attributes: { bold: true } },
+		];
+		assert.deepEqual( splitAt( typed, 5, true ), {
+			before: [],
+			after: [ { insert: '!', attributes: { bold: true } } ],
+			crosses: false,
+		} );
+		assert.deepEqual( splitAt( typed, 5, false ), {
+			before: typed,
+			after: [],
+			crosses: false,
+		} );
+	} );
+
+	test( 'the two parts, applied to the two halves, give the same formats as the edit and then the split', () => {
+		// "lo wo" becomes bold, and a bold "!" is typed at the end.
+		const ops = [
+			{ retain: 3 },
+			{ retain: 5, attributes: { bold: true } },
+			{ retain: 3 },
+			{ insert: '!', attributes: { bold: true } },
+		];
+		const { before, after } = splitAt( ops, 5, true );
+		assert.deepEqual( fieldAfter( 'Hello', [], before ), {
+			text: 'Hello',
+			formats: [ { start: 3, end: 5, format: 'bold' } ],
+		} );
+		assert.deepEqual( fieldAfter( ' world', [], after ), {
+			text: ' world!',
+			formats: [
+				{ start: 0, end: 3, format: 'bold' },
+				{ start: 6, end: 7, format: 'bold' },
+			],
+		} );
 	} );
 } );
 

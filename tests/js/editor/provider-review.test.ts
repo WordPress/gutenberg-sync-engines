@@ -1546,14 +1546,13 @@ describe( 'provider: review records and decisions', () => {
 				{
 					intentId: 'held-format',
 					txnId: null,
-					type: 'format_text',
+					type: 'edit_text',
 					payload: {
 						syncId: 'h1',
 						field: 'content',
-						start: 0,
-						end: 1,
-						format,
-						on: true,
+						ops: [
+							{ retain: 1, attributes: { [ format ]: true } },
+						],
 					},
 				},
 				'u9c9',
@@ -1574,16 +1573,13 @@ describe( 'provider: review records and decisions', () => {
 		const authored = sentTypes.find(
 			( row ) =>
 				INTENT_LOG_UPDATE_TYPES.INTENT === row.type &&
-				'format_text' === row.decoded.type
+				'edit_text' === row.decoded.type
 		);
 		expect( authored ).toBeDefined();
 		expect( authored!.decoded.payload ).toMatchObject( {
 			syncId: 'h1',
 			field: 'content',
-			start: 0,
-			end: 1,
-			format,
-			on: true,
+			ops: [ { retain: 1, attributes: { [ format ]: true } } ],
 		} );
 		const resolved = sentTypes.find(
 			( row ) => INTENT_LOG_UPDATE_TYPES.DECIDED === row.type

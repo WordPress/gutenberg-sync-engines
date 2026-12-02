@@ -29,7 +29,7 @@ import {
 	createClient,
 	flushClient,
 } from '../../../../src/engines/intent-log/client.js';
-import { textOps } from './simulator.js';
+import { formatOps, textOps } from './simulator.js';
 
 const baseDoc = () =>
 	createDocument( [
@@ -115,12 +115,9 @@ test( 'split × formatting and deletion follow both halves', () => {
 		} ),
 	] );
 	const [ formatCrossing, deleteCrossing ] = serverIngestBatch( server, [
-		makeActor( 'bob' )( IntentTypes.FORMAT_TEXT, {
+		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 3,
-			end: 8,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 3, 8, 'bold', true ),
 		} ),
 		makeActor( 'bob', { n: 1 } )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
