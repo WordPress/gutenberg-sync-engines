@@ -8302,7 +8302,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
@@ -8317,7 +8317,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -8332,7 +8332,7 @@
             "authorTabId": "agent",
             "baseSeq": 2,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -8561,7 +8561,7 @@
             "authorTabId": "agent",
             "baseSeq": 17,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -11844,7 +11844,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
@@ -11857,7 +11857,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -11870,7 +11870,7 @@
             "authorTabId": "agent",
             "baseSeq": 2,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -12095,7 +12095,7 @@
             "authorTabId": "agent",
             "baseSeq": 17,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -13497,7 +13497,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -13526,7 +13526,7 @@
             "authorTabId": "agent",
             "baseSeq": 2,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -14029,7 +14029,7 @@
             "authorTabId": "agent",
             "baseSeq": 14,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -14044,7 +14044,7 @@
             "authorTabId": "agent",
             "baseSeq": 15,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -14745,7 +14745,7 @@
             "authorTabId": "agent",
             "baseSeq": 41,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -15149,7 +15149,7 @@
             "authorTabId": "agent",
             "baseSeq": 49,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -15510,7 +15510,7 @@
             "authorTabId": "agent",
             "baseSeq": 55,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "3c072c02c7ab4947a1c11abe73644ec2",
               "field": "content",
@@ -15578,7 +15578,7 @@
             "authorTabId": "agent",
             "baseSeq": 56,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -15691,7 +15691,7 @@
             "authorTabId": "agent",
             "baseSeq": 60,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -15706,7 +15706,7 @@
             "authorTabId": "agent",
             "baseSeq": 61,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -16954,7 +16954,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -16979,7 +16979,7 @@
             "authorTabId": "agent",
             "baseSeq": 2,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -17175,7 +17175,7 @@
             "authorTabId": "agent",
             "baseSeq": 14,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -17188,7 +17188,7 @@
             "authorTabId": "agent",
             "baseSeq": 15,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -17549,7 +17549,7 @@
             "authorTabId": "agent",
             "baseSeq": 41,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -17661,7 +17661,7 @@
             "authorTabId": "agent",
             "baseSeq": 49,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -17746,7 +17746,7 @@
             "authorTabId": "agent",
             "baseSeq": 55,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "3c072c02c7ab4947a1c11abe73644ec2",
               "field": "content",
@@ -17759,7 +17759,7 @@
             "authorTabId": "agent",
             "baseSeq": 56,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -17823,7 +17823,7 @@
             "authorTabId": "agent",
             "baseSeq": 60,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -17836,7 +17836,7 @@
             "authorTabId": "agent",
             "baseSeq": 61,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "50806b2390b4b52a54e14af91f186625",
               "field": "content",
@@ -18314,7 +18314,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "citation",
@@ -18346,7 +18346,7 @@
             "authorTabId": "agent",
             "baseSeq": 3,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "content",
@@ -18667,7 +18667,7 @@
             "authorTabId": "agent",
             "baseSeq": 20,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -20152,7 +20152,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "citation",
@@ -20180,7 +20180,7 @@
             "authorTabId": "agent",
             "baseSeq": 3,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "content",
@@ -20452,7 +20452,7 @@
             "authorTabId": "agent",
             "baseSeq": 20,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -21344,7 +21344,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
@@ -21359,7 +21359,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
@@ -21702,7 +21702,7 @@
             "authorTabId": "agent",
             "baseSeq": 17,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
@@ -23206,7 +23206,7 @@
             "authorTabId": "agent",
             "baseSeq": 66,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "2b6c385dc1fdae38d933c94ab9cb0491",
               "field": "content",
@@ -24628,7 +24628,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
@@ -24641,7 +24641,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
@@ -24908,7 +24908,7 @@
             "authorTabId": "agent",
             "baseSeq": 17,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "8shFLQPZBdC4kzSPTv3pNw",
               "field": "content",
@@ -25643,7 +25643,7 @@
             "authorTabId": "agent",
             "baseSeq": 66,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "2b6c385dc1fdae38d933c94ab9cb0491",
               "field": "content",
@@ -26480,7 +26480,7 @@
             "authorTabId": "agent",
             "baseSeq": 4,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -26755,7 +26755,7 @@
             "authorTabId": "agent",
             "baseSeq": 20,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "content",
@@ -26886,7 +26886,7 @@
             "authorTabId": "agent",
             "baseSeq": 28,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -29914,7 +29914,7 @@
             "authorTabId": "agent",
             "baseSeq": 4,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -30141,7 +30141,7 @@
             "authorTabId": "agent",
             "baseSeq": 20,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "JPas3f_xc483ZCAQJN8rpA",
               "field": "content",
@@ -30268,7 +30268,7 @@
             "authorTabId": "agent",
             "baseSeq": 28,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -37499,7 +37499,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
@@ -37514,7 +37514,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -37529,7 +37529,7 @@
             "authorTabId": "agent",
             "baseSeq": 2,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
@@ -37578,7 +37578,7 @@
             "authorTabId": "agent",
             "baseSeq": 5,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "2786d2acd27b4963ad7d4691ca726067",
               "field": "content",
@@ -37670,7 +37670,7 @@
             "authorTabId": "agent",
             "baseSeq": 8,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "2786d2acd27b4963ad7d4691ca726067",
               "field": "content",
@@ -37685,7 +37685,7 @@
             "authorTabId": "agent",
             "baseSeq": 9,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -37700,7 +37700,7 @@
             "authorTabId": "agent",
             "baseSeq": 10,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -37715,7 +37715,7 @@
             "authorTabId": "agent",
             "baseSeq": 11,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -38011,7 +38011,7 @@
             "authorTabId": "agent",
             "baseSeq": 22,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -40681,7 +40681,7 @@
             "authorTabId": "agent",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
@@ -40694,7 +40694,7 @@
             "authorTabId": "agent",
             "baseSeq": 1,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -40707,7 +40707,7 @@
             "authorTabId": "agent",
             "baseSeq": 2,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
               "field": "content",
@@ -40752,7 +40752,7 @@
             "authorTabId": "agent",
             "baseSeq": 5,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "2786d2acd27b4963ad7d4691ca726067",
               "field": "content",
@@ -40793,7 +40793,7 @@
             "authorTabId": "agent",
             "baseSeq": 8,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "2786d2acd27b4963ad7d4691ca726067",
               "field": "content",
@@ -40806,7 +40806,7 @@
             "authorTabId": "agent",
             "baseSeq": 9,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -40819,7 +40819,7 @@
             "authorTabId": "agent",
             "baseSeq": 10,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -40832,7 +40832,7 @@
             "authorTabId": "agent",
             "baseSeq": 11,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "OBBLT4bXZXuQulrYjzjx-g",
               "field": "content",
@@ -41006,7 +41006,7 @@
             "authorTabId": "agent",
             "baseSeq": 22,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
               "field": "content",
@@ -41530,7 +41530,7 @@
             "authorTabId": "setup",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -42027,7 +42027,7 @@
             "authorTabId": "setup",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
               "field": "content",
@@ -43590,7 +43590,7 @@
             "authorTabId": "alice",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
               "newText": "A😀éBC",
@@ -43686,7 +43686,7 @@
             "authorTabId": "alice",
             "baseSeq": 0,
             "txnId": null,
-            "type": "replace_attr_content",
+            "type": "set_text",
             "payload": {
               "syncId": "WHRudoJFHtfI1pcZUOvNIA",
               "newText": "A😀éBC",

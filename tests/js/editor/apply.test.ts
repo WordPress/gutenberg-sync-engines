@@ -546,7 +546,7 @@ describe( 'moving the selection through the rows the editor is about to show', (
 	} );
 
 	it( 'keeps the caret inside the text when the whole text is replaced', () => {
-		const replaced = row( 'replace_attr_content', {
+		const replaced = row( 'set_text', {
 			syncId: 'p1',
 			field: 'content',
 			newText: 'Short',

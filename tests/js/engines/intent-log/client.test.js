@@ -387,7 +387,7 @@ test( 'held pending work leaves the optimistic doc but still reaches the proposa
 		syncId: 'p2',
 		ops: textOps( 6, 0, '?' ),
 	} );
-	agentClient.author( IntentTypes.REPLACE_ATTR_CONTENT, {
+	agentClient.author( IntentTypes.SET_TEXT, {
 		syncId: 'p2',
 		newText: 'Rewritten.',
 		seenVersion: 0,
@@ -577,7 +577,7 @@ test( 'redelivering a flushed batch is idempotent, including proposals', () => {
 	const alice = makeActorClient( 'alice' );
 	const bob = makeActorClient( 'bob' );
 
-	alice.author( IntentTypes.REPLACE_ATTR_CONTENT, {
+	alice.author( IntentTypes.SET_TEXT, {
 		syncId: 'p1',
 		newText: 'Rewritten.',
 		seenVersion: 0,

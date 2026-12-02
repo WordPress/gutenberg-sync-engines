@@ -350,7 +350,7 @@ export function applyIntent( doc, intent ) {
 			return applied( next );
 		}
 
-		case IntentTypes.REPLACE_ATTR_CONTENT: {
+		case IntentTypes.SET_TEXT: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
 				return discarded( next, 'missing-target' );

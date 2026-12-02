@@ -281,7 +281,7 @@ export interface TextPayload {
 	on: boolean;
 	/** Format id (format_text). */
 	format: string;
-	/** Whole replacement (replace_attr_content). */
+	/** Whole replacement (set_text). */
 	newText: string;
 }
 

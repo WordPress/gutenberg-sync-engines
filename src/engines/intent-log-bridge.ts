@@ -42,7 +42,7 @@ import type {
  * Every derivation is VERIFIED: the derived intents are applied to the
  * current document and the result must equal the target tree canonically
  * (fields INCLUDED — text and formats). When verification fails, the bridge
- * degrades per divergent field to a coarse replace_attr_content plus format
+ * degrades per divergent field to a coarse set_text plus format
  * restoration and re-verifies — capture bugs surface as measurable
  * coarse-capture cost, never as silent divergence.
  */
@@ -1354,7 +1354,7 @@ export function deriveIntents(
 
 	/*
 	 * Degrade: replace each divergent field wholesale (text via the coarse
-	 * op, spans restored via format_text — replace_attr_content clears
+	 * op, spans restored via format_text — set_text clears
 	 * formats) and retry. If even the coarse batch cannot verify
 	 * (structural derivation bug), fail loudly — silent divergence is the
 	 * one unacceptable outcome.
@@ -1388,7 +1388,7 @@ export function deriveIntents(
 			}
 			coarseBlockCount++;
 			coarse.push( {
-				type: 'replace_attr_content',
+				type: 'set_text',
 				payload: {
 					syncId,
 					field,

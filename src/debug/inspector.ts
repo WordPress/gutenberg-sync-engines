@@ -165,7 +165,7 @@ function summarizeIntentPayload(
 			return `${ payload.absorbedId } → ${ payload.survivorId }.${ payload.field } @${ payload.joinOffset }`;
 		case 'transform_block':
 			return `${ payload.syncId } → ${ payload.newBlockType }`;
-		case 'replace_attr_content':
+		case 'set_text':
 			return `${ target } := ${ JSON.stringify( payload.newText ) }`;
 		default:
 			return JSON.stringify( payload );

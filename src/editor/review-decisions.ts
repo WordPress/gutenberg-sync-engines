@@ -459,7 +459,7 @@ export function createReviewDecisions(
 		if ( 'edit_text' === type && isValidOps( payload.ops ) ) {
 			// What the edit inserted. What it removed stays removed.
 			restoredText = insertedText( payload.ops );
-		} else if ( 'replace_attr_content' === type ) {
+		} else if ( 'set_text' === type ) {
 			restoredText = textOf( payload.newText );
 		}
 

@@ -21,7 +21,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 	 * The diff is keyed by the `metadata.syncId` identity that
 	 * `materialize()` persists into content — a round-tripping writer
 	 * carries block identity for free, which is what makes the diff sound:
-	 * changed fields become versioned `replace_attr_content` register
+	 * changed fields become versioned `set_text` register
 	 * writes (+ `format_text` replays for the new field's spans), changed
 	 * attrs become versioned `set_attr`/`remove_attr` writes, structure
 	 * becomes `insert_block`/`remove_block`/`move_block`. Concurrent edits
@@ -328,7 +328,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 
 				// Content field: a versioned whole-field register write,
 				// with the new field's format spans replayed after it
-				// (replace_attr_content resets formats by design).
+				// (set_text resets formats by design).
 				$base_field = is_array( $base_node['fields']['content'] ?? null )
 					? $base_node['fields']['content']
 					: array(
@@ -343,7 +343,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 					);
 				if ( wp_json_encode( $base_field ) !== wp_json_encode( $new_field ) ) {
 					$intents[] = array(
-						'type'    => 'replace_attr_content',
+						'type'    => 'set_text',
 						'payload' => array(
 							'syncId'      => $id,
 							'field'       => 'content',

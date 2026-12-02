@@ -218,7 +218,7 @@ test( 'same-point splits keep an empty paragraph and do not duplicate formatting
 	] );
 } );
 
-test.each( [ 'remove_block', 'replace_attr_content' ] )(
+test.each( [ 'remove_block', 'set_text' ] )(
 	'%s in a tail preserves the entire edit for review',
 	( type ) => {
 		const server = createServer( initial() );
@@ -228,7 +228,7 @@ test.each( [ 'remove_block', 'replace_attr_content' ] )(
 				type,
 				{
 					syncId: 'q',
-					...( type === 'replace_attr_content'
+					...( type === 'set_text'
 						? { newText: 'unrelated', seenVersion: 0 }
 						: {} ),
 				},

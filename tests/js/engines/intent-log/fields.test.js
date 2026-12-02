@@ -145,7 +145,7 @@ test( 'same-field concurrent overlap still holds (granularity did not overshoot)
 test( 'coarse rewrite of one field leaves concurrent edits to the other field clean', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
-		makeActor( 'agent' )( IntentTypes.REPLACE_ATTR_CONTENT, {
+		makeActor( 'agent' )( IntentTypes.SET_TEXT, {
 			syncId: 'q1',
 			field: 'content',
 			newText: 'Rewritten by agent.',
@@ -274,7 +274,7 @@ test( 'a wholesale rewrite of an absorbed block field holds rather than voiding 
 		} ),
 	] );
 	const [ verdict ] = serverIngestBatch( server, [
-		makeActor( 'agent' )( IntentTypes.REPLACE_ATTR_CONTENT, {
+		makeActor( 'agent' )( IntentTypes.SET_TEXT, {
 			syncId: 'q2',
 			field: 'content',
 			newText: 'Full rewrite.',
@@ -481,7 +481,7 @@ test( 'a merge follows a set-aside edit of ANY field of the block it absorbs', (
 	} );
 	// alice rewrites q2's citation at the same time: bob's edit of it is
 	// set aside, and the merge was made on a block that held that edit.
-	alice.author( IntentTypes.REPLACE_ATTR_CONTENT, {
+	alice.author( IntentTypes.SET_TEXT, {
 		syncId: 'q2',
 		field: 'citation',
 		newText: 'Anon.',
@@ -518,7 +518,7 @@ test( 'client prediction stays exact through offline multi-field divergence', ()
 	const bob = makeActorClient( 'bob' );
 
 	// alice, online: rewrites q1 content, edits q2 citation, syncs.
-	alice.author( IntentTypes.REPLACE_ATTR_CONTENT, {
+	alice.author( IntentTypes.SET_TEXT, {
 		syncId: 'q1',
 		field: 'content',
 		newText: 'New content.',

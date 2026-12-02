@@ -446,10 +446,10 @@ test( 'escalation rule 3: losing the per-key register race holds', () => {
 	assert.equal( otherKey.status, 'applied' );
 } );
 
-test( 'coarse replace_attr_content holds every concurrent text edit', () => {
+test( 'coarse set_text holds every concurrent text edit', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
-		makeActor( 'agent' )( IntentTypes.REPLACE_ATTR_CONTENT, {
+		makeActor( 'agent' )( IntentTypes.SET_TEXT, {
 			syncId: 'p1',
 			newText: 'Rewritten by a bot',
 			seenVersion: 0,

@@ -161,7 +161,7 @@ as they always did: text that replaces the end of a bold word is not bold.
 Coarse family (server-agent decomposer fallback; escalation storm by design —
 its measured cost enforces decomposer granularity):
 
-- `replace_attr_content { syncId, field, newText, seenVersion }`
+- `set_text { syncId, field, newText, seenVersion }`
 
 ### The field dimension
 

@@ -211,7 +211,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			$payload = $intent['payload'];
 			switch ( $intent['type'] ) {
 				case 'edit_text':
-				case 'replace_attr_content':
+				case 'set_text':
 					return array( self::field_frame_key( $payload['syncId'], $payload['field'] ) );
 				case 'split_block':
 					return array(
@@ -312,57 +312,57 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			};
 
 			$schemas = array(
-				'set_attr'             => array(
+				'set_attr'        => array(
 					'syncId'      => $is_sync_id,
 					'key'         => $is_nonempty_string,
 					'value'       => $is_any,
 					'seenVersion' => $is_nn_int,
 				),
-				'remove_attr'          => array(
+				'remove_attr'     => array(
 					'syncId'      => $is_sync_id,
 					'key'         => $is_nonempty_string,
 					'seenVersion' => $is_nn_int,
 				),
-				'set_property'         => array(
+				'set_property'    => array(
 					'name'        => $is_nonempty_string,
 					'value'       => $is_any,
 					'seenVersion' => $is_nn_int,
 				),
-				'insert_block'         => array(
+				'insert_block'    => array(
 					'block'          => $is_block,
 					'parentId'       => $is_sync_id_or_null,
 					'afterSiblingId' => $is_sync_id_or_null,
 				),
-				'remove_block'         => array(
+				'remove_block'    => array(
 					'syncId' => $is_sync_id,
 				),
-				'move_block'           => array(
+				'move_block'      => array(
 					'syncId'         => $is_sync_id,
 					'newParentId'    => $is_sync_id_or_null,
 					'afterSiblingId' => $is_sync_id_or_null,
 				),
-				'split_block'          => array(
+				'split_block'     => array(
 					'syncId'    => $is_sync_id,
 					'field'     => $is_nonempty_string,
 					'offset'    => $is_nn_int,
 					'newSyncId' => $is_sync_id,
 				),
-				'merge_blocks'         => array(
+				'merge_blocks'    => array(
 					'survivorId' => $is_sync_id,
 					'absorbedId' => $is_sync_id,
 					'field'      => $is_nonempty_string,
 					'joinOffset' => $is_nn_int,
 				),
-				'transform_block'      => array(
+				'transform_block' => array(
 					'syncId'       => $is_sync_id,
 					'newBlockType' => $is_block_type,
 				),
-				'edit_text'            => array(
+				'edit_text'       => array(
 					'syncId' => $is_sync_id,
 					'field'  => $is_nonempty_string,
 					'ops'    => array( 'WP_Intent_Log_Text_Ops', 'is_valid' ),
 				),
-				'format_text'          => array(
+				'format_text'     => array(
 					'syncId' => $is_sync_id,
 					'field'  => $is_nonempty_string,
 					'start'  => $is_nn_int,
@@ -370,7 +370,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					'format' => $is_nonempty_string,
 					'on'     => 'is_bool',
 				),
-				'replace_attr_content' => array(
+				'set_text'        => array(
 					'syncId'      => $is_sync_id,
 					'field'       => $is_nonempty_string,
 					'newText'     => $is_text,
@@ -529,7 +529,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		private static function targets_any_text_of( array $intent, string $sync_id ): bool {
 			return ( in_array( $intent['type'], self::TEXT_INTENT_TYPES, true )
 					|| 'split_block' === $intent['type']
-					|| 'replace_attr_content' === $intent['type'] )
+					|| 'set_text' === $intent['type'] )
 				&& ( $intent['payload']['syncId'] ?? null ) === $sync_id;
 		}
 
@@ -889,7 +889,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					// rewrite of a whole field) address content the merge
 					// dropped. The drop must not silently swallow another
 					// person's work.
-					if ( 'replace_attr_content' === $type || $payload['field'] !== $other['field'] ) {
+					if ( 'set_text' === $type || $payload['field'] !== $other['field'] ) {
 						return self::hold( $mine, 'merge-dropped-field' );
 					}
 					// The merged field follows the content across the join.
@@ -974,14 +974,14 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					}
 					return self::discard( $mine, 'already-deleted' );
 
-				case 'replace_attr_content':
+				case 'set_text':
 					// Field-scoped: a rewrite of one whole field leaves
 					// concurrent edits to the block's other fields untouched.
 					if ( self::targets_text_of( $mine, $other['syncId'], $other['field'] ) ) {
 						return self::hold( $mine, 'content-replaced' );
 					}
 					if (
-						'replace_attr_content' === $type &&
+						'set_text' === $type &&
 						$payload['syncId'] === $other['syncId'] &&
 						$payload['field'] === $other['field']
 					) {
@@ -1187,7 +1187,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 						// My merge dropped the field they changed.
 						return null;
 					}
-					if ( 'replace_attr_content' === $type ) {
+					if ( 'set_text' === $type ) {
 						/*
 						 * They rewrote the whole text my merge joined on. On
 						 * my document that is a rewrite of the joined part,
@@ -1287,7 +1287,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					}
 					return self::move_format_range( $theirs, $own['ops'] );
 
-				case 'replace_attr_content':
+				case 'set_text':
 					if ( self::joins_onto( $theirs, $own['syncId'], $own['field'] ) ) {
 						return self::with_payload(
 							$theirs,

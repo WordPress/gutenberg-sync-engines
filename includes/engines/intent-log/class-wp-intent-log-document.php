@@ -736,7 +736,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					$field['formats'] = $next_formats;
 					return $applied( $next );
 
-				case 'replace_attr_content':
+				case 'set_text':
 					$path = self::find_path( $next['root'], $payload['syncId'] );
 					if ( null === $path ) {
 						return $discarded( $next, 'missing-target' );

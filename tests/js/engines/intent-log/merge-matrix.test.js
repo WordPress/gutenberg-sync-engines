@@ -156,8 +156,8 @@ const FACTORIES = {
 		IntentTypes.TRANSFORM_BLOCK,
 		{ syncId: 'p1', newBlockType: 'core/heading' },
 	],
-	'replace_attr_content p1': () => [
-		IntentTypes.REPLACE_ATTR_CONTENT,
+	'set_text p1': () => [
+		IntentTypes.SET_TEXT,
 		{ syncId: 'p1', newText: 'Rewritten.', seenVersion: 0 },
 	],
 	'split_block nested': ( actor ) => [
@@ -173,7 +173,7 @@ const FACTORIES = {
 		{ syncId: 'p3', field: 'content', ops: textOps( 0, 2, '' ) },
 	],
 	'replace_attr citation': () => [
-		IntentTypes.REPLACE_ATTR_CONTENT,
+		IntentTypes.SET_TEXT,
 		{
 			syncId: 'p3',
 			field: 'citation',
@@ -460,7 +460,7 @@ test( 'merge matrix: three-way — every pair with a coarse agent rewrite interl
 		authorIntent(
 			agent,
 			createIntent(
-				IntentTypes.REPLACE_ATTR_CONTENT,
+				IntentTypes.SET_TEXT,
 				{ syncId: 'p1', newText: 'Agent.', seenVersion: 0 },
 				{
 					authorTabId: 'agent',

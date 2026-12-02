@@ -58,7 +58,7 @@ const VALID_PAYLOADS = {
 		format: 'bold',
 		on: true,
 	},
-	[ IntentTypes.REPLACE_ATTR_CONTENT ]: {
+	[ IntentTypes.SET_TEXT ]: {
 		syncId: 'b1',
 		newText: 'entirely new',
 		seenVersion: 0,

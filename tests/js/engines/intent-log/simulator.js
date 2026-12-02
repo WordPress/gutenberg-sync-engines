@@ -820,7 +820,7 @@ export function runSimulation( {
 					getBlock( agent.doc, targetId )
 				);
 				const intent = createIntent(
-					IntentTypes.REPLACE_ATTR_CONTENT,
+					IntentTypes.SET_TEXT,
 					{
 						syncId: targetId,
 						field: pick( rng, Object.keys( targetBlock.fields ) ),
@@ -1169,7 +1169,7 @@ export function verifyEffect( before, after, entry ) {
 			);
 			return lingering ? fail( 'format not removed from range' ) : null;
 		}
-		case IntentTypes.REPLACE_ATTR_CONTENT: {
+		case IntentTypes.SET_TEXT: {
 			const block = blockAfter( payload.syncId );
 			const field = fieldOf( block );
 			if (

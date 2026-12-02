@@ -337,10 +337,10 @@ test( 'a rewrite removes first and inserts second, so format ranges come out as 
 	} );
 } );
 
-test( 'replace_attr_content replaces text wholesale and clears formats', () => {
+test( 'set_text replaces text wholesale and clears formats', () => {
 	const { doc } = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.REPLACE_ATTR_CONTENT, {
+		intent( IntentTypes.SET_TEXT, {
 			syncId: 'p1',
 			newText: 'agent-written',
 			seenVersion: 0,

@@ -129,7 +129,7 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 				array(
 					'intentId' => 'i-content',
 					'baseSeq'  => 0,
-					'type'     => 'replace_attr_content',
+					'type'     => 'set_text',
 					'payload'  => array(
 						'syncId'      => $sync_id,
 						'field'       => 'content',

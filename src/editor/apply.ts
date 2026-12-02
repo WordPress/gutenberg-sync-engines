@@ -295,7 +295,7 @@ function movePlace(
 			};
 		}
 
-		case 'replace_attr_content': {
+		case 'set_text': {
 			if (
 				! inField( payload.syncId ) ||
 				'string' !== typeof payload.newText

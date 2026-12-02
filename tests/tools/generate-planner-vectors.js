@@ -121,7 +121,7 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	};
 
 	// Multibyte field: 'café你好niño' = 10 UTF-16 code units (all BMP).
-	ingest( 'setup', IntentTypes.REPLACE_ATTR_CONTENT, {
+	ingest( 'setup', IntentTypes.SET_TEXT, {
 		syncId: p1,
 		field: 'content',
 		newText: 'café你好niño',
@@ -354,7 +354,7 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 		return edit;
 	};
 	if ( mode === 'unicode' ) {
-		send( 'replace_attr_content', {
+		send( 'set_text', {
 			syncId: id,
 			newText: 'A😀éBC',
 			seenVersion: 0,

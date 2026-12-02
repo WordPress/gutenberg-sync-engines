@@ -340,7 +340,7 @@ test( 'transform × transform: last writer wins by log order (no escalation)', (
 test( 'coarse rewrite parks concurrent text but leaves map writes and moves alone', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
-		makeActor( 'agent' )( IntentTypes.REPLACE_ATTR_CONTENT, {
+		makeActor( 'agent' )( IntentTypes.SET_TEXT, {
 			syncId: 'p1',
 			newText: 'Rewritten by agent.',
 			seenVersion: 0,
@@ -441,7 +441,7 @@ test( 'deep offline batch over a fully rewritten document: all clean work merges
 	} );
 
 	// Meanwhile alice replaces p1 wholesale and deletes inside p3.
-	authorAlice( IntentTypes.REPLACE_ATTR_CONTENT, {
+	authorAlice( IntentTypes.SET_TEXT, {
 		syncId: 'p1',
 		newText: 'Alice rewrote this.',
 		seenVersion: 0,
@@ -513,7 +513,7 @@ test( 'attribution: a transformed, held proposal still carries its original auth
 	flushClient( server, alice );
 	serverIngestBatch( server, [
 		createIntent(
-			IntentTypes.REPLACE_ATTR_CONTENT,
+			IntentTypes.SET_TEXT,
 			{ syncId: 'p1', newText: 'Agent.', seenVersion: 0 },
 			{
 				authorTabId: 'agent',

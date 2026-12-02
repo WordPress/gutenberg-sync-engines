@@ -303,10 +303,10 @@ export function deriveInverse(
 			};
 		}
 
-		case 'replace_attr_content': {
+		case 'set_text': {
 			const prior = textBefore( payload.syncId, payload.field );
 			return {
-				type: 'replace_attr_content',
+				type: 'set_text',
 				payload: {
 					syncId: payload.syncId,
 					field: payload.field,

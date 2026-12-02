@@ -281,7 +281,7 @@ export function frameWriteTargets( intent ) {
 	const { type, payload } = intent;
 	switch ( type ) {
 		case IntentTypes.EDIT_TEXT:
-		case IntentTypes.REPLACE_ATTR_CONTENT:
+		case IntentTypes.SET_TEXT:
 			return [ fieldFrameKey( payload.syncId, payload.field ) ];
 		case IntentTypes.SPLIT_BLOCK:
 			return [
@@ -360,7 +360,7 @@ function targetsAnyTextOf( intent, syncId ) {
 	return (
 		( TEXT_INTENT_TYPES.has( intent.type ) ||
 			intent.type === IntentTypes.SPLIT_BLOCK ||
-			intent.type === IntentTypes.REPLACE_ATTR_CONTENT ) &&
+			intent.type === IntentTypes.SET_TEXT ) &&
 		intent.payload.syncId === syncId
 	);
 }
@@ -670,7 +670,7 @@ function mineAfter( mine, theirs, getDoc, force ) {
 			// field rewrite) address content the merge dropped — the drop
 			// must not silently swallow another actor's work.
 			if (
-				type === IntentTypes.REPLACE_ATTR_CONTENT ||
+				type === IntentTypes.SET_TEXT ||
 				payload.field !== other.field
 			) {
 				return hold( mine, 'merge-dropped-field' );
@@ -747,14 +747,14 @@ function mineAfter( mine, theirs, getDoc, force ) {
 			return moved ? clean( moved ) : discard( mine, 'already-deleted' );
 		}
 
-		case IntentTypes.REPLACE_ATTR_CONTENT: {
+		case IntentTypes.SET_TEXT: {
 			// Field-scoped: a wholesale rewrite of one field leaves
 			// concurrent edits to the block's other fields untouched.
 			if ( targetsTextOf( mine, other.syncId, other.field ) ) {
 				return hold( mine, 'content-replaced' );
 			}
 			if (
-				type === IntentTypes.REPLACE_ATTR_CONTENT &&
+				type === IntentTypes.SET_TEXT &&
 				payload.syncId === other.syncId &&
 				payload.field === other.field
 			) {
@@ -958,7 +958,7 @@ function theirsAfter( theirs, mine, getDoc ) {
 				// My merge dropped the field they changed.
 				return null;
 			}
-			if ( type === IntentTypes.REPLACE_ATTR_CONTENT ) {
+			if ( type === IntentTypes.SET_TEXT ) {
 				/*
 				 * They rewrote the whole text my merge joined on. On my
 				 * document that is a rewrite of the joined part, so what
@@ -1048,7 +1048,7 @@ function theirsAfter( theirs, mine, getDoc ) {
 			return moveFormatRange( theirs, own.ops );
 		}
 
-		case IntentTypes.REPLACE_ATTR_CONTENT: {
+		case IntentTypes.SET_TEXT: {
 			if ( joinsOnto( theirs, own.syncId, own.field ) ) {
 				return withPayload( theirs, {
 					joinOffset: own.newText.length,

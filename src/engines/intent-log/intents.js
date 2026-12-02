@@ -47,7 +47,7 @@ export const IntentTypes = {
 	EDIT_TEXT: 'edit_text',
 	FORMAT_TEXT: 'format_text',
 	// Coarse family (server-agent decomposer fallback).
-	REPLACE_ATTR_CONTENT: 'replace_attr_content',
+	SET_TEXT: 'set_text',
 };
 
 /** @type {PayloadPredicate} */
@@ -144,7 +144,7 @@ const PAYLOAD_SCHEMAS = {
 		format: isString,
 		on: isBoolean,
 	},
-	[ IntentTypes.REPLACE_ATTR_CONTENT ]: {
+	[ IntentTypes.SET_TEXT ]: {
 		syncId: isString,
 		field: isString,
 		newText: isText,
