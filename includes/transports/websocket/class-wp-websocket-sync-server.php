@@ -8,6 +8,9 @@
 if ( ! class_exists( 'WP_WebSocket_Connection' ) ) {
 	require_once __DIR__ . '/class-wp-websocket-connection.php';
 }
+if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
+	require_once __DIR__ . '/class-wp-rtc-metrics.php';
+}
 if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 	/**
@@ -233,6 +236,11 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * - rooms:         array<string, array{client_id: int, cursor: int}>
 		 *                  The rooms this socket syncs (the websocket TRANSPORT).
 		 * - connected_at:  float Time the socket was accepted (handshake deadline).
+		 * - opened_at:     float Time the WebSocket handshake completed; 0 for
+		 *                  a socket that never became a WebSocket (a probe, a
+		 *                  scrape, a refused handshake).
+		 * - peak_rooms:    int Most rooms the socket synced at one time.
+		 * - metrics:       bool Whether the socket arrived on the metrics port.
 		 * - last_seen:     float Last time bytes arrived from the peer.
 		 * - message_times: float[] Recent sync-message timestamps (rate budget).
 		 * - closing:       bool Whether to close once the write buffer drains.
@@ -298,6 +306,56 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * @var float
 		 */
 		private float $last_room_scan_at = 0;
+
+		/**
+		 * Port of the metrics listener; 0 for none.
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		private int $metrics_port = 0;
+
+		/**
+		 * Listening socket for metrics scrapes.
+		 *
+		 * @since n.e.x.t
+		 * @var resource|null
+		 */
+		private $metrics_listener = null;
+
+		/**
+		 * The daemon's metrics, created on first use.
+		 *
+		 * @since n.e.x.t
+		 * @var WP_RTC_Metrics|null
+		 */
+		private ?WP_RTC_Metrics $metrics = null;
+
+		/**
+		 * The tasks the loop is inside, outermost first. Work time goes to
+		 * the innermost one, and to `other` when there is none.
+		 *
+		 * @since n.e.x.t
+		 * @var string[]
+		 */
+		private array $task_stack = array();
+
+		/**
+		 * The hrtime() value up to which work time has been counted; 0
+		 * while the loop waits for socket activity.
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		private int $work_mark = 0;
+
+		/**
+		 * Nanoseconds of work in the current pass of the loop.
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		private int $tick_work_ns = 0;
 
 		/**
 		 * Unique identity for benchmark snapshots from this server instance.
@@ -381,6 +439,29 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$this->log( sprintf( 'Listening on ws://%s:%d', $this->host, $this->port ) );
 
+			if ( $this->metrics_port > 0 ) {
+				$this->metrics_listener = stream_socket_server(
+					sprintf( 'tcp://%s:%d', $this->host, $this->metrics_port ),
+					$errno,
+					$errstr
+				);
+
+				if ( ! $this->metrics_listener ) {
+					fclose( $this->listener );
+					$this->listener         = null;
+					$this->metrics_listener = null;
+
+					return new WP_Error(
+						'websocket_listen_failed',
+						sprintf( 'Could not listen for metrics on %s:%d: [%d] %s', $this->host, $this->metrics_port, $errno, $errstr )
+					);
+				}
+
+				stream_set_blocking( $this->metrics_listener, false );
+
+				$this->log( sprintf( 'Metrics on http://%s:%d/metrics', $this->host, $this->metrics_port ) );
+			}
+
 			$this->install_signal_handlers();
 
 			$this->running           = true;
@@ -419,6 +500,10 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				$this->clients = array();
 				fclose( $this->listener );
 				$this->listener = null;
+				if ( $this->metrics_listener ) {
+					fclose( $this->metrics_listener );
+					$this->metrics_listener = null;
+				}
 			}
 
 			return true;
@@ -432,11 +517,17 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 */
 		private function poll_once(): void {
 			$this->arm_watchdog();
+			$this->begin_work();
 			$this->reap_closed_clients();
+			$this->end_work();
 			$this->disarm_watchdog();
 
 			$read  = array( $this->listener );
 			$write = array();
+
+			if ( $this->metrics_listener ) {
+				$read[] = $this->metrics_listener;
+			}
 
 			foreach ( $this->clients as $client ) {
 				$stream = $client['conn']->get_stream();
@@ -456,10 +547,16 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$changed = @stream_select( $read, $write, $except, 1 );
 
 			$this->arm_watchdog();
+			$this->begin_work();
 			if ( false !== $changed ) {
 				foreach ( $read as $stream ) {
 					if ( $stream === $this->listener ) {
 						$this->accept_connection();
+						continue;
+					}
+
+					if ( $stream === $this->metrics_listener ) {
+						$this->accept_connection( true );
 						continue;
 					}
 
@@ -481,6 +578,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			}
 
 			$this->tick();
+			$this->end_work();
+			$this->record_loop_tick();
 			$this->disarm_watchdog();
 		}
 
@@ -527,6 +626,19 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		public function set_max_lifetime( int $seconds ): void {
 			$seconds            = max( 0, $seconds );
 			$this->max_lifetime = $seconds > 0 ? wp_rand( max( 1, (int) ceil( $seconds * 0.9 ) ), $seconds ) : 0;
+		}
+
+		/**
+		 * Sets the port that answers `GET /metrics` with the daemon's
+		 * metrics in the Prometheus text format. It is a second listener on
+		 * the same host, so the port the proxy forwards never serves them.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param int $port TCP port, or 0 for no metrics listener.
+		 */
+		public function set_metrics_port( int $port ): void {
+			$this->metrics_port = max( 0, $port );
 		}
 
 		/**
@@ -683,10 +795,12 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * total and per-IP connection caps.
 		 *
 		 * @since 7.4.0
+		 *
+		 * @param bool $metrics Whether to accept from the metrics listener.
 		 */
-		private function accept_connection(): void {
+		private function accept_connection( bool $metrics = false ): void {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			$stream = @stream_socket_accept( $this->listener, 0 );
+			$stream = @stream_socket_accept( $metrics ? $this->metrics_listener : $this->listener, 0 );
 
 			if ( ! $stream ) {
 				return;
@@ -703,6 +817,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			if ( count( $this->clients ) >= $max_connections + self::HANDSHAKE_RESERVE ) {
 				$this->log( 'Connection refused: total connection cap reached' );
+				if ( ! $metrics ) {
+					$this->metrics()->inc( 'connection_failures_total', array( 'reason' => 'connection_limit_exceeded' ) );
+				}
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				@fclose( $stream );
 				return;
@@ -718,6 +835,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				'ip'            => $ip,
 				'last_seen'     => microtime( true ),
 				'message_times' => array(),
+				'metrics'       => $metrics,
+				'opened_at'     => 0.0,
+				'peak_rooms'    => 0,
 				'request'       => null,
 				'rooms'         => array(),
 				'user_id'       => 0,
@@ -769,7 +889,12 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$this->clients[ $key ]['last_seen'] = microtime( true );
 
 			if ( ! $conn->is_open() ) {
-				$this->handle_handshake( $key );
+				$this->enter_task( 'handshake' );
+				try {
+					$this->handle_handshake( $key );
+				} finally {
+					$this->leave_task();
+				}
 
 				if ( ! isset( $this->clients[ $key ] ) || ! $conn->is_open() ) {
 					return;
@@ -781,14 +906,21 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			if ( is_wp_error( $frames ) ) {
 				$this->log( 'Protocol error: ' . $frames->get_error_message() );
 				$conn->send_close( 1002, 'Protocol error' );
-				$this->disconnect( $key );
+				$this->disconnect( $key, 1002 );
 				return;
 			}
 
 			foreach ( $frames as $frame ) {
 				switch ( $frame['opcode'] ) {
 					case WP_WebSocket_Connection::OPCODE_TEXT:
-						$this->handle_message( $key, $frame['payload'] );
+						$this->metrics()->inc( 'messages_total' );
+						$this->metrics()->inc( 'message_bytes_total', array(), strlen( $frame['payload'] ) );
+						$this->enter_task( 'message' );
+						try {
+							$this->handle_message( $key, $frame['payload'] );
+						} finally {
+							$this->leave_task();
+						}
 						break;
 
 					case WP_WebSocket_Connection::OPCODE_PING:
@@ -801,12 +933,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 					case WP_WebSocket_Connection::OPCODE_CLOSE:
 						$conn->send_close();
-						$this->disconnect( $key );
+						// The peer's code; 1005 is the code for a close frame without one.
+						$this->disconnect( $key, strlen( $frame['payload'] ) >= 2 ? unpack( 'n', $frame['payload'] )[1] : 1005 );
 						return;
 
 					default:
 						$conn->send_close( 1003, 'Unsupported frame type' );
-						$this->disconnect( $key );
+						$this->disconnect( $key, 1003 );
 						return;
 				}
 
@@ -851,6 +984,18 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$this->clients[ $key ]['request'] = $request;
 
+			// The metrics port answers scrapes and nothing else: no socket
+			// that arrives on it can become a WebSocket.
+			if ( ! empty( $this->clients[ $key ]['metrics'] ) ) {
+				if ( 'GET' === $request['method'] && '/metrics' === $request['path'] ) {
+					$conn->send_http_response( 200, 'OK', $this->render_metrics(), WP_RTC_Metrics::CONTENT_TYPE );
+				} else {
+					$conn->send_http_response( 404, 'Not Found', 'Not Found' );
+				}
+				$this->finish_or_mark_closing( $key );
+				return;
+			}
+
 			$headers    = $request['headers'];
 			$is_upgrade = isset( $headers['sec-websocket-key'] )
 				&& isset( $headers['upgrade'] )
@@ -879,7 +1024,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				return;
 			}
 
-			if ( ! $this->is_ready() || ! $this->has_socket_capacity( $key ) ) {
+			$refusal = $this->is_ready() ? $this->socket_refusal( $key ) : 'not_ready';
+			if ( '' !== $refusal ) {
+				$this->metrics()->inc( 'connection_failures_total', array( 'reason' => $refusal ) );
 				$conn->send_http_response( 503, 'Service Unavailable' );
 				$this->finish_or_mark_closing( $key );
 				return;
@@ -892,6 +1039,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 */
 			if ( ! $this->refresh_object_cache() ) {
 				$this->stop();
+				$this->metrics()->inc( 'connection_failures_total', array( 'reason' => 'cache_refresh_failed' ) );
 				$conn->send_http_response( 503, 'Service Unavailable' );
 				$this->finish_or_mark_closing( $key );
 				return;
@@ -902,6 +1050,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			if ( is_wp_error( $auth ) ) {
 				$this->log( 'Handshake rejected: ' . $auth->get_error_message() );
+				$this->metrics()->inc( 'connection_failures_total', array( 'reason' => self::handshake_failure_reason( $auth ) ) );
 				$conn->send_http_response( 403, 'Forbidden', 'Forbidden' );
 				$this->finish_or_mark_closing( $key );
 				return;
@@ -914,6 +1063,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$echoed_protocol   = in_array( self::SUBPROTOCOL, array_map( 'trim', explode( ',', $offered_protocols ) ), true ) ? self::SUBPROTOCOL : '';
 
 			$conn->accept_request( $request, array( 'subprotocol' => $echoed_protocol ) );
+
+			$this->clients[ $key ]['opened_at'] = microtime( true );
+			$this->metrics()->inc( 'connections_opened_total' );
 		}
 
 		/**
@@ -921,9 +1073,11 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 *
 		 * @since n.e.x.t
 		 * @param int $key Pending connection.
-		 * @return bool Whether another socket may open.
+		 * @return string '' when another socket may open, otherwise the
+		 *                limit that refuses it, as a metric label:
+		 *                `connection_limit_exceeded` or `ip_limit_exceeded`.
 		 */
-		private function has_socket_capacity( int $key ): bool {
+		private function socket_refusal( int $key ): string {
 			$total  = 0;
 			$per_ip = 0;
 			foreach ( $this->clients as $client ) {
@@ -941,8 +1095,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 * @param int $limit Maximum connections from one peer address.
 			 */
 			$ip_limit = (int) apply_filters( 'wp_rtc_websocket_max_connections_per_ip', self::DEFAULT_MAX_CONNECTIONS_PER_IP );
-			return $total < (int) apply_filters( 'wp_rtc_websocket_max_connections', self::DEFAULT_MAX_CONNECTIONS )
-				&& ( '' === $this->clients[ $key ]['ip'] || $per_ip < $ip_limit );
+			if ( $total >= (int) apply_filters( 'wp_rtc_websocket_max_connections', self::DEFAULT_MAX_CONNECTIONS ) ) {
+				return 'connection_limit_exceeded';
+			}
+			if ( '' !== $this->clients[ $key ]['ip'] && $per_ip >= $ip_limit ) {
+				return 'ip_limit_exceeded';
+			}
+			return '';
 		}
 
 		/**
@@ -1019,7 +1178,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					'websocket_invalid_cookie',
 					'' === $cookie_header
 						? 'Missing Cookie header.'
-						: 'Auth cookie not present in Cookie header.'
+						: 'Auth cookie not present in Cookie header.',
+					// A proxy that does not forward cookies shows up as this.
+					array( 'reason' => 'missing_cookie' )
 				);
 			}
 
@@ -1069,7 +1230,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			if ( count( $recent_times ) > self::MESSAGE_RATE_LIMIT ) {
 				$this->log( 'Closing connection: message rate budget exceeded' );
 				$this->clients[ $key ]['conn']->send_close( 1008, 'Message rate exceeded' );
-				$this->disconnect( $key );
+				$this->disconnect( $key, 1008 );
 				return;
 			}
 
@@ -1087,82 +1248,122 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$responses     = array();
 			$touched_rooms = array();
+			// The timing of the first stored request for each touched room.
+			$unpushed = array();
 
 			foreach ( $rooms as $room_request ) {
-				$validated = $this->validate_room_request( $room_request );
+				$started = hrtime( true );
+				$type    = 'other';
+				$labels  = self::UNKNOWN_ROOM_LABELS;
+				$touched = null;
+				try {
+					$validated = $this->validate_room_request( $room_request );
 
-				if ( is_wp_error( $validated ) ) {
-					$this->send_error( $key, $validated );
-					continue;
-				}
-
-				$room = $validated['room'];
-
-				// Per-room permission checks when the socket first references
-				// the room, mirroring the REST permission callback.
-				if ( ! isset( $this->clients[ $key ]['rooms'][ $room ] ) ) {
-					$refused = $this->check_subscription( $key, $room, $validated['client_id'] );
-					if ( is_wp_error( $refused ) ) {
-						$this->send_error( $key, $refused );
+					if ( is_wp_error( $validated ) ) {
+						$this->send_error( $key, $validated );
 						continue;
 					}
 
-					$this->clients[ $key ]['rooms'][ $room ] = array(
-						'client_id'      => $validated['client_id'],
-						'cursor'         => 0,
-						// Remembered so a closed socket can leave the room
-						// the way a closing tab's beacon does.
-						'presence_token' => $validated['presence_token'] ?? '',
-					);
-				} elseif ( $this->clients[ $key ]['rooms'][ $room ]['client_id'] !== $validated['client_id'] ) {
+					$room = $validated['room'];
+
+					// What the request is, for the timing: the socket's first
+					// request for a room also reads the room from its start.
+					if ( null === $validated['awareness'] ) {
+						$type = 'unsubscribe';
+					} elseif ( ! isset( $this->clients[ $key ]['rooms'][ $room ] ) ) {
+						$type = 'subscribe';
+					} else {
+						$type = array() === $validated['updates'] ? 'awareness' : 'update';
+					}
+
+					// Per-room permission checks when the socket first references
+					// the room, mirroring the REST permission callback.
+					if ( ! isset( $this->clients[ $key ]['rooms'][ $room ] ) ) {
+						$refused = $this->check_subscription( $key, $room, $validated['client_id'] );
+						if ( is_wp_error( $refused ) ) {
+							$this->metrics()->inc( 'room_connections_closed_total', array( 'reason' => 'authorization_rejected' ) );
+							$this->send_error( $key, $refused );
+							continue;
+						}
+
+						$this->clients[ $key ]['rooms'][ $room ] = array(
+							'client_id'      => $validated['client_id'],
+							'cursor'         => 0,
+							// Remembered so a closed socket can leave the room
+							// the way a closing tab's beacon does.
+							'presence_token' => $validated['presence_token'] ?? '',
+						);
+						$this->clients[ $key ]['peak_rooms']     = max(
+							(int) ( $this->clients[ $key ]['peak_rooms'] ?? 0 ),
+							count( $this->clients[ $key ]['rooms'] )
+						);
+					} elseif ( $this->clients[ $key ]['rooms'][ $room ]['client_id'] !== $validated['client_id'] ) {
+						/*
+						 * The client_id is bound to this (socket, room) pair at
+						 * first subscribe. A different client_id afterwards is a
+						 * protocol/policy violation: it could hijack or evict
+						 * another user's awareness entry. Close the socket.
+						 */
+						$this->log( 'Closing connection: client_id changed for a subscribed room' );
+						$this->clients[ $key ]['conn']->send_close( 1008, 'client_id mismatch' );
+						$this->disconnect( $key, 1008 );
+						return;
+					}
+
+					// Only a room the socket may sync is a real room of its kind.
+					$labels = self::room_metric_labels( $room );
+
 					/*
-					 * The client_id is bound to this (socket, room) pair at
-					 * first subscribe. A different client_id afterwards is a
-					 * protocol/policy violation: it could hijack or evict
-					 * another user's awareness entry. Close the socket.
+					 * Deliver monotonically per socket. A broadcast triggered by
+					 * ANOTHER socket's message advances this socket's server-side
+					 * cursor while the client's own frame — stamped with the older
+					 * cursor it knew when it sent — is still in flight. Honoring
+					 * that stale `after` would redeliver rows the broadcast
+					 * already pushed. Log-based engines (intent-log) count every
+					 * delivered row as a new log entry, so a duplicate permanently
+					 * desyncs the replica: its local head passes the server's and
+					 * all its later intents void as invalid-payload. max() keeps
+					 * client-driven resync working (a reconnect is a new socket,
+					 * which subscribes fresh at cursor 0) while making each
+					 * socket's delivery window monotonic.
 					 */
-					$this->log( 'Closing connection: client_id changed for a subscribed room' );
-					$this->clients[ $key ]['conn']->send_close( 1008, 'client_id mismatch' );
-					$this->disconnect( $key );
-					return;
+					$validated['after'] = max(
+						$validated['after'],
+						(int) $this->clients[ $key ]['rooms'][ $room ]['cursor']
+					);
+
+					$this->refresh_engine_state( $room );
+					$room_response = $this->sync->process_room_request( $validated );
+
+					if ( is_wp_error( $room_response ) ) {
+						$this->send_error( $key, $room_response );
+						continue;
+					}
+
+					$this->clients[ $key ]['rooms'][ $room ]['cursor'] = $room_response['end_cursor'];
+
+					// A null awareness state is a disconnect signal for the room.
+					if ( null === $validated['awareness'] ) {
+						unset( $this->clients[ $key ]['rooms'][ $room ] );
+						$this->metrics()->inc( 'room_connections_closed_total', array( 'reason' => 'client_unsubscribe' ) );
+					}
+
+					$responses[]     = $room_response;
+					$touched_rooms[] = $room;
+					$touched         = $room;
+				} finally {
+					$timing = array(
+						'labels' => array_merge( $labels, array( 'type' => $type ) ),
+						'ns'     => hrtime( true ) - $started,
+					);
+					// A stored request is finished when its room's other sockets
+					// have the rows, so its time is recorded after that push.
+					if ( null !== $touched && ! isset( $unpushed[ $touched ] ) ) {
+						$unpushed[ $touched ] = $timing;
+					} else {
+						$this->metrics()->observe( 'message_duration_seconds', $timing['ns'] / 1e9, $timing['labels'] );
+					}
 				}
-
-				/*
-				 * Deliver monotonically per socket. A broadcast triggered by
-				 * ANOTHER socket's message advances this socket's server-side
-				 * cursor while the client's own frame — stamped with the older
-				 * cursor it knew when it sent — is still in flight. Honoring
-				 * that stale `after` would redeliver rows the broadcast
-				 * already pushed. Log-based engines (intent-log) count every
-				 * delivered row as a new log entry, so a duplicate permanently
-				 * desyncs the replica: its local head passes the server's and
-				 * all its later intents void as invalid-payload. max() keeps
-				 * client-driven resync working (a reconnect is a new socket,
-				 * which subscribes fresh at cursor 0) while making each
-				 * socket's delivery window monotonic.
-				 */
-				$validated['after'] = max(
-					$validated['after'],
-					(int) $this->clients[ $key ]['rooms'][ $room ]['cursor']
-				);
-
-				$this->refresh_engine_state( $room );
-				$room_response = $this->sync->process_room_request( $validated );
-
-				if ( is_wp_error( $room_response ) ) {
-					$this->send_error( $key, $room_response );
-					continue;
-				}
-
-				$this->clients[ $key ]['rooms'][ $room ]['cursor'] = $room_response['end_cursor'];
-
-				// A null awareness state is a disconnect signal for the room.
-				if ( null === $validated['awareness'] ) {
-					unset( $this->clients[ $key ]['rooms'][ $room ] );
-				}
-
-				$responses[]     = $room_response;
-				$touched_rooms[] = $room;
 			}
 
 			if ( ! empty( $responses ) ) {
@@ -1178,7 +1379,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			// Push new updates and awareness to the other sockets in the room.
 			foreach ( array_unique( $touched_rooms ) as $room ) {
+				$started = hrtime( true );
 				$this->broadcast_room( $room, $key );
+				$this->metrics()->observe(
+					'message_duration_seconds',
+					( $unpushed[ $room ]['ns'] + hrtime( true ) - $started ) / 1e9,
+					$unpushed[ $room ]['labels']
+				);
 			}
 		}
 
@@ -1345,6 +1552,23 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * @param int|null $exclude_key Client key to skip (the sender), or null.
 		 */
 		private function broadcast_room( string $room, ?int $exclude_key = null ): void {
+			$this->enter_task( 'broadcast' );
+			try {
+				$this->push_room( $room, $exclude_key );
+			} finally {
+				$this->leave_task();
+			}
+		}
+
+		/**
+		 * Does the work of broadcast_room().
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string   $room        Room identifier.
+		 * @param int|null $exclude_key Client key to skip (the sender), or null.
+		 */
+		private function push_room( string $room, ?int $exclude_key = null ): void {
 			$this->refresh_engine_state( $room );
 
 			// Convert the raw storage entries to the client_id => state map
@@ -1462,6 +1686,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 						$client['conn']->send_close( 1013, 'Storage unavailable' );
 						$client['conn']->close();
 						unset( $this->clients[ $key ] );
+						$this->record_connection_closed( $client, 1013 );
 					}
 				}
 			}
@@ -1486,6 +1711,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					&& $now - $client['connected_at'] > self::HANDSHAKE_TIMEOUT_S
 				) {
 					$this->log( 'Closing connection: handshake deadline exceeded' );
+					if ( empty( $client['metrics'] ) ) {
+						$this->metrics()->inc( 'connection_failures_total', array( 'reason' => 'handshake_timeout' ) );
+					}
 					$this->disconnect( $key );
 				}
 			}
@@ -1498,6 +1726,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 */
 			if ( $now - $this->last_room_scan_at >= self::ROOM_SCAN_INTERVAL_S ) {
 				$this->last_room_scan_at = $now;
+				$this->enter_task( 'room_scan' );
 
 				// The lowest received cursor among each room's subscribers.
 				$sync_floors = array();
@@ -1521,6 +1750,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 						$this->broadcast_room( (string) $room );
 					}
 				}
+				$this->leave_task();
 			}
 
 			// Keepalive pings and idle timeouts.
@@ -1549,13 +1779,18 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				if ( ! $this->database_ready ) {
 					return;
 				}
-				if ( ! $this->refresh_object_cache() ) {
-					$this->stop();
-					return;
-				}
+				$this->enter_task( 'sweep' );
+				try {
+					if ( ! $this->refresh_object_cache() ) {
+						$this->stop();
+						return;
+					}
 
-				$this->revalidate_clients();
-				$this->sweep_awareness();
+					$this->revalidate_clients();
+					$this->sweep_awareness();
+				} finally {
+					$this->leave_task();
+				}
 			}
 		}
 
@@ -1583,7 +1818,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				if ( ! $cookie_user || (int) $cookie_user !== (int) $client['user_id'] ) {
 					$this->log( 'Closing connection: session no longer valid' );
 					$client['conn']->send_close( 1008, 'Session expired' );
-					$this->disconnect( $key );
+					$this->disconnect( $key, 1008 );
 					continue;
 				}
 
@@ -1600,7 +1835,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				if ( ! $allowed ) {
 					$this->log( 'Closing connection: user lost required capability' );
 					$client['conn']->send_close( 1008, 'Insufficient permissions' );
-					$this->disconnect( $key );
+					$this->disconnect( $key, 1008 );
 				}
 			}
 		}
@@ -1679,18 +1914,41 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 *
 		 * @since 7.4.0
 		 *
-		 * @param int $key Client key.
+		 * @param int $key  Client key.
+		 * @param int $code The WebSocket close code, for the metrics: the
+		 *                  one the daemon sent or the peer sent. The default
+		 *                  1006 is the code for a socket that ended without
+		 *                  a close frame.
 		 */
-		private function disconnect( int $key ): void {
+		private function disconnect( int $key, int $code = 1006 ): void {
 			if ( ! isset( $this->clients[ $key ] ) ) {
 				return;
 			}
 
 			$client = $this->clients[ $key ];
-			$rooms  = array_keys( $client['rooms'] );
 
 			$client['conn']->close();
 			unset( $this->clients[ $key ] );
+			$this->record_connection_closed( $client, $code );
+
+			$this->enter_task( 'disconnect' );
+			try {
+				$this->leave_rooms( $client );
+			} finally {
+				$this->leave_task();
+			}
+		}
+
+		/**
+		 * Removes a closed socket's awareness and presence from its rooms
+		 * and tells each room's other sockets.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $client The closed socket's client entry.
+		 */
+		private function leave_rooms( array $client ): void {
+			$rooms = array_keys( $client['rooms'] );
 
 			foreach ( $rooms as $room ) {
 				// Removing the client's awareness entry immediately mirrors
@@ -1728,6 +1986,277 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			}
 
 			$this->clients[ $key ]['closing'] = true;
+		}
+
+		/**
+		 * The daemon's metrics, registered on first use.
+		 *
+		 * Names and labels follow WPVIP's Node.js collaboration server
+		 * where the two servers do the same thing, so one dashboard reads
+		 * both. Label values come from fixed lists: a value taken from a
+		 * request would let a client create series without limit.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return WP_RTC_Metrics The metrics.
+		 */
+		private function metrics(): WP_RTC_Metrics {
+			if ( null !== $this->metrics ) {
+				return $this->metrics;
+			}
+
+			/**
+			 * Filters the prefix of the sync daemon's metric names. Read
+			 * once, when the daemon records its first metric.
+			 *
+			 * @since n.e.x.t
+			 *
+			 * @param string $prefix Prefix without the joining underscore:
+			 *                       `wp_rtc` gives `wp_rtc_messages_total`.
+			 */
+			$metrics = new WP_RTC_Metrics( (string) apply_filters( 'wp_rtc_metrics_prefix', WP_RTC_Metrics::DEFAULT_PREFIX ) );
+
+			$metrics->gauge( 'active_connections', 'Number of currently active WebSocket connections' );
+			$metrics->gauge( 'active_collaborators', 'Number of active collaborators (unique WordPress users by user_id)' );
+			$metrics->gauge( 'active_room_connections', 'Number of rooms synced, counted once per connection' );
+			$metrics->histogram(
+				'peak_rooms_per_connection',
+				'Peak number of rooms synced at one time per connection',
+				array( 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20, 40 )
+			);
+			$metrics->counter( 'messages_total', 'Total number of WebSocket messages received' );
+			$metrics->counter( 'message_bytes_total', 'Total bytes of WebSocket messages received' );
+			$metrics->counter( 'connections_opened_total', 'Total number of WebSocket connections opened' );
+			$metrics->counter( 'connections_closed_total', 'Total number of WebSocket connections closed', array( 'code' ) );
+			$metrics->counter( 'room_connections_closed_total', 'Total number of room connections closed or refused', array( 'reason' ) );
+			$metrics->counter( 'connection_failures_total', 'Total number of WebSocket connection failures', array( 'reason' ) );
+			$metrics->histogram(
+				'connection_duration_seconds',
+				'Duration of WebSocket connections in seconds',
+				array( 1, 5, 15, 30, 60, 300, 900, 1800, 3600, 14400 )
+			);
+			$metrics->histogram(
+				'message_duration_seconds',
+				'Time to handle one room request of an inbound message, by request type and room kind. Includes the push to the room\'s other connections.',
+				array( 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 3, 10 ),
+				array( 'type', 'room_kind', 'is_collection' )
+			);
+			$metrics->counter( 'loop_busy_seconds_total', 'Total seconds the event loop spent working instead of waiting for socket activity' );
+			$metrics->histogram(
+				'loop_tick_duration_seconds',
+				'Seconds of work in one pass of the event loop. Every connection waits for the pass to end.',
+				array( 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5 )
+			);
+			$metrics->counter( 'work_seconds_total', 'Total seconds the event loop spent working, by task. The tasks add up to the busy seconds.', array( 'task' ) );
+			$metrics->counter( 'db_queries_total', 'Total number of database queries the process has run' );
+
+			$this->metrics = $metrics;
+			return $metrics;
+		}
+
+		/**
+		 * The scrape body: the numbers the daemon counts as it works, plus
+		 * the ones it reads at this moment.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @global wpdb $wpdb WordPress database abstraction object.
+		 *
+		 * @return string Metrics in the Prometheus text format.
+		 */
+		public function render_metrics(): string {
+			global $wpdb;
+
+			$connections = 0;
+			$rooms       = 0;
+			$users       = array();
+			foreach ( $this->clients as $client ) {
+				if ( ! $client['conn']->is_open() ) {
+					continue;
+				}
+				++$connections;
+				$rooms += count( $client['rooms'] );
+				if ( $client['user_id'] > 0 ) {
+					$users[ (int) $client['user_id'] ] = true;
+				}
+			}
+
+			$metrics = $this->metrics();
+			$metrics->set( 'active_connections', $connections );
+			$metrics->set( 'active_collaborators', count( $users ) );
+			$metrics->set( 'active_room_connections', $rooms );
+			$metrics->set( 'db_queries_total', (int) $wpdb->num_queries );
+
+			return $metrics->render();
+		}
+
+		/**
+		 * Metric labels of a room that is not one a socket may sync.
+		 *
+		 * @since n.e.x.t
+		 * @var array<string, string>
+		 */
+		const UNKNOWN_ROOM_LABELS = array(
+			'is_collection' => 'false',
+			'room_kind'     => 'other',
+		);
+
+		/**
+		 * The metric labels for a room: its kind from a fixed list, and
+		 * whether it is a list of items instead of one item. The text of
+		 * a room name never becomes a label value, because a client
+		 * chooses that text.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room Room identifier, `kind/name` or `kind/name:id`.
+		 * @return array{room_kind: string, is_collection: string} The labels.
+		 */
+		public static function room_metric_labels( string $room ): array {
+			if ( ! preg_match( '#^([^/]+)/([^/:]+)(:\S+)?$#', $room, $match ) ) {
+				return self::UNKNOWN_ROOM_LABELS;
+			}
+
+			$entity = $match[1] . '/' . $match[2];
+			if ( in_array( $entity, array( 'postType/post', 'taxonomy/category', 'taxonomy/post_tag', 'root/comment' ), true ) ) {
+				$room_kind = $entity;
+			} elseif ( in_array( $match[1], array( 'postType', 'taxonomy', 'root' ), true ) ) {
+				$room_kind = $match[1] . '/other';
+			} else {
+				return self::UNKNOWN_ROOM_LABELS;
+			}
+
+			return array(
+				'is_collection' => isset( $match[3] ) ? 'false' : 'true',
+				'room_kind'     => $room_kind,
+			);
+		}
+
+		/**
+		 * The metric label for a refused handshake.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param WP_Error $error What authenticate_handshake() returned.
+		 * @return string The reason.
+		 */
+		private static function handshake_failure_reason( WP_Error $error ): string {
+			$data = $error->get_error_data();
+			if ( is_array( $data ) && isset( $data['reason'] ) ) {
+				return (string) $data['reason'];
+			}
+
+			$reasons = array(
+				'rest_cannot_edit'         => 'cannot_edit',
+				'websocket_bad_origin'     => 'origin_not_allowed',
+				'websocket_invalid_cookie' => 'invalid_cookie',
+			);
+
+			return $reasons[ $error->get_error_code() ] ?? 'other';
+		}
+
+		/**
+		 * Counts the end of a socket that had become a WebSocket. A socket
+		 * that never did (a probe, a scrape, a refused handshake) is not a
+		 * closed connection.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $client The socket's client entry.
+		 * @param int   $code   The WebSocket close code.
+		 */
+		private function record_connection_closed( array $client, int $code ): void {
+			$opened_at = (float) ( $client['opened_at'] ?? 0 );
+			if ( $opened_at <= 0 ) {
+				return;
+			}
+
+			$metrics = $this->metrics();
+			// A peer can send any code, so only the standard ones are labels.
+			$metrics->inc( 'connections_closed_total', array( 'code' => $code >= 1000 && $code <= 1015 ? (string) $code : 'other' ) );
+			$metrics->observe( 'connection_duration_seconds', microtime( true ) - $opened_at );
+			$metrics->observe( 'peak_rooms_per_connection', (int) ( $client['peak_rooms'] ?? 0 ) );
+			if ( ! empty( $client['rooms'] ) ) {
+				$metrics->inc( 'room_connections_closed_total', array( 'reason' => 'physical_connection_close' ), count( $client['rooms'] ) );
+			}
+		}
+
+		/**
+		 * Starts counting work time: the loop has stopped waiting.
+		 *
+		 * @since n.e.x.t
+		 */
+		private function begin_work(): void {
+			$this->task_stack = array();
+			$this->work_mark  = hrtime( true );
+		}
+
+		/**
+		 * Stops counting work time: the loop is about to wait.
+		 *
+		 * @since n.e.x.t
+		 */
+		private function end_work(): void {
+			$this->count_work();
+			$this->work_mark = 0;
+		}
+
+		/**
+		 * Adds the work time since the last count to the task the loop is
+		 * inside. Does nothing while the loop is not counting, which is
+		 * also the case when a test calls one of the loop's steps directly.
+		 *
+		 * @since n.e.x.t
+		 */
+		private function count_work(): void {
+			if ( 0 === $this->work_mark ) {
+				return;
+			}
+
+			$now                 = hrtime( true );
+			$elapsed             = $now - $this->work_mark;
+			$this->work_mark     = $now;
+			$this->tick_work_ns += $elapsed;
+
+			$task = array() === $this->task_stack ? 'other' : $this->task_stack[ count( $this->task_stack ) - 1 ];
+			$this->metrics()->inc( 'work_seconds_total', array( 'task' => $task ), $elapsed / 1e9 );
+		}
+
+		/**
+		 * Enters a task. Work time from here to the matching leave_task()
+		 * goes to this task, except the time inside a task entered later.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $task One of `handshake`, `message`, `broadcast`,
+		 *                     `room_scan`, `sweep`, `disconnect`.
+		 */
+		private function enter_task( string $task ): void {
+			$this->count_work();
+			$this->task_stack[] = $task;
+		}
+
+		/**
+		 * Leaves the task entered last.
+		 *
+		 * @since n.e.x.t
+		 */
+		private function leave_task(): void {
+			$this->count_work();
+			array_pop( $this->task_stack );
+		}
+
+		/**
+		 * Records the work of one finished pass of the loop.
+		 *
+		 * @since n.e.x.t
+		 */
+		private function record_loop_tick(): void {
+			$seconds            = $this->tick_work_ns / 1e9;
+			$this->tick_work_ns = 0;
+
+			$this->metrics()->inc( 'loop_busy_seconds_total', array(), $seconds );
+			$this->metrics()->observe( 'loop_tick_duration_seconds', $seconds );
 		}
 
 		/**

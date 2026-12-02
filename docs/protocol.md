@@ -20,7 +20,9 @@ The sync daemon (`wp collaboration sync-server`, port 8787 by default)
 serves the WebSocket (the browser offers `Sec-WebSocket-Protocol:
 wp-rtc`; the daemon echoes `wp-rtc`) and
 `GET /health`. It answers 400 to any other request that does not ask
-to upgrade to a WebSocket.
+to upgrade to a WebSocket. With `--metrics-port` it answers
+`GET /metrics` on that second port
+([the metrics](transports.md#the-sync-daemons-metrics)).
 
 ## The room envelope
 
@@ -217,6 +219,10 @@ WebSocket transport. They run only in the daemon, except the lock filter.
   name. The daemon overrides the wait to zero while running. HTTP requests
   retain their normal wait. Substitute lock backends receive the same
   limit.
+- `wp_rtc_metrics_prefix`: the prefix of the daemon's metric names,
+  `wp_rtc` by default, without the joining underscore. The daemon reads
+  it once. A value that is not a valid Prometheus metric name is
+  replaced with the default.
 
 The WPVIP adapter is in `examples/wpvip/wp-rtc-wpvip.php`. Other enterprise
 hosts can use the same hooks. The transport has no WPVIP dependency.

@@ -42,6 +42,15 @@ add_filter(
 	}
 );
 
+// The daemon's metrics take the names of WPVIP's Node.js collaboration
+// server, so the same dashboards and alerts read either server.
+add_filter(
+	'wp_rtc_metrics_prefix',
+	static function () {
+		return 'wpvip_rtc';
+	}
+);
+
 // WPVIP's cache keeps key prefixes outside the runtime value cache.
 // Keep this adapter in host code. Other caches use the default refresh,
 // or supply their own implementation through the same filter.

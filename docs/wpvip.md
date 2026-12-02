@@ -19,8 +19,12 @@ The pod needs access to the site's database and object cache. Run the
 command with CLI PHP, never PHP-FPM:
 
 ```sh
-wp collaboration sync-server --host=0.0.0.0 --port=8787 --max-lifetime=3600
+wp collaboration sync-server --host=0.0.0.0 --port=8787 --max-lifetime=3600 --metrics-port=9090
 ```
+
+`--metrics-port` opens a second port that answers `GET /metrics` for
+Prometheus ([the metrics](transports.md#the-sync-daemons-metrics)). It
+asks for no login. Keep it inside the cluster.
 
 For multisite, select one site with WP-CLI's `--url` argument. The daemon
 does not serve an entire network. Routing several sites to their own
@@ -101,7 +105,11 @@ for a trial. The example:
 - uses `wp_rtc_daemon_refresh_runtime_cache` to clear the runtime value
   cache and WPVIP's remembered key prefixes, without clearing Memcached;
 - uses `wp_rtc_daemon_starting` to route HyperDB reads to the primary and
-  configure its connection timeout through HyperDB's public methods.
+  configure its connection timeout through HyperDB's public methods;
+- uses `wp_rtc_metrics_prefix` to name the daemon's metrics `wpvip_rtc_*`,
+  as the Node.js server's are. The PHP daemon has no metric for
+  reconnect time, sync reply size or unique tabs, and its `reason` and
+  `type` label values are its own.
 
 The cache adapter checks the public fields it uses and fails if that
 contract changes. WPVIP should own this adapter or provide a native cache
@@ -174,6 +182,8 @@ measure active editing separately from idle open tabs.
    edits retry through polling without duplication.
 6. Load test many posts, large documents, slow readers, and reconnects.
    Record delivery latency, loop delays, database load, and memory.
+   The daemon's metrics give the loop delays, the share of time it is
+   busy, and its query count.
 
 The local tests cover the route, restart recovery, runtime cache refresh,
 and one blocked-query case. Database failover and sustained load still

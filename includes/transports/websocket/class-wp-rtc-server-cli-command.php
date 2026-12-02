@@ -44,10 +44,19 @@ if ( ! class_exists( 'WP_RTC_Server_CLI_Command' ) && defined( 'WP_CLI' ) && WP_
 		 * default: 0
 		 * ---
 		 *
+		 * [--metrics-port=<port>]
+		 * : Answer `GET /metrics` on this TCP port with the daemon's metrics
+		 * in the Prometheus text format. The port needs no login, so do not
+		 * route it to the public. 0 means no metrics port.
+		 * ---
+		 * default: 0
+		 * ---
+		 *
 		 * ## EXAMPLES
 		 *
 		 *     wp collaboration sync-server --host=127.0.0.1 --port=8787
 		 *     wp collaboration sync-server --host=0.0.0.0 --max-lifetime=3600
+		 *     wp collaboration sync-server --host=0.0.0.0 --metrics-port=9090
 		 *
 		 * @since 7.4.0
 		 *
@@ -66,10 +75,17 @@ if ( ! class_exists( 'WP_RTC_Server_CLI_Command' ) && defined( 'WP_CLI' ) && WP_
 				WP_CLI::error( 'Invalid port.' );
 			}
 
+			$metrics_port = (int) ( $assoc_args['metrics-port'] ?? 0 );
+
+			if ( $metrics_port < 0 || $metrics_port > 65535 || $metrics_port === $port ) {
+				WP_CLI::error( 'Invalid metrics port.' );
+			}
+
 			$storage = wp_rtc_get_storage();
 			$sync    = new WP_RTC_HTTP_Polling_Sync_Server( $storage );
 			$server  = new WP_WebSocket_Sync_Server( $sync, $host, $port );
 			$server->set_max_lifetime( (int) ( $assoc_args['max-lifetime'] ?? 0 ) );
+			$server->set_metrics_port( $metrics_port );
 
 			WP_CLI::log( 'Starting experimental collaboration WebSocket sync server. Press Ctrl+C to stop.' );
 
