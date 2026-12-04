@@ -218,7 +218,7 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 			array(
 				array(
 					'status' => 'escalated',
-					'reason' => 'content-replaced',
+					'reason' => 'concurrent-replace-overlap',
 				),
 			),
 			array_map(
@@ -317,7 +317,7 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 		$this->assertSame( $before, get_post( $post_id )->post_content, 'A rejected save must not touch the post.' );
 	}
 
-	public function test_roomless_post_rejects_base_seq_saves() {
+	public function test_a_post_nobody_has_open_takes_a_base_seq_save() {
 		$post_id = self::factory()->post->create(
 			array(
 				'post_author'  => self::$editor_id,
@@ -325,16 +325,18 @@ class Tests_Collaboration_WpIntentLogBaseSeqPreflight extends WP_UnitTestCase {
 			)
 		);
 
+		// The room starts from the saved post, as for the first editor tab.
 		$updated = wp_update_post(
 			array(
 				'ID'                  => $post_id,
-				'post_content'        => self::GENESIS_CONTENT,
+				'post_content'        => str_replace( 'Second graf', 'Second paragraph', self::GENESIS_CONTENT ),
 				'intent_log_base_seq' => 0,
 			),
 			true
 		);
 
-		$this->assertWPError( $updated );
-		$this->assertSame( 'intent_log_base_seq_no_room', WP_Intent_Log_Base_Seq_Preflight::last_error()->get_error_code() );
+		$this->assertNotWPError( $updated );
+		$this->assertNull( WP_Intent_Log_Base_Seq_Preflight::last_error() );
+		$this->assertStringContainsString( 'Second paragraph', get_post( $post_id )->post_content );
 	}
 }

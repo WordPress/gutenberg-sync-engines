@@ -2135,6 +2135,43 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 			$doc = self::document_at_seq( $state, (int) $state['base_seq'] + count( $state['log'] ) );
 
+			return self::serialize_document( $doc );
+		}
+
+		/**
+		 * The room's newest document as post content, with the position it
+		 * is at. Both come from one read of the room, so they belong
+		 * together: a writer that changes this content and names this
+		 * position as its base is compared with exactly what it read.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room Room identifier.
+		 * @return array{seq: int, content: string}|null The position and the
+		 *               content, or null when the room cannot be loaded.
+		 */
+		public function head_content( string $room ): ?array {
+			$state = $this->load_room( $room );
+			if ( is_wp_error( $state ) || ! is_array( $state['genesis'] ?? null ) ) {
+				return null;
+			}
+			$seq = (int) $state['base_seq'] + count( $state['log'] );
+
+			return array(
+				'seq'     => $seq,
+				'content' => self::serialize_document( self::document_at_seq( $state, $seq ) ),
+			);
+		}
+
+		/**
+		 * Writes an engine document as serialized block content.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $doc Engine document.
+		 * @return string Serialized block content.
+		 */
+		private static function serialize_document( array $doc ): string {
 			$serialized = array();
 			foreach ( $doc['root'] as $block ) {
 				$serialized[] = serialize_block( self::to_serializable_block( $block ) );

@@ -17,8 +17,13 @@ release, which the release script generates from the commit history.
   also switches Gutenberg's real-time collaboration experiment, which
   the bundled Gutenberg still reads.
 - The `wp_rtc_storage` filter, to substitute another storage backend.
-- Unsaved changes received by the server now remain in the room after
-  editors leave or lose their connection. The discard setting is removed.
+- A server-side agent or a script can change a post while people edit
+  it, through the core REST route for posts. It reads the post's new
+  `collaboration` field (the content with unsaved edits, and the
+  version it is at) and saves a changed copy with `base_seq`. The server
+  works out the edits, word by word, and merges them with other
+  people's. See
+  [A writer that is not an editor tab](docs/protocol.md#a-writer-that-is-not-an-editor-tab).
 - The single-site sync daemon supports process-local cache refresh,
   database readiness checks, bounded output, and randomized restarts.
   Enterprise hosts can supply cache and database adapters through the
