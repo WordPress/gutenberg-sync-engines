@@ -134,9 +134,68 @@ edits: a room written under an older protocol is reset to the saved
 post the first time it is opened, and what was typed since the last
 save, and its open review items, are lost.
 
-A script or plugin that saves a post needs none of this. If it names
-the version it read (`base_seq`), the server merges its save with other
-people's edits.
+## A writer that is not an editor tab
+
+A server-side agent, a script or a plugin can change a post while
+people have it open. There are two ways. In both, the open editors show
+the change and the writer's edits are combined with theirs.
+
+**Save a whole document.** The writer does not need the engine's
+vocabulary. It uses the core REST route for the post
+(`WP_Intent_Log_Base_Seq_Preflight`).
+
+1. `GET /wp/v2/posts/123?context=edit&_fields=collaboration` answers
+   with the post as it is in the room now, unsaved edits included, and
+   the position that content is at. The field is worked out only when
+   `_fields` names it.
+
+   ```json
+   { "collaboration": { "seq": 41,
+       "content": "<!-- wp:paragraph {\"metadata\":{\"syncId\":\"p1\"}} -->…" } }
+   ```
+
+2. The writer changes the content and saves it with that position as
+   `base_seq`:
+
+   ```json
+   { "base_seq": 41, "content": "…the changed content…", "_fields": "collaboration" }
+   ```
+
+3. The server compares the content with the document at `base_seq` and
+   turns the difference into ordinary edits
+   (`WP_Intent_Log_Document_Diff`). A changed text becomes one
+   `edit_text` that keeps the words the writer left alone, so a person
+   who typed in the same paragraph meanwhile keeps their words. The
+   edits are combined with every row stored after `base_seq`, and what
+   clashes is held for review, as for a tab. The answer's
+   `collaboration` field is the document as it is afterwards (`seq`,
+   `content`), and `edits`: each edit the server worked out, with its
+   `status` and `reason`.
+
+This is a save. The post is stored with the combined result, which
+includes other people's unsaved edits, and WordPress makes a revision
+and runs its save hooks. The content names every block
+(`metadata.syncId` in the block comment). The writer must leave those
+names in place: a block without one is taken as a new block. A
+`base_seq` the room no longer keeps is refused with **409
+`intent_log_base_seq_stale`**; read again and make the change on what
+comes back. A save without `base_seq` is an ordinary save: it does not
+reach the open editors. PHP on the same site passes
+`intent_log_base_seq` to `wp_update_post()` for the same merge.
+
+**Send edits.** The writer uses `POST /wp-rtc/v1/updates` exactly as a
+tab does: it reads the room from `"after": 0`, keeps its own copy of
+the document, and sends `intent` updates. Nothing is saved to the post.
+The plugin's core (`src/engines/intent-log/`) is plain JavaScript that
+runs under Node, so a Node writer can use it for the copy and for the
+one-group-at-a-time rule.
+
+**Presence.** A writer shows itself to the people in the room by
+sending a presence state (`awareness`) to `POST /wp-rtc/v1/updates`, of
+the same shape a tab sends and with no updates if it has none. People
+see its name, and the block it is in (`wpRtcBlock`) when the "Awareness
+interval" setting is on. The answer lists everyone present. An
+application password is enough to sign all of these requests.
 
 ## Who may do what
 

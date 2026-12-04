@@ -1,38 +1,38 @@
 <?php
 /**
- * Intent-log base-seq preflight for wp_update_post().
+ * Intent-log: a save that names the version it started from.
  *
  * @package WPRealTimeCollaboration
  */
 
 if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 	/**
-	 * The intent-log machine-writer lane: a `wp_update_post()` caller
-	 * (WP-CLI, plugins, REST via the `base_seq` request param on posts and
-	 * pages) passes `intent_log_base_seq` — the room seq whose
-	 * materialization it read before editing — and its save is DIFFED
-	 * against the document at that seq and authored as ordinary typed
-	 * intents through the engine: transforms, per-intent dispositions, the
-	 * kses lane, and the review lane all apply exactly as they do to a
-	 * browser session's edits. The saved `post_content` is then replaced
-	 * with the merged canonical materialization (identity metadata
-	 * included), so post and room stay convergent.
+	 * Lets a writer that is not an editor tab (a server-side agent, a
+	 * script, WP-CLI, a plugin) change a post that people have open,
+	 * through an ordinary save.
 	 *
-	 * The diff is keyed by the `metadata.syncId` identity that
-	 * `materialize()` persists into content — a round-tripping writer
-	 * carries block identity for free, which is what makes the diff sound:
-	 * changed fields become versioned `replace_attr_content` register
-	 * writes (+ `format_text` replays for the new field's spans), changed
-	 * attrs become versioned `set_attr`/`remove_attr` writes, structure
-	 * becomes `insert_block`/`remove_block`/`move_block`. Concurrent edits
-	 * since the declared base merge by transform; genuine collisions park
-	 * for review — surfaced, never lost, never silently overwritten.
+	 * The writer reads the post as it is in the room now, unsaved edits
+	 * included, and the position that content is at (`seq`). Over REST
+	 * that is the `collaboration` field of the post, returned when the
+	 * request names it in `_fields`. The writer changes the content and
+	 * saves it with that position: the `base_seq` request parameter over
+	 * REST, `intent_log_base_seq` for `wp_update_post()`.
 	 *
-	 * Conflicts never REJECT the save:
-	 * intent-log's per-intent model lands the clean intents and parks the
-	 * contested ones, which is the engine's normal policy. Only an
-	 * unusable base (below the retained floor, ahead of head, or no
-	 * intent-log room) aborts, retrievable via `last_error()`.
+	 * The save is compared with the document at that position, and the
+	 * difference becomes ordinary edits (WP_Intent_Log_Document_Diff).
+	 * They go through the engine like a tab's edits: they are combined
+	 * with what other people did in the meantime, checked for markup the
+	 * author may not publish, and held for review where they clash. The
+	 * post is then saved with the combined result, so the post and the
+	 * room hold the same content, and the open editors show the change.
+	 *
+	 * A clash never refuses the save: the edits that fit are applied and
+	 * the others wait for a person. Only a position the room no longer
+	 * keeps, or a room that belongs to another engine, refuses it.
+	 *
+	 * Blocks are matched by the `metadata.syncId` in each block comment,
+	 * which the content the writer reads carries. A block without one is
+	 * a new block.
 	 */
 	class WP_Intent_Log_Base_Seq_Preflight {
 
@@ -40,6 +40,16 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		 * Client id attributed to base-seq writers in room rows.
 		 */
 		const WRITER_CLIENT_ID = 2000000003;
+
+		/**
+		 * The REST field that holds the room's content and position.
+		 */
+		const REST_FIELD = 'collaboration';
+
+		/**
+		 * The post types whose REST routes take `base_seq`.
+		 */
+		const POST_TYPES = array( 'post', 'page' );
 
 		/**
 		 * Merged canonical awaiting the data filter, keyed by post ID.
@@ -63,6 +73,13 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		private static $last_dispositions = null;
 
 		/**
+		 * The edits the last preflighted save became, and its post.
+		 *
+		 * @var array{post_id: int, edits: array}|null
+		 */
+		private static $last_edits = null;
+
+		/**
 		 * Hooks the preflight.
 		 *
 		 * @since 0.5.0
@@ -73,7 +90,8 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 			add_filter( 'wp_insert_post_empty_content', array( __CLASS__, 'preflight' ), 10, 2 );
 			add_filter( 'wp_insert_post_data', array( __CLASS__, 'apply_merged_content' ), 10, 2 );
 			add_action( 'wp_after_insert_post', array( __CLASS__, 'cleanup' ) );
-			foreach ( array( 'post', 'page' ) as $type ) {
+			add_action( 'rest_api_init', array( __CLASS__, 'register_rest_field' ) );
+			foreach ( self::POST_TYPES as $type ) {
 				add_filter( "rest_pre_insert_{$type}", array( __CLASS__, 'map_rest_base_seq' ), 10, 2 );
 			}
 		}
@@ -102,19 +120,125 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		}
 
 		/**
-		 * Maps a REST request's `base_seq` param onto the prepared post.
+		 * The edits the last preflighted save became: each with its
+		 * `type`, `payload`, `status` and, where there is one, `reason`.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return array|null The edits, or null before any such save.
+		 */
+		public static function last_edits(): ?array {
+			return null === self::$last_edits ? null : self::$last_edits['edits'];
+		}
+
+		/**
+		 * Adds the `collaboration` field to the posts and pages routes.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return void
+		 */
+		public static function register_rest_field(): void {
+			if ( ! wp_rtc_is_collaboration_enabled() ) {
+				return;
+			}
+
+			register_rest_field(
+				self::POST_TYPES,
+				self::REST_FIELD,
+				array(
+					'get_callback' => array( __CLASS__, 'get_rest_field' ),
+					'schema'       => array(
+						'description' => __( 'The post as it is in its collaborative editing session: the content with unsaved edits, and the position it is at. Returned only when _fields names it.', 'gutenberg' ),
+						'type'        => array( 'object', 'null' ),
+						'context'     => array( 'edit' ),
+						'readonly'    => true,
+						'properties'  => array(
+							'seq'     => array( 'type' => 'integer' ),
+							'content' => array( 'type' => 'string' ),
+							'edits'   => array( 'type' => 'array' ),
+						),
+					),
+				)
+			);
+		}
+
+		/**
+		 * The value of the `collaboration` field.
+		 *
+		 * Reading it loads the room, so it is worked out only for a
+		 * request that names the field in `_fields`, never for an
+		 * ordinary read of a post or a list of posts.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array           $post    The prepared post.
+		 * @param string          $field   The field's name.
+		 * @param WP_REST_Request $request The request.
+		 * @return array|null `seq` and `content`, and after a save with
+		 *                    `base_seq` the `edits` it became. Null when
+		 *                    the field was not asked for, the user may not
+		 *                    edit the post, or the room is not intent-log's.
+		 */
+		public static function get_rest_field( $post, $field, $request ) {
+			$post_id = (int) ( $post['id'] ?? 0 );
+			if (
+				! in_array( self::REST_FIELD, wp_parse_list( $request['_fields'] ?? array() ), true ) ||
+				$post_id <= 0 ||
+				! current_user_can( 'edit_post', $post_id )
+			) {
+				return null;
+			}
+
+			$room   = 'postType/' . get_post_type( $post_id ) . ':' . $post_id;
+			$engine = self::engine_for( $room );
+			$head   = is_wp_error( $engine ) ? null : $engine->head_content( $room );
+			if ( null === $head ) {
+				return null;
+			}
+
+			if (
+				'GET' !== $request->get_method() &&
+				null !== self::$last_edits &&
+				$post_id === self::$last_edits['post_id']
+			) {
+				$head['edits'] = self::$last_edits['edits'];
+			}
+
+			return $head;
+		}
+
+		/**
+		 * Maps a REST request's `base_seq` param onto the prepared post,
+		 * and refuses the request when the save could not be merged.
 		 *
 		 * @since 0.5.0
 		 *
 		 * @param stdClass        $prepared Prepared post object.
 		 * @param WP_REST_Request $request  Request.
-		 * @return stdClass Prepared post.
+		 * @return stdClass|WP_Error Prepared post, or why the save is refused.
 		 */
 		public static function map_rest_base_seq( $prepared, $request ) {
 			$base_seq = $request['base_seq'] ?? null;
-			if ( is_numeric( $base_seq ) ) {
-				$prepared->intent_log_base_seq = (int) $base_seq;
+			if ( ! is_numeric( $base_seq ) || is_wp_error( $prepared ) ) {
+				return $prepared;
 			}
+
+			// Refuse here, with a status and a reason. A refusal inside
+			// the save itself reaches the caller as "content is empty".
+			$post_id = (int) ( $prepared->ID ?? 0 );
+			if ( $post_id > 0 && isset( $prepared->post_content ) ) {
+				$room   = 'postType/' . get_post_type( $post_id ) . ':' . $post_id;
+				$engine = self::engine_for( $room );
+				if ( is_wp_error( $engine ) ) {
+					return $engine;
+				}
+				if ( null === $engine->document_at( $room, (int) $base_seq ) ) {
+					return self::stale_error();
+				}
+			}
+
+			$prepared->intent_log_base_seq = (int) $base_seq;
 			return $prepared;
 		}
 
@@ -138,43 +262,53 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 
 			self::$last_error        = null;
 			self::$last_dispositions = null;
+			self::$last_edits        = null;
 
 			$post_type = isset( $postarr['post_type'] ) ? (string) $postarr['post_type'] : (string) get_post_type( $post_id );
 			$room      = 'postType/' . $post_type . ':' . $post_id;
 
-			if ( 'intent-log' !== self::room_engine( $room ) ) {
-				self::$last_error = new WP_Error(
-					'intent_log_base_seq_no_room',
-					__( 'This post has no intent-log room to merge with.', 'gutenberg' ),
-					array( 'status' => 409 )
-				);
+			$engine = self::engine_for( $room );
+			if ( is_wp_error( $engine ) ) {
+				self::$last_error = $engine;
 				return true;
 			}
 
-			$engine   = new WP_Intent_Log_Engine( wp_rtc_get_storage() );
 			$base_seq = (int) $postarr['intent_log_base_seq'];
 			$base_doc = $engine->document_at( $room, $base_seq );
 			if ( null === $base_doc ) {
-				self::$last_error = new WP_Error(
-					'intent_log_base_seq_stale',
-					__( 'The given base seq is outside the room\'s retained window. Re-read the post and retry against its current state.', 'gutenberg' ),
-					array( 'status' => 409 )
-				);
+				self::$last_error = self::stale_error();
 				return true;
 			}
 
 			$content = (string) wp_unslash( $postarr['post_content'] ?? '' );
-			$specs   = WP_Intent_Log_Engine::blocks_to_specs( parse_blocks( $content ), $post_id, array() );
-			$intents = self::diff_to_intents( $base_doc, $specs );
+			$blocks  = WP_Intent_Log_Document_Diff::name_new_blocks( parse_blocks( $content ) );
+			$specs   = WP_Intent_Log_Engine::blocks_to_specs( $blocks, $post_id, array() );
+			$intents = WP_Intent_Log_Document_Diff::to_intents( $base_doc, $specs );
+			$edits   = array();
 
 			if ( array() !== $intents ) {
+				// A room's first write records which engine wrote it.
+				$storage = wp_rtc_get_storage();
+				if ( null === $storage->get_room_engine( $room ) ) {
+					$storage->set_room_engine( $room, $engine->get_slug() );
+				}
+
+				// The same content saved again from the same position gets
+				// the same ids, so a repeated request changes nothing.
+				$batch   = md5( $content . '|' . $base_seq );
 				$updates = array();
 				foreach ( $intents as $index => $intent ) {
+					$intent_id = 'ext-' . $batch . '-' . $index;
+					$edits[]   = array(
+						'intentId' => $intent_id,
+						'type'     => $intent['type'],
+						'payload'  => $intent['payload'],
+					);
 					$updates[] = array(
 						'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
 						'data' => wp_json_encode(
 							array(
-								'intentId' => 'ext-' . md5( $content . '|' . $base_seq ) . '-' . $index,
+								'intentId' => $intent_id,
 								'baseSeq'  => $base_seq,
 								'type'     => $intent['type'],
 								'payload'  => $intent['payload'],
@@ -188,7 +322,21 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 					return true;
 				}
 				self::$last_dispositions = $result['dispositions'];
+				foreach ( is_array( $result['dispositions'] ) ? $result['dispositions'] : array() as $answer ) {
+					foreach ( $edits as $index => $edit ) {
+						if ( ( $answer['intentId'] ?? null ) === $edit['intentId'] ) {
+							$edits[ $index ]['status'] = (string) ( $answer['status'] ?? 'unknown' );
+							if ( isset( $answer['reason'] ) ) {
+								$edits[ $index ]['reason'] = (string) $answer['reason'];
+							}
+						}
+					}
+				}
 			}
+			self::$last_edits = array(
+				'post_id' => $post_id,
+				'edits'   => $edits,
+			);
 
 			// The save lands as the merged canonical (identity metadata
 			// included) — post and room stay convergent, and any parked
@@ -231,191 +379,44 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		}
 
 		/**
-		 * The room's engine lineage WITHOUT creating storage (the
-		 * framework storage's non-creating read).
+		 * The refusal for a position the room no longer keeps.
 		 *
-		 * @since 0.5.0
+		 * @return WP_Error The error.
+		 */
+		private static function stale_error(): WP_Error {
+			return new WP_Error(
+				'intent_log_base_seq_stale',
+				__( 'The given base seq is outside the room\'s retained window. Re-read the post and retry against its current state.', 'gutenberg' ),
+				array( 'status' => 409 )
+			);
+		}
+
+		/**
+		 * The intent-log engine for a post's room, when the room is its.
+		 *
+		 * A room nobody has written to yet is intent-log's when the site
+		 * resolves that engine for it: the room then starts from the
+		 * saved post, as it does for the first editor tab.
 		 *
 		 * @param string $room Room identifier.
-		 * @return string|null Engine slug, or null.
+		 * @return WP_Intent_Log_Engine|WP_Error The engine, or why the
+		 *                                       room cannot be used.
 		 */
-		private static function room_engine( string $room ): ?string {
+		private static function engine_for( string $room ) {
 			$storage = wp_rtc_get_storage();
-			if ( ! method_exists( $storage, 'peek_room_engine' ) ) {
-				// A storage without a non-creating read gives no safe way
-				// to look; treat the room as absent rather than create it.
-				return null;
-			}
-			return $storage->peek_room_engine( $room );
-		}
-
-		/**
-		 * Flattens a block tree (engine-doc nodes or specs — same shape)
-		 * into document-ordered id => placement records.
-		 *
-		 * @param array       $map       Accumulator (by reference).
-		 * @param array       $nodes     Sibling nodes.
-		 * @param string|null $parent_id Parent syncId.
-		 * @return void
-		 */
-		private static function flatten( array &$map, array $nodes, ?string $parent_id ): void {
-			$prev = null;
-			foreach ( $nodes as $node ) {
-				if ( ! is_array( $node ) || ! is_string( $node['syncId'] ?? null ) ) {
-					continue;
-				}
-				$map[ $node['syncId'] ] = array(
-					'node'   => $node,
-					'parent' => $parent_id,
-					'after'  => $prev,
-				);
-				self::flatten( $map, is_array( $node['children'] ?? null ) ? $node['children'] : array(), $node['syncId'] );
-				$prev = $node['syncId'];
-			}
-		}
-
-		/**
-		 * Diffs the saved specs against the base document into typed
-		 * intents (document identity via syncIds).
-		 *
-		 * @param array $base_doc Engine document at the declared base seq.
-		 * @param array $specs    Block specs parsed from the saved content.
-		 * @return array<int, array{type: string, payload: array}> Intents.
-		 */
-		private static function diff_to_intents( array $base_doc, array $specs ): array {
-			$base_map = array();
-			$new_map  = array();
-			self::flatten( $base_map, is_array( $base_doc['root'] ?? null ) ? $base_doc['root'] : array(), null );
-			self::flatten( $new_map, $specs, null );
-
-			$intents = array();
-
-			// Removals: topmost only (a removed subtree goes with its root).
-			foreach ( $base_map as $id => $info ) {
-				if ( isset( $new_map[ $id ] ) ) {
-					continue;
-				}
-				if ( null !== $info['parent'] && ! isset( $new_map[ $info['parent'] ] ) ) {
-					continue;
-				}
-				$intents[] = array(
-					'type'    => 'remove_block',
-					'payload' => array( 'syncId' => $id ),
+			$engine  = ( new WP_RTC_Engine_Registry( $storage ) )->get_engine_for_room( $room );
+			// A read that does not create the room's storage, where the
+			// storage has one.
+			$lineage = method_exists( $storage, 'peek_room_engine' ) ? $storage->peek_room_engine( $room ) : $storage->get_room_engine( $room );
+			if ( ! $engine instanceof WP_Intent_Log_Engine || ( null !== $lineage && $lineage !== $engine->get_slug() ) ) {
+				return new WP_Error(
+					'intent_log_base_seq_no_room',
+					__( 'This post has no intent-log room to merge with.', 'gutenberg' ),
+					array( 'status' => 409 )
 				);
 			}
 
-			foreach ( $new_map as $id => $info ) {
-				if ( ! isset( $base_map[ $id ] ) ) {
-					// Insertions: topmost only (the block spec carries its
-					// subtree). Document order guarantees an inserted
-					// afterSibling already landed.
-					if ( null === $info['parent'] || isset( $base_map[ $info['parent'] ] ) ) {
-						$intents[] = array(
-							'type'    => 'insert_block',
-							'payload' => array(
-								'block'          => $info['node'],
-								'parentId'       => $info['parent'],
-								'afterSiblingId' => $info['after'],
-							),
-						);
-					}
-					continue;
-				}
-
-				$base_node = $base_map[ $id ]['node'];
-				$new_node  = $info['node'];
-				$versions  = is_array( $base_node['attrVersions'] ?? null ) ? $base_node['attrVersions'] : array();
-
-				// Content field: a versioned whole-field register write,
-				// with the new field's format spans replayed after it
-				// (replace_attr_content resets formats by design).
-				$base_field = is_array( $base_node['fields']['content'] ?? null )
-					? $base_node['fields']['content']
-					: array(
-						'text'    => '',
-						'formats' => array(),
-					);
-				$new_field  = is_array( $new_node['fields']['content'] ?? null )
-					? $new_node['fields']['content']
-					: array(
-						'text'    => '',
-						'formats' => array(),
-					);
-				if ( wp_json_encode( $base_field ) !== wp_json_encode( $new_field ) ) {
-					$intents[] = array(
-						'type'    => 'replace_attr_content',
-						'payload' => array(
-							'syncId'          => $id,
-							'field'           => 'content',
-							'newText'         => (string) $new_field['text'],
-							'observedVersion' => (int) ( $versions['content'] ?? 0 ),
-						),
-					);
-					foreach ( is_array( $new_field['formats'] ?? null ) ? $new_field['formats'] : array() as $span ) {
-						if ( ! is_array( $span ) || (int) ( $span['end'] ?? 0 ) <= (int) ( $span['start'] ?? 0 ) ) {
-							continue;
-						}
-						$intents[] = array(
-							'type'    => 'format_text',
-							'payload' => array(
-								'syncId' => $id,
-								'field'  => 'content',
-								'start'  => (int) $span['start'],
-								'end'    => (int) $span['end'],
-								'format' => (string) $span['format'],
-								'on'     => true,
-							),
-						);
-					}
-				}
-
-				// Attribute registers (identity and wrapper internals are
-				// not writer-owned).
-				$base_attrs = is_array( $base_node['attrs'] ?? null ) ? $base_node['attrs'] : array();
-				$new_attrs  = is_array( $new_node['attrs'] ?? null ) ? $new_node['attrs'] : array();
-				unset( $base_attrs['_wrapper'], $base_attrs['metadata'], $new_attrs['_wrapper'], $new_attrs['metadata'] );
-				foreach ( $new_attrs as $key => $value ) {
-					if ( array_key_exists( $key, $base_attrs ) && wp_json_encode( $base_attrs[ $key ] ) === wp_json_encode( $value ) ) {
-						continue;
-					}
-					$intents[] = array(
-						'type'    => 'set_attr',
-						'payload' => array(
-							'syncId'          => $id,
-							'key'             => (string) $key,
-							'value'           => $value,
-							'observedVersion' => (int) ( $versions[ $key ] ?? 0 ),
-						),
-					);
-				}
-				foreach ( array_keys( $base_attrs ) as $key ) {
-					if ( array_key_exists( $key, $new_attrs ) ) {
-						continue;
-					}
-					$intents[] = array(
-						'type'    => 'remove_attr',
-						'payload' => array(
-							'syncId'          => $id,
-							'key'             => (string) $key,
-							'observedVersion' => (int) ( $versions[ $key ] ?? 0 ),
-						),
-					);
-				}
-
-				// Placement changes.
-				if ( $info['parent'] !== $base_map[ $id ]['parent'] || $info['after'] !== $base_map[ $id ]['after'] ) {
-					$intents[] = array(
-						'type'    => 'move_block',
-						'payload' => array(
-							'syncId'         => $id,
-							'newParentId'    => $info['parent'],
-							'afterSiblingId' => $info['after'],
-						),
-					);
-				}
-			}
-
-			return $intents;
+			return $engine;
 		}
 	}
 }

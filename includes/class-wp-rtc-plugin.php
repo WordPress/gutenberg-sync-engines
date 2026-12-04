@@ -146,6 +146,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			require_once $engines . 'intent-log/class-wp-intent-log-planner.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-rich-text.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-engine.php';
+			require_once $engines . 'intent-log/class-wp-intent-log-document-diff.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-base-seq-preflight.php';
 
 			$transports = WP_RTC_PATH . 'includes/transports/';

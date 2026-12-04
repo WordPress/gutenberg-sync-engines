@@ -1698,7 +1698,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$this->assertStringContainsString( '<p>Hello world</p>', $content );
 		// Formats serialize back to markup through the codec.
 		$this->assertStringContainsString( '<p>Appended <strong>boldly</strong></p>', $content );
-		$this->assertStringContainsString( self::paragraph_id(), $content );
+		// Serialized attributes write `--` as \u002d\u002d, and an id can hold one.
+		$this->assertStringContainsString( str_replace( '--', '\u002d\u002d', self::paragraph_id() ), $content );
 		$this->assertStringContainsString( 'fresh-block', $content );
 		$this->assertStringContainsString( 'wp:paragraph', $content );
 
