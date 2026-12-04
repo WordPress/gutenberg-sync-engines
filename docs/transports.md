@@ -210,7 +210,11 @@ becomes a label value.
   does not pass cookies on), `invalid_cookie`, `origin_not_allowed`,
   `cannot_edit`, `connection_limit_exceeded`, `ip_limit_exceeded`,
   `not_ready`, `cache_refresh_failed` and `handshake_timeout`. Health
-  checks and scrapes are not counted.
+  checks and scrapes are not counted. Neither is a socket the daemon
+  closes before it reads the request, which it does when it already
+  holds its limit of WebSockets and
+  <!-- const:HANDSHAKE_RESERVE -->16<!-- /const --> more sockets:
+  the request can be a health check.
 - `reason` of a room: `authorization_rejected` (the user may not sync
   the room), `client_unsubscribe` (the tab left the room) and
   `physical_connection_close` (the WebSocket closed with the room

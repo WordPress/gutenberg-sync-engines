@@ -519,8 +519,6 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$this->arm_watchdog();
 			$this->begin_work();
 			$this->reap_closed_clients();
-			$this->end_work();
-			$this->disarm_watchdog();
 
 			$read  = array( $this->listener );
 			$write = array();
@@ -540,6 +538,11 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			}
 
 			$except = null;
+
+			// Building the lists is work too, and it grows with the number
+			// of sockets. Only the wait below is not work.
+			$this->end_work();
+			$this->disarm_watchdog();
 
 			// Intentional silencing: stream_select() raises a warning when
 			// interrupted by a signal; a false return is handled below.
@@ -816,10 +819,10 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$max_connections = (int) apply_filters( 'wp_rtc_websocket_max_connections', self::DEFAULT_MAX_CONNECTIONS );
 
 			if ( count( $this->clients ) >= $max_connections + self::HANDSHAKE_RESERVE ) {
+				// Not counted as a refused WebSocket: the request is unread,
+				// so this can be a health check. socket_refusal() counts the
+				// requests known to ask for a WebSocket.
 				$this->log( 'Connection refused: total connection cap reached' );
-				if ( ! $metrics ) {
-					$this->metrics()->inc( 'connection_failures_total', array( 'reason' => 'connection_limit_exceeded' ) );
-				}
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				@fclose( $stream );
 				return;
@@ -1307,6 +1310,11 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 						$this->log( 'Closing connection: client_id changed for a subscribed room' );
 						$this->clients[ $key ]['conn']->send_close( 1008, 'client_id mismatch' );
 						$this->disconnect( $key, 1008 );
+						// The earlier requests of this message are finished,
+						// and no push follows them.
+						foreach ( $unpushed as $timing ) {
+							$this->metrics()->observe( 'message_duration_seconds', $timing['ns'] / 1e9, $timing['labels'] );
+						}
 						return;
 					}
 

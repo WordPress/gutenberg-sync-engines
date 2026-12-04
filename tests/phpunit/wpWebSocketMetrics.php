@@ -440,6 +440,64 @@ class Tests_Collaboration_WpWebSocketMetrics extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'wp_rtc_connections_closed_total{', $this->server->render_metrics(), 'A socket that never opened is not a closed connection.' );
 	}
 
+	public function test_a_socket_refused_before_its_request_is_read_is_not_a_failed_websocket() {
+		add_filter( 'wp_rtc_websocket_max_connections', '__return_zero' );
+
+		// Fill every place the daemon keeps for sockets that have not
+		// finished their request.
+		$reserve = ( new ReflectionClassConstant( WP_WebSocket_Sync_Server::class, 'HANDSHAKE_RESERVE' ) )->getValue();
+		for ( $i = 0; $i < $reserve; $i++ ) {
+			$this->connect( 'listener', 'GET ' );
+		}
+		$this->assertCount( $reserve, $this->property( $this->server, 'clients' ) );
+
+		$probe           = stream_socket_client( 'tcp://' . stream_socket_get_name( $this->property( $this->server, 'listener' ), false ) );
+		$this->sockets[] = $probe;
+		stream_set_timeout( $probe, 2 );
+		fwrite( $probe, $this->request( '/health' ) );
+		$this->invoke( $this->server, 'poll_once' );
+
+		$this->assertCount( $reserve, $this->property( $this->server, 'clients' ), 'The daemon closed the socket without reading it.' );
+		$this->assertStringNotContainsString( 'wp_rtc_connection_failures_total{', $this->server->render_metrics(), 'The request can be a health check.' );
+	}
+
+	public function test_a_request_is_timed_when_a_later_one_in_its_message_closes_the_socket() {
+		$room   = 'postType/post:' . self::$post_id;
+		$socket = $this->open_socket();
+		$this->sync( $socket, $room );
+
+		$request = array(
+			'room'            => $room,
+			'client_id'       => 11,
+			'after'           => 0,
+			'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+			'awareness'       => array( 'user' => 'test' ),
+			'updates'         => array(),
+		);
+		$this->send_frame(
+			$socket,
+			WP_WebSocket_Connection::OPCODE_TEXT,
+			wp_json_encode(
+				array(
+					'type'  => 'sync',
+					'rooms' => array( $request, array_merge( $request, array( 'client_id' => 22 ) ) ),
+				)
+			)
+		);
+
+		$this->assertSame( 1.0, $this->sample( 'wp_rtc_connections_closed_total{code="1008"}' ), 'The second request changed the client id.' );
+		$this->assertSame(
+			1.0,
+			$this->sample( 'wp_rtc_message_duration_seconds_count{type="awareness",room_kind="postType/post",is_collection="false"}' ),
+			'The request before the one that closed the socket.'
+		);
+		$this->assertSame(
+			1.0,
+			$this->sample( 'wp_rtc_message_duration_seconds_count{type="awareness",room_kind="other",is_collection="false"}' ),
+			'The request that closed the socket.'
+		);
+	}
+
 	public function test_the_limit_for_one_address_has_its_own_reason() {
 		$this->open_socket();
 		add_filter( 'wp_rtc_websocket_max_connections_per_ip', static fn() => 1, 20 );
