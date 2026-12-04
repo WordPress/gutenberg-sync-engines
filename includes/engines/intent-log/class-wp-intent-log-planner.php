@@ -59,7 +59,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * unsent edits (see is_valid_set_aside()): the clashes adjust_pair()
 		 * finds, and following an edit that was set aside.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string[]
 		 */
 		const SET_ASIDE_MARK_REASONS = self::ESCALATION_REASONS;
@@ -451,7 +451,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		/**
 		 * The outcome of an edit that still applies.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent The edit, adjusted.
 		 * @return array array( 'outcome' => 'clean', 'intent' => array ).
@@ -466,7 +466,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		/**
 		 * The outcome of an edit that goes to review.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $intent The edit.
 		 * @param string $reason Escalation reason.
@@ -483,7 +483,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		/**
 		 * The outcome of an edit that has nothing left to do.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $intent The edit.
 		 * @param string $reason Void reason.
@@ -537,7 +537,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * Whether a merge joins text onto the end of the given block's
 		 * field.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $intent  Intent.
 		 * @param string $sync_id Block id.
@@ -554,7 +554,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * Length of one field of a block in a document, in UTF-16 units.
 		 * Zero when the block or the field is not there.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array|null $block Block, or null.
 		 * @param string     $field Field name.
@@ -575,7 +575,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * envelope field `absorbedLength`. Any other row is returned as is.
 		 * A merge that changed nothing is not combined with at all.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array    $row     A stored row.
 		 * @param callable $get_doc fn(): array, the document just before the
@@ -605,7 +605,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * out of it, an insert at its end is too, and an insert inside makes
 		 * it longer.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent A format_text intent.
 		 * @param array $ops    The text edit it moves around.
@@ -629,7 +629,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		/**
 		 * The parts of a format range on each side of a split.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $intent      A format_text intent.
 		 * @param int    $cut         The split position.
@@ -672,7 +672,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		/**
 		 * The parts of a text edit on each side of a split.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $intent                  An edit_text intent.
 		 * @param int    $cut                     The split position.
@@ -710,7 +710,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * the survivor's field: an insert of the absorbed length at the join
 		 * position. Only the length matters, so the text is blank.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $merge A merge row, pinned (see pin_merge()).
 		 * @return array|null The steps, or null when nothing is joined on.
@@ -732,7 +732,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * Mirrors mineAfter() in the JS twin exactly, including the order
 		 * of the checks.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array    $mine    My edit.
 		 * @param array    $theirs  Their edit (no parts: see adjust_pair()).
@@ -1032,7 +1032,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * positions, or removes a block, the way their row did. It is never
 		 * stored and never applied.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $theirs  Their row.
 		 * @param string $type    The stand-in's type.
@@ -1053,7 +1053,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * made after `$mine`, so it has to be right about positions and
 		 * nothing else. Mirrors theirsAfter() in the JS twin exactly.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array    $theirs  Their edit (no parts: see adjust_pair()).
 		 * @param array    $mine    My edit (no parts), as it was before it
@@ -1312,7 +1312,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * that was there already, and the part that came with the absorbed
 		 * block. Those two become one part.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent The edit the parts belong to.
 		 * @param array $parts  The parts: array( array( 'part' => intent,
@@ -1374,7 +1374,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * Its parts were made together and touch different fields, so each
 		 * part is adjusted by itself and the results are put together again.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array    $mine    My edit.
 		 * @param array    $theirs  Their edit, made on the same document.
@@ -1476,7 +1476,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * Moves one edit past a list of rows, in order. The rows are not
 		 * changed: use it for an edit that goes in after them.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array    $intent The edit.
 		 * @param array    $rows   The rows: array( array( 'seq' => log
@@ -1516,7 +1516,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * or null. An edit counts on a set-aside one when it reads a field
 		 * the other wrote, or needs a block the other created.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $phantoms The author's edits that are not in the
 		 *                        document (see phantom_of()).
@@ -1560,7 +1560,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * fields it wrote and the blocks it created exist only in its
 		 * author's view.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent The set-aside edit.
 		 * @param int   $at_seq Log index of the row that settled it.
@@ -1582,7 +1582,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * whole number, zero or more). Says nothing about the log: see
 		 * is_valid_set_aside().
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param mixed $mark Candidate mark.
 		 * @return bool Whether it is a well-formed mark.
@@ -1610,7 +1610,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 *         'atSeq'  => 41,
 		 *     );
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent    The marked edit.
 		 * @param array $log       Accepted log.
@@ -1643,7 +1643,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 * position its new edit names: the edit would have been made on top
 		 * of that row, and its positions would count it twice.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent    A fresh edit without a set-aside mark.
 		 * @param array $log       Accepted log.

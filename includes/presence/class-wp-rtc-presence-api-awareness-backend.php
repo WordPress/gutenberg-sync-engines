@@ -207,7 +207,7 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Awareness_Backend' ) ) {
 		/**
 		 * Tells listeners that the room changed, without writing to it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room Room identifier.
 		 * @return void
@@ -222,7 +222,7 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Awareness_Backend' ) ) {
 		 *
 		 * Older versions read an array there as a user ID, so they keep the positional form.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool
 		 */

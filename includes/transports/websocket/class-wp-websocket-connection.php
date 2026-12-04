@@ -56,7 +56,7 @@ if ( ! class_exists( 'WP_WebSocket_Connection' ) ) {
 		 * Completes the upgrade: answers 101 and echoes the subprotocol the
 		 * daemon chose from the offer.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $request Parsed request head.
 		 * @param array $context Framing context; `subprotocol` is the
@@ -116,7 +116,7 @@ if ( ! class_exists( 'WP_WebSocket_Connection' ) ) {
 		/**
 		 * Every complete frame the client has sent.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return array<int, array<string, mixed>>|WP_Error Frames, or WP_Error on a protocol violation.
 		 */

@@ -27,7 +27,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * Option holding the on/off switch for real-time collaboration.
 		 * Unset means on. wp_rtc_is_enabled_setting() reads it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const ENABLED_OPTION = 'wp_rtc_enabled';
@@ -45,7 +45,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * its backup. A site can set another default in code (see
 		 * `wp_rtc_get_default_transport_slug()`).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const TRANSPORT_DEFAULT = 'websocket';
@@ -443,7 +443,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * The hidden field makes an unticked box arrive as "0". Without it
 		 * the form would not post the option at all.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return void
 		 */
@@ -698,7 +698,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		/**
 		 * Explains how the shared working copy is kept.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		public function render_unsaved_field(): void {
 			echo '<p>' . esc_html__( 'Changes received by the server are kept when editors leave or lose their connection. The next editor continues from the shared working copy. Save or publish to update the post.', 'wp-real-time-collaboration' ) . '</p>';

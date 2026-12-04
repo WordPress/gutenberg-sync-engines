@@ -3,7 +3,7 @@
  * WP_RTC_Metrics class
  *
  * @package WPRealTimeCollaboration
- * @since n.e.x.t
+ * @since 0.0.3
  */
 
 if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
@@ -20,14 +20,14 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 	 * not registered is ignored. The caller keeps label values to a fixed
 	 * set, because every new value is a new series.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 * @access private
 	 */
 	final class WP_RTC_Metrics {
 		/**
 		 * The prefix of every metric name when a host sets none.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const DEFAULT_PREFIX = 'wp_rtc';
@@ -35,7 +35,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * The Content-Type of render()'s output.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
@@ -43,7 +43,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * The prefix of every metric name, without the joining underscore.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		private string $prefix;
@@ -52,7 +52,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		 * Rendered `name="value"` pairs that every sample carries, before
 		 * its own labels.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string[]
 		 */
 		private array $constant_pairs = array();
@@ -60,7 +60,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * The names of the labels that every sample carries.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string[]
 		 */
 		private array $constant_names = array();
@@ -79,7 +79,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		 *            `counts` (per bucket, not cumulative), `sum` and
 		 *            `count` for a histogram.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var array<string, array<string, mixed>>
 		 */
 		private array $metrics = array();
@@ -87,7 +87,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Constructor.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string                $prefix          Prefix of every metric
 		 *                                               name. One that is not a
@@ -119,7 +119,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Registers a number that only goes up.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $name   Name without the prefix.
 		 * @param string   $help   One-line description.
@@ -132,7 +132,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Registers a number that goes up and down.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $name   Name without the prefix.
 		 * @param string   $help   One-line description.
@@ -145,7 +145,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Registers a distribution of observed values.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $name    Name without the prefix.
 		 * @param string   $help    One-line description.
@@ -161,7 +161,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Adds to a counter or a gauge.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string                $name   Name without the prefix.
 		 * @param array<string, string> $labels Label values by label name.
@@ -184,7 +184,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		 * Sets a gauge. Also sets a counter, for a total the process
 		 * already keeps elsewhere.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string                $name   Name without the prefix.
 		 * @param float                 $value  The new value.
@@ -202,7 +202,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Records one value in a histogram.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string                $name   Name without the prefix.
 		 * @param float                 $value  The observed value.
@@ -232,7 +232,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Every metric in the Prometheus text format.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return string The scrape body.
 		 */
@@ -275,7 +275,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		 * A label with the name of a constant label is left out, because a
 		 * sample cannot carry one name twice.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $type    'counter', 'gauge' or 'histogram'.
 		 * @param string   $name    Name without the prefix.
@@ -307,7 +307,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		 * The key of the series for a set of label values, creating the
 		 * series at zero when it is new.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string                $name   Registered metric name.
 		 * @param array<string, string> $labels Label values by label name;
@@ -341,7 +341,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Joins label pairs into the `{a="b",c="d"}` part of a sample line.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string[] $pairs Rendered `name="value"` pairs.
 		 * @return string The label block, or '' without labels.
@@ -353,7 +353,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		/**
 		 * Escapes a label value for the text format.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $value Raw label value.
 		 * @return string Escaped value.
@@ -367,7 +367,7 @@ if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
 		 * locale: a whole number without a fraction, anything else with
 		 * up to nine decimals.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param float $value The number.
 		 * @return string The number as text.

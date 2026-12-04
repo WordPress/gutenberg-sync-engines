@@ -336,7 +336,7 @@ if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
 		 * Starting a transaction ends one that is already open on the
 		 * connection, so a batch must not be started inside another.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 *
@@ -351,7 +351,7 @@ if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
 		/**
 		 * Stores the writes made since `begin_batch()`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 *
@@ -366,7 +366,7 @@ if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
 		/**
 		 * Throws away the writes made since `begin_batch()`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 */

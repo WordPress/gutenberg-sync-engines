@@ -10,13 +10,13 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Tab_List_Backend' ) ) {
 	/**
 	 * Keeps each tab as its own `wp-rtctab-` row in the Presence API table.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 */
 	final class WP_RTC_Presence_API_Tab_List_Backend implements WP_RTC_Tab_List_Backend {
 		/**
 		 * Client id prefix, distinct from awareness's `wp-rtc-`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const CLIENT_PREFIX = 'wp-rtctab-';
@@ -24,7 +24,7 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Tab_List_Backend' ) ) {
 		/**
 		 * Whether the Presence API can hold the list.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool Whether this backend can serve.
 		 */
@@ -35,7 +35,7 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Tab_List_Backend' ) ) {
 		/**
 		 * Every live tab in a room.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room    Room identifier.
 		 * @param int    $timeout Seconds before a tab is gone.
@@ -74,7 +74,7 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Tab_List_Backend' ) ) {
 		/**
 		 * Records one tab, stamped now.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string               $room    Room identifier.
 		 * @param string               $token   The tab's token.
@@ -106,7 +106,7 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Tab_List_Backend' ) ) {
 		/**
 		 * Removes one tab.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room  Room identifier.
 		 * @param string $token The tab's token.
@@ -121,7 +121,7 @@ if ( ! class_exists( 'WP_RTC_Presence_API_Tab_List_Backend' ) ) {
 		 *
 		 * Older versions read an array there as a user ID, so they keep the positional form.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool
 		 */

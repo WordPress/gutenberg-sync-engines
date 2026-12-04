@@ -16,14 +16,14 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 	 * Each edit applies on top of the ones before it, as the edits of one
 	 * request must.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 */
 	class WP_Intent_Log_Document_Diff {
 
 		/**
 		 * The edits that turn the base document into the new block list.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $base_doc Engine document the writer started from.
 		 * @param array $specs    The writer's blocks, from
@@ -177,7 +177,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 		 * the document, and a block that was at that place when the room
 		 * began can have the same name.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $blocks Output of parse_blocks().
 		 * @return array The blocks, each named.
@@ -205,7 +205,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 		 * The steps that turn one text into another, word by word: keep N
 		 * units, insert a string, delete N units (see `edit_text`).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $from The text before.
 		 * @param string $to   The text after.

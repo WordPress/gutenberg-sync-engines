@@ -112,28 +112,28 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Additional sockets reserved for HTTP probes and pending handshakes.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		const HANDSHAKE_RESERVE = 16;
 
 		/**
 		 * Maximum seconds of uninterrupted work before the watchdog exits.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		const WORK_TIMEOUT_S = 5;
 
 		/**
 		 * Seconds between database readiness checks.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		const DATABASE_CHECK_INTERVAL_S = 5;
 
 		/**
 		 * Whether the last database check succeeded.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var bool
 		 */
 		private bool $database_ready = false;
@@ -141,7 +141,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Time of the last completed database readiness check.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var float
 		 */
 		private float $database_checked_at = 0.0;
@@ -149,7 +149,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Whether the process has installed its wall-clock watchdog.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var bool
 		 */
 		private bool $watchdog = false;
@@ -261,7 +261,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * When run() started, as a Unix timestamp with microseconds.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var float
 		 */
 		private float $started_at = 0.0;
@@ -269,7 +269,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Seconds the daemon runs before it stops by itself; 0 for no limit.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var int
 		 */
 		private int $max_lifetime = 0;
@@ -310,7 +310,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Port of the metrics listener; 0 for none.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var int
 		 */
 		private int $metrics_port = 0;
@@ -318,7 +318,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Listening socket for metrics scrapes.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var resource|null
 		 */
 		private $metrics_listener = null;
@@ -326,7 +326,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * The daemon's metrics, created on first use.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var WP_RTC_Metrics|null
 		 */
 		private ?WP_RTC_Metrics $metrics = null;
@@ -335,7 +335,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * The tasks the loop is inside, outermost first. Work time goes to
 		 * the innermost one, and to `other` when there is none.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string[]
 		 */
 		private array $task_stack = array();
@@ -344,7 +344,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * The hrtime() value up to which work time has been counted; 0
 		 * while the loop waits for socket activity.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var int
 		 */
 		private int $work_mark = 0;
@@ -352,7 +352,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Nanoseconds of work in the current pass of the loop.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var int
 		 */
 		private int $tick_work_ns = 0;
@@ -477,7 +477,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				/**
 				 * Configures host-specific database timeouts before serving sockets.
 				 *
-				 * @since n.e.x.t
+				 * @since 0.0.3
 				 */
 				do_action( 'wp_rtc_daemon_starting' );
 				if ( ! $this->refresh_object_cache() ) {
@@ -513,7 +513,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * Runs one pass of the event loop: waits up to a second for socket
 		 * activity, serves it, then runs the periodic work.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function poll_once(): void {
 			$this->arm_watchdog();
@@ -600,7 +600,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * write to one of them can fail too. So this repeats until a pass
 		 * finds nothing to remove.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function reap_closed_clients(): void {
 			do {
@@ -622,7 +622,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * reaches those. Tabs poll while it restarts and
 		 * return to the socket from the last row they received.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int $seconds Maximum seconds; runs for 90–100% of this, or forever at 0.
 		 */
@@ -636,7 +636,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * metrics in the Prometheus text format. It is a second listener on
 		 * the same host, so the port the proxy forwards never serves them.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int $port TCP port, or 0 for no metrics listener.
 		 */
@@ -653,7 +653,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * `wp_cache_flush()` must never run in this process: on a shared
 		 * cache it empties the cache for the whole site.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function refresh_object_cache(): bool {
 			/**
@@ -661,7 +661,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 * Return true on success, false on failure, or null for the default.
 			 * A replacement must never flush the shared cache.
 			 *
-			 * @since n.e.x.t
+			 * @since 0.0.3
 			 * @param bool|null $refreshed Host result, or null to use flush_runtime.
 			 */
 			$refreshed = apply_filters( 'wp_rtc_daemon_refresh_runtime_cache', null );
@@ -680,7 +680,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Checks storage without making probes themselves wait for a query.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function check_database(): void {
 			global $wpdb;
@@ -690,7 +690,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 * Return a boolean after checking the connection used for sync writes.
 			 * Null runs the default query. Do not print credentials or query errors.
 			 *
-			 * @since n.e.x.t
+			 * @since 0.0.3
 			 *
 			 * @param bool|null $ready Host result, or null for the default check.
 			 */
@@ -711,7 +711,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Whether the daemon can accept editing traffic.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @return bool Readiness state.
 		 */
 		private function is_ready(): bool {
@@ -722,7 +722,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Arms the wall-clock work deadline, including database waits.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function arm_watchdog(): void {
 			if ( $this->watchdog ) {
@@ -733,7 +733,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Disarms the deadline while the loop waits for socket traffic.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function disarm_watchdog(): void {
 			if ( $this->watchdog ) {
@@ -1074,7 +1074,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Checks editing limits after HTTP health checks have been served.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @param int $key Pending connection.
 		 * @return string '' when another socket may open, otherwise the
 		 *                limit that refuses it, as a metric label:
@@ -1110,7 +1110,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * The request's Origin, when it is one this daemon serves.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $request Parsed request head.
 		 * @return string The allowed origin, or '' when it is not allowed.
@@ -1404,7 +1404,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * already holds the client id. Expects the socket's user to be the
 		 * current user.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int    $key       Client key.
 		 * @param string $room      Room identifier.
@@ -1571,7 +1571,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Does the work of broadcast_room().
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $room        Room identifier.
 		 * @param int|null $exclude_key Client key to skip (the sender), or null.
@@ -1951,7 +1951,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * Removes a closed socket's awareness and presence from its rooms
 		 * and tells each room's other sockets.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $client The closed socket's client entry.
 		 */
@@ -2004,7 +2004,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * both. Label values come from fixed lists: a value taken from a
 		 * request would let a client create series without limit.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return WP_RTC_Metrics The metrics.
 		 */
@@ -2017,7 +2017,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 * Filters the prefix of the sync daemon's metric names. Read
 			 * once, when the daemon records its first metric.
 			 *
-			 * @since n.e.x.t
+			 * @since 0.0.3
 			 *
 			 * @param string $prefix Prefix without the joining underscore:
 			 *                       `wp_rtc` gives `wp_rtc_messages_total`.
@@ -2069,7 +2069,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * The scrape body: the numbers the daemon counts as it works, plus
 		 * the ones it reads at this moment.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 *
@@ -2107,7 +2107,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * label to tell the two servers apart: the other server's series
 		 * have no `server` label.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const METRICS_SERVER = 'wp-wss';
@@ -2115,7 +2115,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Metric labels of a room that is not one a socket may sync.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var array<string, string>
 		 */
 		const UNKNOWN_ROOM_LABELS = array(
@@ -2129,7 +2129,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * a room name never becomes a label value, because a client
 		 * chooses that text.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room Room identifier, `kind/name` or `kind/name:id`.
 		 * @return array{room_kind: string, is_collection: string} The labels.
@@ -2157,7 +2157,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * The metric label for a refused handshake.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param WP_Error $error What authenticate_handshake() returned.
 		 * @return string The reason.
@@ -2182,7 +2182,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * that never did (a probe, a scrape, a refused handshake) is not a
 		 * closed connection.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $client The socket's client entry.
 		 * @param int   $code   The WebSocket close code.
@@ -2206,7 +2206,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Starts counting work time: the loop has stopped waiting.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function begin_work(): void {
 			$this->task_stack = array();
@@ -2216,7 +2216,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Stops counting work time: the loop is about to wait.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function end_work(): void {
 			$this->count_work();
@@ -2228,7 +2228,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * inside. Does nothing while the loop is not counting, which is
 		 * also the case when a test calls one of the loop's steps directly.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function count_work(): void {
 			if ( 0 === $this->work_mark ) {
@@ -2248,7 +2248,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * Enters a task. Work time from here to the matching leave_task()
 		 * goes to this task, except the time inside a task entered later.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $task One of `handshake`, `message`, `broadcast`,
 		 *                     `room_scan`, `sweep`, `disconnect`.
@@ -2261,7 +2261,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Leaves the task entered last.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function leave_task(): void {
 			$this->count_work();
@@ -2271,7 +2271,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Records the work of one finished pass of the loop.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function record_loop_tick(): void {
 			$seconds            = $this->tick_work_ns / 1e9;

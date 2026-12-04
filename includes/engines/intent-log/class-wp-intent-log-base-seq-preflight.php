@@ -123,7 +123,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		 * The edits the last preflighted save became: each with its
 		 * `type`, `payload`, `status` and, where there is one, `reason`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return array|null The edits, or null before any such save.
 		 */
@@ -134,7 +134,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		/**
 		 * Adds the `collaboration` field to the posts and pages routes.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return void
 		 */
@@ -170,7 +170,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		 * request that names the field in `_fields`, never for an
 		 * ordinary read of a post or a list of posts.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array           $post    The prepared post.
 		 * @param string          $field   The field's name.

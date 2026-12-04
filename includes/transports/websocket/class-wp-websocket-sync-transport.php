@@ -97,7 +97,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Transport' ) ) {
 		 * `get_socket_url()` falls back to (`127.0.0.1:8787`) only suits a
 		 * browser on the server itself, so it does not count.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool Whether a daemon address is set.
 		 */

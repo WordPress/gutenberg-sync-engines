@@ -10,6 +10,8 @@ release, which the release script generates from the commit history.
 
 ## Unreleased
 
+## 0.0.3 — December 2026
+
 ### Added
 
 - An on/off switch for real-time collaboration on the Settings →

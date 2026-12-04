@@ -155,7 +155,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		/**
 		 * The tab list backend: null for the transient, false until resolved.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var WP_RTC_Tab_List_Backend|null|false
 		 */
 		private $tab_list_backend = false;
@@ -654,7 +654,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		 * peer's token to read and empty that tab's handshake mailbox, send
 		 * handshake messages in its name, or make it leave the room.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room  The room name.
 		 * @param string $token The token presented.
@@ -899,7 +899,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		/**
 		 * Resolves the tab list backend once per instance.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return WP_RTC_Tab_List_Backend|null Backend, or null for the transient.
 		 */
@@ -908,7 +908,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 				/**
 				 * Filters the store holding the editor tabs open on a room.
 				 *
-				 * @since n.e.x.t
+				 * @since 0.0.3
 				 *
 				 * @param WP_RTC_Tab_List_Backend|null $backend Backend, or null for the transient.
 				 */
@@ -921,7 +921,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		/**
 		 * A backend's tabs in the shape the transient stores.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array<string, array<string, mixed>> $tabs token => tab.
 		 * @return array<string, array<string, mixed>> token => entry.
@@ -943,7 +943,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		/**
 		 * The most recently refreshed tokens, at most MAX_TOKENS_PER_ROOM.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array<string, array<string, mixed>> $tokens token => entry.
 		 * @return array<string, array<string, mixed>> The newest of them.

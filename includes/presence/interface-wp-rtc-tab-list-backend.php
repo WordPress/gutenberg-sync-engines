@@ -15,13 +15,13 @@ if ( ! interface_exists( 'WP_RTC_Tab_List_Backend' ) ) {
 	 * A backend expires tabs itself, writes every `put`, and leaves other
 	 * tabs alone. Callers have already authorized the room.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 */
 	interface WP_RTC_Tab_List_Backend {
 		/**
 		 * Every tab written within `$timeout` seconds.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room    Room identifier.
 		 * @param int    $timeout Seconds before a tab is gone.
@@ -32,7 +32,7 @@ if ( ! interface_exists( 'WP_RTC_Tab_List_Backend' ) ) {
 		/**
 		 * Records one tab, stamped now.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string               $room    Room identifier.
 		 * @param string               $token   The tab's token.
@@ -46,7 +46,7 @@ if ( ! interface_exists( 'WP_RTC_Tab_List_Backend' ) ) {
 		/**
 		 * Removes one tab.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room  Room identifier.
 		 * @param string $token The tab's token.

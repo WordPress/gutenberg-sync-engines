@@ -6,7 +6,7 @@
  * Requires at least: 7.0
  * Requires PHP:      7.4
  * Requires Plugins:  presence-api
- * Version:           0.0.2
+ * Version:           0.0.3
  * Author:            WordPress Contributors
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -130,7 +130,7 @@ if ( function_exists( 'wp_rtc_bootstrap' ) ) {
 	return;
 }
 
-define( 'WP_RTC_VERSION', '0.0.2' );
+define( 'WP_RTC_VERSION', '0.0.3' );
 define( 'WP_RTC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'WP_RTC_URL', plugin_dir_url( __FILE__ ) );
 define( 'WP_RTC_FILE', __FILE__ );
