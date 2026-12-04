@@ -157,3 +157,104 @@ does not hold yet shows nothing until the block arrives.
   Behind a proxy, set per-client limits at the proxy and adjust
   `wp_rtc_websocket_max_connections_per_ip` for the proxy address.
   The deployment plan is in [wpvip.md](wpvip.md).
+
+## The sync daemon's metrics
+
+Start the daemon with `--metrics-port=<port>`, and it answers
+`GET /metrics` on that port in the Prometheus text format. The port is
+separate from the WebSocket port. It asks for no login and serves
+nothing else, so do not route it to the public. Without the option the
+daemon opens no metrics port.
+
+Every name starts with `wp_rtc_`. The `wp_rtc_metrics_prefix` filter
+replaces that prefix. The WPVIP adapter sets `wpvip_rtc`, the prefix of
+WPVIP's Node.js collaboration server. Where the two servers do the same
+thing, the names, labels and histogram buckets below are that server's,
+so one dashboard reads both. Every sample has the label
+`server="wp-wss"`. The Node.js server's samples have no `server`
+label, so a Prometheus query selects this daemon with
+`server="wp-wss"` and the Node.js server with `server=""`. The numbers
+start at zero when the process starts. The daemon reports nothing about its own process (CPU, memory,
+start time); the host measures those.
+
+| Metric | Type | What it counts |
+| --- | --- | --- |
+| `active_connections` | gauge | Open WebSockets. A tab holds one. |
+| `active_collaborators` | gauge | Different users with an open WebSocket. |
+| `active_room_connections` | gauge | Rooms being synced, counted once for each WebSocket that syncs them. |
+| `peak_rooms_per_connection` | histogram | The most rooms one WebSocket synced at one time, recorded when it closes. |
+| `connections_opened_total` | counter | WebSockets opened. |
+| `connections_closed_total` | counter | WebSockets closed, by `code`. |
+| `connection_duration_seconds` | histogram | How long each closed WebSocket was open. |
+| `connection_failures_total` | counter | WebSockets the daemon refused to open, by `reason`. |
+| `room_connections_closed_total` | counter | Rooms a WebSocket left or was refused, by `reason`. |
+| `messages_total`, `message_bytes_total` | counter | Messages received from browsers, and their size. Messages sent are not counted. |
+| `message_duration_seconds` | histogram | Time to handle one room's part of a received message, by `type`, `room_kind` and `is_collection`. |
+| `loop_busy_seconds_total` | counter | Seconds the daemon spent working instead of waiting for a socket. |
+| `loop_tick_duration_seconds` | histogram | Seconds of work in one pass of the daemon's loop. |
+| `work_seconds_total` | counter | The busy seconds, by `task`. |
+| `db_queries_total` | counter | Database queries the process has run, including those WordPress ran while it loaded. |
+
+The label values come from fixed lists. Text that a browser sends never
+becomes a label value.
+
+- `code` is the WebSocket close code the daemon sent or the browser
+  sent. 1005 is a close without a code. 1006 is a socket that ended
+  without a close: a lost connection, a slow reader, or one silent for
+  <!-- const:IDLE_TIMEOUT_S -->45<!-- /const --> seconds. 1008 is an
+  ended session, a lost permission, or too many messages. 1013 is a
+  database that stopped answering. A code that is not a standard one is
+  `other`. The sockets closed when the daemon stops are not counted,
+  because nothing reads the numbers after that.
+- `reason` of a refused WebSocket: `missing_cookie` (often a proxy that
+  does not pass cookies on), `invalid_cookie`, `origin_not_allowed`,
+  `cannot_edit`, `connection_limit_exceeded`, `ip_limit_exceeded`,
+  `not_ready`, `cache_refresh_failed` and `handshake_timeout`. Health
+  checks and scrapes are not counted. Neither is a socket the daemon
+  closes before it reads the request, which it does when it already
+  holds its limit of WebSockets and
+  <!-- const:HANDSHAKE_RESERVE -->16<!-- /const --> more sockets:
+  the request can be a health check.
+- `reason` of a room: `authorization_rejected` (the user may not sync
+  the room), `client_unsubscribe` (the tab left the room) and
+  `physical_connection_close` (the WebSocket closed with the room
+  still synced).
+- `type` is what one room's part of a message asked for: `subscribe`
+  (the WebSocket's first request for the room, which reads the room
+  from its first row), `update` (it carries edits), `awareness` (it
+  carries only presence), `unsubscribe` (the tab leaves the room) and
+  `other` (the daemon could not read it). The time includes sending
+  the result to the room's other WebSockets.
+- `room_kind` is `postType/post`, `postType/other`, `taxonomy/category`,
+  `taxonomy/post_tag`, `taxonomy/other`, `root/comment`, `root/other`
+  or `other`. `is_collection` is `true` for a room that is a list (no
+  `:id` in its name). A room the user may not sync is `other`.
+- `task` says where the daemon's time goes. Time inside two tasks at
+  once counts for the inner one: sending a message's result to the
+  other WebSockets is `broadcast`, not `message`.
+  - `handshake`: answering a new socket, a health check or a scrape.
+  - `message`: handling a received message.
+  - `broadcast`: sending a room's new rows and presence to its
+    WebSockets. It reads the room once for each WebSocket it sends to.
+  - `room_scan`: the check, once a second, of every synced room for
+    rows a web request stored.
+  - `sweep`: every ten seconds, the cache refresh and the session,
+    permission and presence check of every WebSocket.
+  - `disconnect`: taking a closed WebSocket's presence out of its rooms.
+  - `other`: the rest, such as accepting sockets, reading messages off
+    the wire, keepalive pings and the database check.
+
+The daemon does all its work on one loop, so the share of time it is
+busy is its load: the growth of `loop_busy_seconds_total` in a second.
+Near 1, the daemon has no time left and every WebSocket waits.
+`loop_tick_duration_seconds` is how long they wait: no WebSocket is
+served until a pass ends. `work_seconds_total` shows which load grew.
+`room_scan` grows with the rooms open, `broadcast` with the editors in
+a room, and `sweep` with the WebSockets open.
+
+Three things these numbers cannot show. A daemon ended by its
+five-second work deadline counts nothing: every number starts at zero
+again. A tab the daemon served too slowly moves to polling, which
+lowers the daemon's numbers and raises the web requests to
+`/wp-rtc/v1/updates`. And the time from one editor's keystroke to
+another editor's screen is measured in the browsers (`npm run bench`).

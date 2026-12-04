@@ -272,13 +272,14 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param int    $status_code HTTP status code.
-		 * @param string $reason      HTTP reason phrase.
-		 * @param string $body        Response body.
+		 * @param int    $status_code  HTTP status code.
+		 * @param string $reason       HTTP reason phrase.
+		 * @param string $body         Response body.
+		 * @param string $content_type Content-Type of the body.
 		 */
-		public function send_http_response( int $status_code, string $reason, string $body = '' ): void {
+		public function send_http_response( int $status_code, string $reason, string $body = '', string $content_type = 'text/plain' ): void {
 			$response = sprintf( "HTTP/1.1 %d %s\r\n", $status_code, $reason )
-				. "Content-Type: text/plain\r\n"
+				. 'Content-Type: ' . $content_type . "\r\n"
 				. "Cache-Control: no-store\r\n"
 				. 'Content-Length: ' . strlen( $body ) . "\r\n"
 				. "Connection: close\r\n\r\n"
