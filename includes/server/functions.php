@@ -18,7 +18,7 @@ if ( ! function_exists( 'wp_rtc_is_enabled_setting' ) ) {
 	 * running also depends on Gutenberg, so most code should ask
 	 * wp_rtc_is_collaboration_enabled() instead.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return bool True when the site owner has collaboration switched on.
 	 */
@@ -36,7 +36,7 @@ if ( ! function_exists( 'wp_rtc_filter_collaboration_enabled' ) ) {
 	 * alone. Its own real-time collaboration experiment, which is the
 	 * filter's starting value, has no say while this plugin is active.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return bool The plugin's setting.
 	 */
@@ -53,7 +53,7 @@ if ( ! function_exists( 'wp_rtc_is_collaboration_enabled' ) ) {
 	 * code when Gutenberg says so. Without a Gutenberg that knows about
 	 * collaboration, the answer is no.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return bool True when collaboration is on.
 	 */
@@ -78,7 +78,7 @@ if ( ! function_exists( 'wp_rtc_get_storage' ) ) {
 	 * Built new on each call: a storage object keeps per-request caches
 	 * that must not outlive a request.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return WP_RTC_Storage Storage to use.
 	 */
@@ -96,7 +96,7 @@ if ( ! function_exists( 'wp_rtc_get_storage' ) ) {
 		 * backend. The interface documents what a storage must guarantee.
 		 * Anything else is ignored.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param WP_RTC_Storage $storage The default storage.
 		 */
@@ -120,7 +120,7 @@ if ( ! function_exists( 'wp_rtc_get_default_transport_slug' ) ) {
 	 * tries the socket (see
 	 * `WP_WebSocket_Sync_Transport::has_socket_address()`).
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return string Transport slug.
 	 */
@@ -148,7 +148,7 @@ if ( ! function_exists( 'wp_rtc_get_transport_slug' ) ) {
 	 * default). A slug that is not registered is replaced by a
 	 * registered one in the transport registry.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return string Configured transport slug.
 	 */
@@ -173,7 +173,7 @@ if ( ! function_exists( 'wp_rtc_get_transport_registry' ) ) {
 	 *
 	 * Built new on each call, for the same reason as the storage.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return WP_RTC_Transport_Registry Transport registry.
 	 */
@@ -190,7 +190,7 @@ if ( ! function_exists( 'wp_rtc_register_storage_post_type' ) ) {
 	 * Registers the hidden post type the fallback storage keeps its rows
 	 * under. Only a site without the plugin's tables uses it.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return void
 	 */
@@ -238,7 +238,7 @@ if ( ! function_exists( 'wp_rtc_register_rest_routes' ) ) {
 	 * Registers the REST routes of every transport. All of them are
 	 * reachable. The browser uses the one the server announces as active.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return void
 	 */
@@ -261,7 +261,7 @@ if ( ! function_exists( 'wp_rtc_print_client_settings' ) ) {
 	 * engine or protocol version, or none of the transports. The editor
 	 * then falls back to the post lock.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @return void
 	 */

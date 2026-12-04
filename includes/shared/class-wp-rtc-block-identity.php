@@ -18,7 +18,7 @@ if ( ! class_exists( 'WP_RTC_Block_Identity' ) ) {
 	 * `sync-id.json` are the contract (replayed through
 	 * `WP_Intent_Log_Planner::genesis_sync_id`, which delegates here).
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 * @access private
 	 */
 	class WP_RTC_Block_Identity {
@@ -27,7 +27,7 @@ if ( ! class_exists( 'WP_RTC_Block_Identity' ) ) {
 		 * Deterministic genesis syncId:
 		 * base64url( sha256( "postId:revisionId:path.join('.')" )[0..16) ).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int   $post_id     Post ID.
 		 * @param int   $revision_id Revision ID.

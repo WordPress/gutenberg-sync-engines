@@ -59,7 +59,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * One edit made of several parts. The payload stays as it was, so a
 		 * reviewer still sees what the author selected.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent Original intent.
 		 * @param array $slices The parts.
@@ -81,7 +81,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * one, one edit with several parts when there are more, null when
 		 * none is left.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent Original intent.
 		 * @param array $parts  The parts, each a plain intent.

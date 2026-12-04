@@ -642,7 +642,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 	 * one user overwrite or remove another user's awareness entry.
 	 * Shared by the REST permission callback and out-of-band transports.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 *
 	 * @param string $room      Room identifier.
 	 * @param int    $client_id Client identifier.

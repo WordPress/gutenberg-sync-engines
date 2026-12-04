@@ -237,7 +237,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 		/**
 		 * Hands the tab list to the Presence API when it is available.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param WP_RTC_Tab_List_Backend|null $backend The backend so far.
 		 * @return WP_RTC_Tab_List_Backend|null Backend to use.
