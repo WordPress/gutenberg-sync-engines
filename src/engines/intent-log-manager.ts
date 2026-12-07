@@ -696,6 +696,61 @@ function withBlockDefaults(
 }
 
 /**
+ * Whether an intent only fills in a block-type default the document leaves out.
+ *
+ * Pushed blocks carry their defaults (withBlockDefaults) while the document
+ * omits them, so a tree replayed at an older version reads every default as
+ * an edit, and two people joining author the same one concurrently, which
+ * the planner sets aside as a conflict.
+ *
+ * @param doc            Document the intents were derived against.
+ * @param intent         Derived intent.
+ * @param intent.type    Intent type.
+ * @param intent.payload Intent payload.
+ * @return True for a set_attr that writes an omitted attribute's default.
+ */
+function setsOmittedDefault(
+	doc: EngineDocument,
+	intent: { type: string; payload: Record< string, unknown > }
+): boolean {
+	if ( 'set_attr' !== intent.type ) {
+		return false;
+	}
+	const { syncId, key, value } = intent.payload as {
+		syncId: string;
+		key: string;
+		value: unknown;
+	};
+	const find = (
+		blocks: EngineDocument[ 'root' ]
+	): EngineDocument[ 'root' ][ number ] | undefined => {
+		for ( const block of blocks ) {
+			if ( block.syncId === syncId ) {
+				return block;
+			}
+			const found = find( block.children );
+			if ( found ) {
+				return found;
+			}
+		}
+		return undefined;
+	};
+	const block = find( doc.root );
+	if ( ! block || key in block.attrs ) {
+		return false;
+	}
+	const schema = (
+		getBlockType( block.blockType ) as
+			| { attributes?: Record< string, { default?: unknown } > }
+			| undefined
+	 )?.attributes?.[ key ];
+	return (
+		undefined !== schema?.default &&
+		JSON.stringify( schema.default ) === JSON.stringify( value )
+	);
+}
+
+/**
  * Renders a block's save markup with EMPTY inner blocks — the wrapper plus
  * the block's own static inner HTML — for save-accurate `_wrapper` and
  * `content` authoring (see the bridge's SaveMarkupAdapter).
@@ -1669,14 +1724,17 @@ export function createIntentLogManager( debug = false ): SyncManager & {
 					rawContent: state.rawContent,
 					saveMarkup: saveMarkupAdapter,
 				} );
-				if ( ! derived?.intents.length ) {
+				const intents = derived?.intents.filter(
+					( intent ) => ! setsOmittedDefault( doc, intent )
+				);
+				if ( ! intents?.length ) {
 					return;
 				}
 				state.capturing = true;
 				try {
 					// `observe: false`: authored at the saved version
 					// without moving the editor's own observed version.
-					const envelopes = session.authorBatch( derived.intents, {
+					const envelopes = session.authorBatch( intents, {
 						baseSeq: seq,
 						observe: false,
 					} );

@@ -479,6 +479,51 @@ describe( 'intent-log manager', () => {
 			] ).toContain( lastPushedContent( handlers ) );
 		} );
 
+		it( 'replays no attribute default the saved post leaves out', async () => {
+			// Two people opening the post would each author the default at
+			// the saved version, and the second copy is set aside as a conflict.
+			const group = ( syncId?: string, attrs = {} ) => ( {
+				name: 'core/group',
+				attributes: {
+					...attrs,
+					...( syncId ? { metadata: { syncId } } : {} ),
+				},
+				innerBlocks: [
+					paragraph( 'Existing content', syncId && 'p1' ),
+				],
+			} );
+			mockParse.mockImplementation( () => [ group() ] );
+			const { manager, transport } = await loadManagedEntity( {
+				content: 'saved post',
+			} );
+
+			manager.update(
+				'postType/post',
+				'1',
+				{ blocks: [ group( 'g1', { tagName: 'div' } ) ] },
+				'gutenberg'
+			);
+			transport.captured.session!.receiveUpdate(
+				snapshotRow( [
+					{
+						syncId: 'g1',
+						blockType: 'core/group',
+						attrs: {},
+						children: [
+							{
+								syncId: 'p1',
+								blockType: 'core/paragraph',
+								text: 'Existing content',
+							},
+						],
+					},
+				] )
+			);
+			jest.advanceTimersByTime( 1 );
+
+			expect( transport.captured.sent ).toHaveLength( 0 );
+		} );
+
 		it( 'keeps only the typed text after a save mid-room (the saved text is not doubled)', async () => {
 			mockParse.mockImplementation( () => [
 				paragraph( 'Existing content plus user one', 'p1' ),
