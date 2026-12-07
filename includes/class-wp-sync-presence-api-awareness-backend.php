@@ -73,7 +73,11 @@ if ( ! class_exists( 'WP_Sync_Presence_API_Awareness_Backend' ) ) {
 			$now     = time();
 			$entries = array();
 
-			foreach ( wp_get_presence( $room, $timeout ) as $row ) {
+			$rows = self::takes_args()
+				? wp_get_presence( $room, array( 'timeout' => $timeout ) )
+				: wp_get_presence( $room, $timeout );
+
+			foreach ( $rows as $row ) {
 				if ( ! str_starts_with( (string) $row->client_id, self::CLIENT_PREFIX ) ) {
 					continue;
 				}
@@ -119,6 +123,12 @@ if ( ! class_exists( 'WP_Sync_Presence_API_Awareness_Backend' ) ) {
 		 * spent its share of the caller's window unwritten and skipping
 		 * otherwise, so an idle poll stays read-only.
 		 *
+		 * A refresh of an unchanged row (same user, same state, only older)
+		 * is written without waking anyone: no peer can see the timestamp,
+		 * and every stream on the room would otherwise re-read storage each
+		 * time any other stream refreshed its presence. A client arriving or
+		 * changing state wakes the streams as before.
+		 *
 		 * @since 0.0.2
 		 *
 		 * @param string               $room      Room identifier.
@@ -130,9 +140,10 @@ if ( ! class_exists( 'WP_Sync_Presence_API_Awareness_Backend' ) ) {
 		 * @return array<int, array<string, mixed>> The room's live entries.
 		 */
 		public function put( string $room, int $client_id, array $state, int $user_id, int $timeout ): array {
-			$now     = time();
-			$entries = $this->entries( $room, $timeout );
-			$refresh = max( 1, intdiv( $timeout, self::REFRESH_FRACTION ) );
+			$now       = time();
+			$entries   = $this->entries( $room, $timeout );
+			$refresh   = max( 1, intdiv( $timeout, self::REFRESH_FRACTION ) );
+			$unchanged = false;
 
 			foreach ( $entries as $index => $entry ) {
 				if ( $entry['client_id'] !== $client_id ) {
@@ -141,10 +152,9 @@ if ( ! class_exists( 'WP_Sync_Presence_API_Awareness_Backend' ) ) {
 
 				// What comes back from the table has been through JSON, so it is
 				// compared encoded rather than against what went in.
-				if ( $now - $entry['updated_at'] < $refresh
-					&& $entry['wp_user_id'] === $user_id
-					&& wp_json_encode( $entry['state'] ) === wp_json_encode( $state )
-				) {
+				$unchanged = $entry['wp_user_id'] === $user_id
+					&& wp_json_encode( $entry['state'] ) === wp_json_encode( $state );
+				if ( $unchanged && $now - $entry['updated_at'] < $refresh ) {
 					return $entries;
 				}
 
@@ -155,7 +165,19 @@ if ( ! class_exists( 'WP_Sync_Presence_API_Awareness_Backend' ) ) {
 			// The explicit timestamp turns off the Presence API's own write
 			// skip, which runs as long as the caller's whole window and so
 			// would let a live client reach the edge of it unwritten.
-			if ( wp_set_presence( $room, self::CLIENT_PREFIX . $client_id, $state, $user_id, gmdate( 'Y-m-d H:i:s', $now ) ) ) {
+			$date_gmt = gmdate( 'Y-m-d H:i:s', $now );
+			$written  = self::takes_args()
+				? wp_set_presence(
+					$room,
+					self::CLIENT_PREFIX . $client_id,
+					$state,
+					array(
+						'user_id'  => $user_id,
+						'date_gmt' => $date_gmt,
+					)
+				)
+				: wp_set_presence( $room, self::CLIENT_PREFIX . $client_id, $state, $user_id, $date_gmt );
+			if ( $written && ! $unchanged ) {
 				self::changed( $room );
 			}
 
@@ -199,6 +221,19 @@ if ( ! class_exists( 'WP_Sync_Presence_API_Awareness_Backend' ) ) {
 		private static function changed( string $room ): void {
 			/** This action is documented in includes/storage/class-wp-sync-table-storage.php */
 			do_action( 'gutenberg_sync_engines_room_changed', $room );
+		}
+
+		/**
+		 * Whether the Presence API takes its optional arguments as an `$args` array, as it does from 0.17.0.
+		 *
+		 * Older versions read an array there as a user ID, so they keep the positional form.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return bool
+		 */
+		private static function takes_args(): bool {
+			return defined( 'WP_PRESENCE_VERSION' ) && version_compare( WP_PRESENCE_VERSION, '0.17.0', '>=' );
 		}
 	}
 }
