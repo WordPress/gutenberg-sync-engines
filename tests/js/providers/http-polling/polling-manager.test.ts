@@ -395,7 +395,9 @@ describe( 'polling-manager', () => {
 				1: { collaboratorInfo: { id: 100 } },
 				2: { collaboratorInfo: { id: 100 } },
 				3: { collaboratorInfo: { id: 100 } },
-				4: { collaboratorInfo: { id: 200 } },
+				4: { collaboratorInfo: { id: 100 } },
+				5: { collaboratorInfo: { id: 100 } },
+				6: { collaboratorInfo: { id: 200 } },
 			};
 
 			mockPostSyncUpdate.mockResolvedValue( {
@@ -404,7 +406,14 @@ describe( 'polling-manager', () => {
 						room: 'test-room',
 						end_cursor: 1,
 						awareness,
-						awareness_users: { 1: 100, 2: 100, 3: 100, 4: 200 },
+						awareness_users: {
+							1: 100,
+							2: 100,
+							3: 100,
+							4: 100,
+							5: 100,
+							6: 200,
+						},
 						updates: [],
 					},
 				],
@@ -437,6 +446,8 @@ describe( 'polling-manager', () => {
 				3: { collaboratorInfo: { id: 200 } },
 				4: { collaboratorInfo: { id: 300 } },
 				5: { collaboratorInfo: { id: 400 } },
+				6: { collaboratorInfo: { id: 500 } },
+				7: { collaboratorInfo: { id: 600 } },
 			};
 
 			mockPostSyncUpdate.mockResolvedValue( {
@@ -451,6 +462,8 @@ describe( 'polling-manager', () => {
 							3: 200,
 							4: 300,
 							5: 400,
+							6: 500,
+							7: 600,
 						},
 						updates: [],
 					},
