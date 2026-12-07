@@ -11,8 +11,7 @@ import type {
 export type { AwarenessState, LocalAwarenessState };
 
 /**
- * Well-known update types on the wire (originally defined by the retired
- * yjs-relay engine; yjs-server still speaks `update`):
+ * Well-known update types on the wire (defined by retired Yjs engines):
  * - sync_step1: State vector announcement
  * - sync_step2: Acknowledgment, missing updates response
  * - update: Regular document update (persisted until save)

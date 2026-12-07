@@ -770,8 +770,8 @@ if ( ! class_exists( 'Gutenberg_Sync_Engines_Advisory_Presence' ) ) {
 
 				/**
 				 * Fires after a per-post room was reset because nobody was in
-				 * it. Engines that keep state outside the room's rows (de-rtc's
-				 * canonical options row) forget it here.
+				 * it. Engines that keep state outside the room's rows forget
+				 * it here.
 				 *
 				 * @since 0.0.1
 				 *

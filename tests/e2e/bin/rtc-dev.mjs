@@ -41,9 +41,8 @@
  * still prints.)
  *
  * The serverless peer-relay test WebSocket provider this script used to
- * manage is only useful to client-merging engines; since the yjs-relay
- * engine was removed, both remaining engines are server-authoritative and
- * the relay demonstrates nothing. The e2e websocket suite manages that
+ * manage is only useful to client-merging engines; the intent-log engine
+ * is server-authoritative, so the relay demonstrates nothing. The e2e websocket suite manages that
  * fixture itself (tests/e2e/config/rtc-websocket-setup.ts); this script now
  * deactivates the fixture plugin in both modes so it never shadows the real
  * transport.

@@ -357,7 +357,7 @@ describe( 'polling-manager cadence', () => {
 		} );
 	} );
 
-	it( 'a codec that sends while alone (de-rtc) is exempt from the hold and polls on demand', async () => {
+	it( 'a codec that sends while alone is exempt from the hold and polls on demand', async () => {
 		mockPostSyncUpdate.mockResolvedValue( response( [ 1 ] ) );
 		const session = register( createMockSession( 1, true ) );
 		await jest.advanceTimersByTimeAsync( 0 );
@@ -630,7 +630,7 @@ describe( 'polling-manager cadence', () => {
 		mockCallbacks.engine.forEach( ( cb ) => cb( 'intent-log' ) );
 		await jest.advanceTimersByTimeAsync( 1000 );
 		expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
-		mockCallbacks.engine.forEach( ( cb ) => cb( 'yjs-server' ) );
+		mockCallbacks.engine.forEach( ( cb ) => cb( 'other-engine' ) );
 		await jest.advanceTimersByTimeAsync( 0 );
 		expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
 	} );
@@ -943,7 +943,7 @@ describe( 'polling-manager cadence', () => {
 
 	it( 'SSE: a send answered after the loop stopped is settled by one receive', async () => {
 		/*
-		 * A codec that sends while alone (de-rtc). Its send goes out
+		 * A codec that sends while alone. Its send goes out
 		 * beside the stream, marked receive:false, and its answer waits
 		 * for the stream to carry the cursor to the head the write saw.
 		 * If the loop stops meanwhile (a stream event shows the tab alone

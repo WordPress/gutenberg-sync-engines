@@ -2017,11 +2017,11 @@ describe( 'polling-manager', () => {
 	describe( 'engine mismatch handling', () => {
 		const engineMismatchError = ( room?: string ) => ( {
 			code: 'rest_sync_engine_mismatch',
-			message: `Sync engine mismatch for room ${ room }: the room requires engine yjs-server v1.`,
+			message: `Sync engine mismatch for room ${ room }: the room requires engine other-engine v1.`,
 			data: {
 				status: 409,
 				...( room ? { room } : {} ),
-				engine: 'yjs-server',
+				engine: 'other-engine',
 				engine_protocol: 1,
 			},
 		} );
@@ -2771,7 +2771,7 @@ describe( 'polling-manager', () => {
 		} );
 
 		it( "applies a send's answer at once when the stream is already at that head", async () => {
-			// A never-stored row (de-rtc's fetch answer) and the verdicts
+			// A never-stored row and the verdicts
 			// ride the answer; the head is where the tab already is.
 			streamHarness();
 			const snapshot = { data: 'snap', type: 'snapshot' };

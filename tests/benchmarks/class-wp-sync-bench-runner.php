@@ -24,11 +24,8 @@
  * stored row/byte growth. QUALITY is policy-correct and engine-matched:
  * a server-merging engine reports how every submitted edit settled —
  * merged (applied), preserved for review (escalated), or a benign void —
- * and asserts NO edit was lost. That inverts the old DE-RTC harness's
- * "silent-merge retention" score, which rewarded exactly the
- * last-write-wins behaviour this project rejects. An engine that merges on
- * the client (the retired yjs-relay did; the opaque fallback profile
- * models one) gives the server nothing to observe — quality is reported
+ * and asserts NO edit was lost. An engine that merges on the client
+ * (the opaque fallback profile models one) gives the server nothing to observe — quality is reported
  * honestly as unavailable, not faked.
  *
  * @package gutenberg

@@ -18,8 +18,7 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 // The real module drags ESM-only deps into Jest. The manager reads
 // attribute schemas for its block-default merge, and serializes and parses
 // blocks for conflict review and edits made before the first reply.
-// The stand-ins render blocks as opaque JSON
-// (name, attributes, children), the same trick the de-rtc suites use.
+// The stand-ins render blocks as opaque JSON (name, attributes, children).
 const mockParse = jest.fn( (): unknown[] | undefined => undefined );
 jest.mock( '@wordpress/blocks', () => {
 	const strip = ( block: any ): unknown => ( {

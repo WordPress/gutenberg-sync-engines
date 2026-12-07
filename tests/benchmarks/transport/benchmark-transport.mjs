@@ -33,7 +33,7 @@
  *               on (auto = whatever the site has, Redis when detectable;
  *               cache needs cache=redis, table needs cache=none). The
  *               report records the wait the streams actually got.
- *   engine=     intent-log | yjs-server | current (default: current)
+ *   engine=     intent-log | current (default: current)
  *   trials=     measured token round-trips (default 30)
  *   warmup=     unmeasured leading trials (default 3)
  *   idle=       seconds of idle-traffic measurement (default 30, 0 skips)
@@ -482,15 +482,6 @@ async function main() {
 							return false;
 						}
 						const url = decodeURIComponent( response.url() );
-						if ( settings.active.engine === 'de-rtc' ) {
-							return (
-								url.includes( '/autosaves' ) &&
-								response
-									.request()
-									.postData()
-									?.includes( 'benchrecoveryx' )
-							);
-						}
 						if ( ! url.includes( '/wp-sync/v1/updates' ) ) {
 							return false;
 						}
@@ -676,7 +667,9 @@ async function main() {
 		try {
 			restoreHostCache( hostCache );
 		} catch ( error ) {
-			console.warn( `WARNING: failed to restore the object cache: ${ error }` );
+			console.warn(
+				`WARNING: failed to restore the object cache: ${ error }`
+			);
 		}
 		const changedSettings =
 			settings &&

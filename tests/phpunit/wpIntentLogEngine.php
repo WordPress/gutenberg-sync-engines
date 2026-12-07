@@ -1085,7 +1085,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	public function test_room_lineage_fences_an_engine_flip_with_409() {
-		// Write under intent-log, then flip the site to yjs-server.
+		// Write under intent-log, then flip the site to another engine.
 		$this->poll(
 			array(
 				self::intent_update(
@@ -1103,16 +1103,22 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				),
 			)
 		);
-		update_option( 'wp_sync_engine', 'yjs-server' );
-
-		$response = $this->poll(
-			array(
-				array(
-					'type' => 'update',
-					'data' => base64_encode( 'yjs-bytes' ),
-				),
-			)
+		add_filter(
+			'wp_sync_engines',
+			static function ( array $engines, WP_Sync_Storage $storage ): array {
+				$engines[] = new Test_Opaque_Relay_Engine( $storage );
+				return $engines;
+			},
+			10,
+			2
 		);
+		update_option( 'wp_sync_engine', Test_Opaque_Relay_Engine::SLUG );
+		// Rebuild the routes so the sync server's engine registry sees it.
+		global $wp_rest_server;
+		$wp_rest_server = new Spy_REST_Server();
+		do_action( 'rest_api_init', $wp_rest_server );
+
+		$response = $this->poll();
 		$this->assertErrorResponse( 'rest_sync_engine_mismatch', $response, 409 );
 	}
 

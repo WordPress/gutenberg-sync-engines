@@ -18,9 +18,8 @@ if ( ! class_exists( 'WP_Sync_Post_Genesis_Props' ) ) {
 	 * post dirty) the moment a client joins. Reads only the post row and its
 	 * derived state, so racing initializers build identical documents.
 	 *
-	 * Extracted verbatim from the intent-log engine's genesis so yjs-server
-	 * and de-rtc genesis seed the identical property set — field parity
-	 * starts at the seed.
+	 * Extracted verbatim from the intent-log engine's genesis so any
+	 * field-syncing engine seeds the identical property set.
 	 *
 	 * @since 0.4.0
 	 */

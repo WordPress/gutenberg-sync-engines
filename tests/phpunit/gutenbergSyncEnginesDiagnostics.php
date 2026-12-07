@@ -424,9 +424,8 @@ class Tests_Collaboration_GutenbergSyncEnginesDiagnostics extends WP_UnitTestCas
 	}
 
 	public function test_tagged_autosave_route_is_logged() {
-		// De-rtc commits travel through the ordinary autosave endpoint, so
-		// a client that tags one (the host benchmark tags commit-shaped
-		// autosaves) opts it into the log; untagged autosaves stay out.
+		// A client that tags an autosave opts it into the log; untagged
+		// autosaves stay out.
 		$untagged = new WP_REST_Request( 'POST', '/wp/v2/posts/' . self::$post_id . '/autosaves' );
 		$this->simulate_dispatch( $untagged, array() );
 		$this->assertSame( array(), Gutenberg_Sync_Engines_Request_Log::fetch_rows() );

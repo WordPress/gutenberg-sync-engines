@@ -438,7 +438,7 @@ let syncRequestBodySizeLimit = MAX_SYNC_REQUEST_BODY_SIZE_IN_BYTES;
  *   30 s discovery window after load and after regaining focus), and the
  *   room queues are HELD — local edits wait in the
  *   browser until company arrives, a save (flush-before-save), or the
- *   tab going hidden. Codecs that declare `sendsWhileAlone` (de-rtc) are
+ *   tab going hidden. Codecs that declare `sendsWhileAlone` are
  *   exempt. Company (a heartbeat or poll answer, or an awareness map
  *   with more than one client) releases the queues and the cadence.
  * - Company, but some known peer is NOT reachable over the advisory
@@ -1917,8 +1917,7 @@ function handleRequestFailure(
  * work does not wait for the stream and does not close it: it goes out
  * on the updates request beside the stream, marked `rows_received_separately: true`.
  * The server stores the updates and answers with its verdicts, any
- * never-stored row an engine synthesizes for this client (de-rtc's
- * fetch answer), and the room's head cursor — but no stored rows, and
+ * never-stored row an engine synthesizes for this client, and the room's head cursor — but no stored rows, and
  * the answer moves no cursor. The stream stays the only path that
  * delivers stored rows, so nothing is delivered twice or skipped, and
  * the answer is held (see applyRoomResponse) until the stream has
@@ -2310,8 +2309,7 @@ function registerRoom( {
 	/*
 	 * A lone tab holds its queue until company arrives (released by a
 	 * heartbeat or poll answer, a save, or the tab going hidden). Codecs
-	 * that declare `sendsWhileAlone` (de-rtc: commits ride the autosave
-	 * lane, and its queued rows are advisories that must flow) are exempt.
+	 * that declare `sendsWhileAlone` are exempt.
 	 */
 	const holdWhileAlone = ! (
 		session as EngineSessionCodec & { sendsWhileAlone?: boolean }
