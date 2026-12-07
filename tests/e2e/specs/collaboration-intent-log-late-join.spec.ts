@@ -18,9 +18,8 @@ import { test, expect } from '../config/collaboration-fixtures';
  * opening a post, before the window's first sync response arrives, must
  * not be lost.
  *
- * The race is made deterministic the way the yjs-server late-join spec
- * (issue #57) does it: the reloading window's sync requests are held for a
- * few seconds, so the editor is mounted and the person can type before the
+ * The race is made deterministic by holding the reloading window's sync
+ * requests for a few seconds, so the editor is mounted and the person can type before the
  * room's document arrives.
  *
  * Before the fix the engine kept the typed tree only for an EMPTY post. On
