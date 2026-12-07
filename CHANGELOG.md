@@ -83,6 +83,15 @@ release, which the release script generates from the commit history.
   does), saves no longer store a Yjs copy of the post in post meta, and
   the editor treats autosaves as it does without collaboration.
 
+### Removed
+
+- The plugin runs the intent-log engine only. The DE-RTC and yjs-server
+  engines, their settings (the engine choice and the DE-RTC commit
+  cadence), their review routes, and the vendored y-php and
+  automerge-php libraries are gone. A site that had chosen one of them
+  falls back to intent-log. The three-engine comparison is kept at the
+  `three-engine-comparison` tag.
+
 ### Fixed
 
 - Intent-log: a change to protected markup by an author without the

@@ -47,7 +47,7 @@ The channel decides how often a tab polls:
    browser until someone else arrives, until a save (the edits go
    through the room first), or until the tab is hidden. A reload loses
    them, which is what the editor's own unsaved-changes warning says.
-   De-rtc keeps sending its commits anyway. The heartbeat's answer names the room's
+   The heartbeat's answer names the room's
    newest row, so a script or WP-CLI saving the post still wakes the
    tab.
 2. **When a peer cannot be reached, the tab polls on a timer**: the
@@ -156,8 +156,8 @@ a shared working copy. Engines that keep data elsewhere clear it on the
 
 Live cursors only work when every editor holds the same document and
 updates arrive before the other person moves on. Over polling every few
-seconds they always show a spot someone has left. Intent-log and
-de-rtc have no shared document to place them in at all. The "Awareness
+seconds they always show a spot someone has left. Intent-log has no
+shared document to place them in at all. The "Awareness
 interval" setting replaces cursors with block presence: once per
 interval each editor names the block its selection is in (`gseBlock`),
 sent only when it changes, and other editors see Gutenberg's block

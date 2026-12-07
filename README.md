@@ -1,21 +1,20 @@
 # Gutenberg sync engines
 
 An exploratory WordPress plugin for trying out **server-aware** real-time
-collaboration in Gutenberg. It provides three candidate sync **engines**
+collaboration in Gutenberg. It provides the intent-log sync **engine**
 (how the server merges edits from several people) and several
-**transports** (how updates move between the editor and WordPress). Each
-can be selected from a settings screen, so they can be compared on the
-same site under the same conditions.
+**transports** (how updates move between the editor and WordPress),
+selected from a settings screen.
 
-**This plugin is a decision tool, not a solution.** Real-time
-collaboration was removed from WordPress 7.0, and the concerns behind
-that decision call for a change in direction: collaboration should run
-through WordPress, with Core in control. The reasoning is explored in
+Real-time collaboration was removed from WordPress 7.0, and the concerns
+behind that decision call for a change in direction: collaboration
+should run through WordPress, with Core in control. The reasoning is
+explored in
 [Moving to a server-aware approach for collaboration](https://make.wordpress.org/core/2026/09/18/moving-to-a-server-aware-approach-for-collaboration/).
 
-This repository is where candidates are built, measured, and compared so
-that one can be chosen. The eventual goal is to package the preferred
-engine as a feature plugin for wider testing.
+intent-log was chosen after this repository built and measured three
+candidate engines side by side. That comparison is kept at the
+`three-engine-comparison` tag.
 
 ## Requirements
 
@@ -43,9 +42,7 @@ collaboration off and keeps the storage tables; deleting it drops them.
 
 ## What it provides
 
-### Engines
-
-#### intent-log
+### Engine: intent-log
 
 The editor sends short descriptions of what changed, such as "move this block". The server keeps an ordered log of these and works out how to combine edits that overlap. Genuine conflicts are set aside for someone to review, so no work is silently lost.
 
@@ -54,21 +51,6 @@ https://github.com/user-attachments/assets/3c05f1c4-27ec-4a28-ba75-ce256b20864a
 When two people edit at the same time, the server adjusts the later edit around the earlier one before adding it to the log, so both are adjusted for what each person meant:
 
 https://github.com/user-attachments/assets/3563cba8-0537-4aa1-8794-9c712439b3a4
-
-#### yjs-server
-
-A PHP implementation of Yjs. The server holds a shared document for each post in a format built to merge automatically (a CRDT), merges every update into it, keeps it small by itself, and can produce the post content from it.
-
-https://github.com/user-attachments/assets/d408357a-499e-446b-8d97-732d22c8b4a6
-
-#### de-rtc
-
-Distributed Editing: the server compares three versions of the post, the latest saved version, the editor's proposed version, and the version the editor started from, and combines the changes (a three-way merge). Sync happens on save or autosave, not on every change. Genuine conflicts are flagged for someone to review instead of silently merging.
-
-https://github.com/user-attachments/assets/deeb6012-d708-433c-9514-12b81fc870a1
-
-To choose one, and see what each gives up, read
-[docs/engine-comparison.md](docs/engine-comparison.md).
 
 ### Transports
 
@@ -119,12 +101,12 @@ The framework's own design notes are at
 bundled Gutenberg. Every page is indexed in
 [docs/README.md](docs/README.md).
 
-## Comparing the engines
+## Measuring the cost
 
-Moving merge work to the server has a cost, and the point of this
-repository is to measure it. `npm run bench` reports what the plugin
-adds to a server on your own hardware, and
-`npm run bench -- --suite=engines` prints the engine comparison. The
+Moving merge work to the server has a cost, and this repository
+measures it. `npm run bench` reports what the plugin adds to a server
+on your own hardware, and `npm run bench -- --suite=engines` runs the
+engine through its decision matrix. The
 benchmarks, the fuzzer, and the debugging tools are described in
 [tests/benchmarks/README.md](tests/benchmarks/README.md),
 [tests/fuzzer/README.md](tests/fuzzer/README.md), and

@@ -13,7 +13,7 @@ pluggable engines and transports.
 npm run fuzz
 ```
 
-That runs the default matrix — `{intent-log, yjs-server, de-rtc} ×
+That runs the default matrix — `intent-log ×
 {http-polling, sse, sse-daemon, websocket}` — with 5 seeds per combo,
 12 actions per seed, 2 collaborating browsers. It starts the TESTS wp-env
 (`.wp-env.tests.json`) if needed, flips the engine/transport per combo,
@@ -39,13 +39,12 @@ npm run fuzz:quick                               # post-change smoke: all engine
                                                  # over http-polling, 2 seeds,
                                                  # no faults/reloads
 npm run fuzz -- --seeds=20 --steps=15            # deeper sweep
-npm run fuzz -- --engines=yjs-server             # one engine, all transports
-npm run fuzz -- --transports=websocket           # all engines, one transport
+npm run fuzz -- --transports=websocket           # one transport
 npm run fuzz -- --users=3                        # adds a seeded late joiner
 npm run fuzz -- --no-faults --no-reload          # low-noise convergence-only
 npm run fuzz -- --combos=intent-log/http-polling \
     --seed-list=42 --trace=retain-on-failure     # replay one failing seed
-npm run fuzz -- --combos=yjs-server/http-polling \
+npm run fuzz -- --combos=intent-log/http-polling \
     --seed-list=8 --steps=14 --shrink            # bisect to minimal steps
 npm run fuzz -- --profile=undo --transports=http-polling \
     --seeds=10                                   # undo/redo-weighted campaign
@@ -153,8 +152,8 @@ few durable invariants instead of many brittle UI details.*
   long-running campaign is ever wanted, wrap `run.mjs` in a loop — it is
   resumable by construction (each invocation is self-contained).
 - The lower fuzz layers (CRDT model / sync state-machine / PHP randomized
-  tests). Their equivalents here would target the frozen intent-log core,
-  y-php, and the transport servers — worthwhile future work, but the
+  tests). Their equivalents here would target the frozen intent-log core
+  and the transport servers — worthwhile future work, but the
   engine × transport interaction bugs this harness hunts only exist in the
   full stack.
 
@@ -185,11 +184,6 @@ Conflict cards are resolved one at a time through a reachable button; card
 positions are read again after each choice.
 
 Run the runner's focused checks with `node --test tests/fuzzer/runner.test.mjs`.
-
-`cases/` keeps reproduction settings and filtered evidence for confirmed
-product failures. These are investigation records, not passing tests. See
-[`de-rtc-heading-duplication.json`](cases/de-rtc-heading-duplication.json)
-for a duplicate block reproduced without a participant leaving or rejoining.
 
 ## Choosing a campaign
 
@@ -241,15 +235,13 @@ Run the focused checks with `npm run test:js -- --runInBand collaboration-login`
   signature is guaranteed to match, not the exact schedule.
 - Documented engine capability gaps are excluded up front: the runner's
   `ENGINE_CAPABILITIES` map (run.mjs) disables actions an engine cannot
-  sync (currently none; all three engines sync titles) so lanes measure real
+  sync (currently none) so lanes measure real
   defects, not known limitations. Extend the map when an engine's
   documented capabilities change.
-- Before filing anything, check the known gaps in
-  `docs/engine-comparison.md` ("Known gaps and qualifications"). Two
-  examples: intent-log holds later keystrokes for review when they are
-  typed into a paragraph a peer is editing and this editor has not yet
-  received their change; yjs-server silently lets the later of two
-  field changes win. Finding these again validates the harness; it does not
+- Before filing anything, check the known gaps in `docs/wontfix.md`.
+  For example, intent-log holds later keystrokes for review when they
+  are typed into a paragraph a peer is editing and this editor has not
+  yet received their change. Finding these again validates the harness; it does not
   need a new report.
 
 ## Env knobs (spec level)
