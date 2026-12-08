@@ -153,7 +153,7 @@ jobs:
               marker,
               '### 🛝 WordPress Playground',
               '',
-              `Built from <a href="${commitUrl}"><samp>${fullSha.slice(0, 7)}</samp></a>, with the Presence API installed from WordPress.org.`,
+              `Built from <a href="${commitUrl}"><samp>${fullSha.slice(0, 7)}</samp></a>`,
               '',
               `[![Launch Real-Time Collaboration](${badge})](${process.env.PLAYGROUND_URL})`,
               '',
