@@ -3,7 +3,7 @@
  * new contributor usernames to the Contributors line in readme.txt.
  *
  * Usage: node sync-contributors.js <readme-path>
- * Env:   GH_TOKEN, GITHUB_REPOSITORY, PR_NUMBER, PROPS_SORT_LAST
+ * Env:   GH_TOKEN, GITHUB_REPOSITORY, PR_NUMBER
  */
 
 'use strict';
@@ -11,12 +11,7 @@
 const fs = require( 'fs' );
 const https = require( 'https' );
 
-const {
-	MARKER,
-	coAuthorSlugs,
-	maintainersFrom,
-	maintainersLast,
-} = require( './aggregate-props.js' );
+const { MARKER, coAuthorSlugs } = require( './aggregate-props.js' );
 
 const readmeFile = process.argv[ 2 ] || 'readme.txt';
 const prNumber = process.env.PR_NUMBER;
@@ -89,13 +84,9 @@ async function main() {
 		return;
 	}
 
-	const names = maintainersLast(
-		[ ...existing, ...toAdd ],
-		maintainersFrom( process.env.PROPS_SORT_LAST )
-	);
 	const updated = readme.replace(
 		/^Contributors: .+$/m,
-		`Contributors: ${ names.join( ', ' ) }`
+		`Contributors: ${ [ ...existing, ...toAdd ].join( ', ' ) }`
 	);
 
 	fs.writeFileSync( readmeFile, updated );
