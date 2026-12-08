@@ -1,9 +1,7 @@
 # Contributing to Real-Time Collaboration
 
-Thank you for your interest in contributing. This plugin is
-experimental: settings, filters and stored data can change or go away
-between versions. Setup and tests are covered in the
-[README](README.md#development).
+Thank you for your interest in contributing. Setup and tests are
+covered in the [README](README.md#development).
 
 ## Coding standards
 
