@@ -88,7 +88,7 @@ add_action(
 /**
  * Reads the current working copy or submits a batch of edits to the RTC route.
  *
- * @since n.e.x.t
+ * @since 0.1.0
  *
  * @param array $input Post, client ID and optional intents.
  * @return array|\WP_Error Working document, edit results or an error.

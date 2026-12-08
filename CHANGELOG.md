@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.1.0](https://github.com/WordPress/real-time-collaboration/compare/v0.0.3...v0.1.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* name the plugin real-time-collaboration to match this repository
+
+### Features
+
+* name the plugin real-time-collaboration to match this repository ([7307f8f](https://github.com/WordPress/real-time-collaboration/commit/7307f8f742d683bf5b73b0d1730cc7c96f27d30e))
+* open Playground in a post where two people are already editing ([#189](https://github.com/WordPress/real-time-collaboration/issues/189)) ([827bfa7](https://github.com/WordPress/real-time-collaboration/commit/827bfa7d88448fb2a178cf8998b2857d966ca145))
+
+
+### Bug Fixes
+
+* clear the Plugin Check errors in the plugin's own code ([#187](https://github.com/WordPress/real-time-collaboration/issues/187)) ([3353e01](https://github.com/WordPress/real-time-collaboration/commit/3353e01eb2e22abf2f0b7200e889e847133df416))
+* keep the version sync going when no n.e.x.t placeholder is left ([#188](https://github.com/WordPress/real-time-collaboration/issues/188)) ([d32d463](https://github.com/WordPress/real-time-collaboration/commit/d32d463a844afc99133938ac21c25247e16b1aae))
+* leave the changelog alone when stamping the release version ([#190](https://github.com/WordPress/real-time-collaboration/issues/190)) ([c284343](https://github.com/WordPress/real-time-collaboration/commit/c284343f320b05179f2ff4553ae4136446734764))
+
+
+### Documentation
+
+* add an MCP example for collaborative post editing ([#182](https://github.com/WordPress/real-time-collaboration/issues/182)) ([01733fe](https://github.com/WordPress/real-time-collaboration/commit/01733fe2489998e71d56639863be24daa9c439c4))
+* cut the parts of AGENTS.md that repeat other files ([#178](https://github.com/WordPress/real-time-collaboration/issues/178)) ([6631b44](https://github.com/WordPress/real-time-collaboration/commit/6631b44f680841018586e2b45c25a60aa2778dc2))
+* drop the experimental framing and the manual Presence API step ([#175](https://github.com/WordPress/real-time-collaboration/issues/175)) ([a656da0](https://github.com/WordPress/real-time-collaboration/commit/a656da036dd8f1b2965dece75abeaf17b1c0d26d))
+
+
+### Miscellaneous Chores
+
+* remove the Claude-only commands ([#176](https://github.com/WordPress/real-time-collaboration/issues/176)) ([6369092](https://github.com/WordPress/real-time-collaboration/commit/6369092e17f0d57ccfe46f88b405711eaed3707c))
+
+
+### Continuous Integration
+
+* add a CI badge that shows trunk's real result ([#184](https://github.com/WordPress/real-time-collaboration/issues/184)) ([20d9237](https://github.com/WordPress/real-time-collaboration/commit/20d9237d26de357a0249a84ec0b63dab7cf10170))
+* build a Playground preview for each pull request ([#181](https://github.com/WordPress/real-time-collaboration/issues/181)) ([8857e7e](https://github.com/WordPress/real-time-collaboration/commit/8857e7e931b788bdeeb64911018fdb5bb6667b28))
+* credit contributors with props-bot's Co-authored-by lines ([#180](https://github.com/WordPress/real-time-collaboration/issues/180)) ([9682f95](https://github.com/WordPress/real-time-collaboration/commit/9682f95c3090002c5ce9df9ab18b977ee4f6fccf))
+* drop the Presence API note from the Playground comment ([#185](https://github.com/WordPress/real-time-collaboration/issues/185)) ([8985f98](https://github.com/WordPress/real-time-collaboration/commit/8985f98b908aea603c1d5ce0989821d6e1b7bbb8))
+* keep the release version out of the milestone script ([#179](https://github.com/WordPress/real-time-collaboration/issues/179)) ([3c81c10](https://github.com/WordPress/real-time-collaboration/commit/3c81c104ccad36c503c5ffffc6e49207c3be154c))
+* list every commit type in the changelog ([#186](https://github.com/WordPress/real-time-collaboration/issues/186)) ([e269138](https://github.com/WordPress/real-time-collaboration/commit/e269138fcb38b17c26970e7e3ac47611abac0887))
+* list readme contributors in the order they first contributed ([#183](https://github.com/WordPress/real-time-collaboration/issues/183)) ([c89ed94](https://github.com/WordPress/real-time-collaboration/commit/c89ed94627763afbb2548f5842f6a5161d6a6bce))
+* release with release-please ([#174](https://github.com/WordPress/real-time-collaboration/issues/174)) ([493e600](https://github.com/WordPress/real-time-collaboration/commit/493e600caf952e534c2e55b89f6a5991acaf7f6a))
+
 ## 0.0.3 — December 2026
 
 ### Added
