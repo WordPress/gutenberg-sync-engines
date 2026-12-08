@@ -71,7 +71,8 @@ shared editing session.
   (Playwright specs, config, fixture plugins, launchers in `bin/`),
   `benchmarks/`, `debugging/`, `fuzzer/`, `tools/`; each of the last
   four has a README.
-- `bin/` — `build-plugin-zip.sh` and `release.mjs` (humans only).
+- `bin/` — `build-plugin-zip.sh` and `sync-versions.sh`, which the
+  release workflow runs.
 - `blueprint.json` / `blueprint.local.json` — Playground blueprints.
 - `examples/wpvip/` — the WPVIP host adapter for the PHP sync daemon.
 
@@ -403,11 +404,10 @@ before a big change. A durable lesson from an issue goes here.
 
 ## Commits / PRs
 
-- **`CHANGELOG.md` records significant changes only** (a new feature,
-  setting or extension point, or behavior that changes), under
-  **Unreleased**, as part of the change itself, one or two sentences
-  with the issue linked. Not bug fixes, tests, tooling, refactors or
-  docs; the release script lists every merged commit anyway.
+- **Title every pull request as a conventional commit** (`feat:`,
+  `fix:`, `docs:` and so on), since release-please writes
+  `CHANGELOG.md` from the squashed titles. Do not edit
+  `CHANGELOG.md` by hand.
 - **A change to a default, an option name, a filter, a transport slug,
   a REST route or a row type updates the settings screen's text
   (`includes/admin/class-wp-rtc-settings.php`) or
@@ -423,9 +423,8 @@ before a big change. A durable lesson from an issue goes here.
   follows the checkout's git config; do not turn it off.
 - Do **not** open PRs, push to shared branches, or take other
   outward-facing actions unless the user names that specific action.
-- **Releasing is human-only.** Never run `npm run release`, trigger a
-  release workflow, push a `release/*` branch, tag, or bump the version.
-  Use `@since n.e.x.t` in new code.
+- **Releasing is human-only.** Never merge a release-please pull
+  request, tag, or bump the version. Use `@since n.e.x.t` in new code.
 
 ## Issues and the loop
 

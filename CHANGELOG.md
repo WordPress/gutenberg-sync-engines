@@ -1,21 +1,5 @@
 # Changelog
 
-Significant changes to this plugin, newest first: new features, new
-settings or extension points, and behavior that is removed or works
-differently. Bug fixes, tests, developer tooling, refactors, and docs are
-not listed here as highlights. Add entries under **Unreleased** as part
-of the change itself; when a version ships they move under its heading,
-followed by the full list of pull requests merged since the previous
-release, which the release script generates from the commit history.
-
-## Unreleased
-
-### Changed
-
-- The plugin's slug and text domain are `real-time-collaboration`, to
-  match its repository. A site running it as `wp-real-time-collaboration`
-  needs it installed again.
-
 ## 0.0.3 — December 2026
 
 ### Added
