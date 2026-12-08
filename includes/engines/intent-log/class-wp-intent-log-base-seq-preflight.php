@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 	/**
 	 * Lets a writer that is not an editor tab (a server-side agent, a

@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 	/**
 	 * A per-room advisory lock built the way WordPress Core builds locks.

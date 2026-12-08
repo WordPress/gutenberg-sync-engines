@@ -6,6 +6,10 @@
  * @since 0.0.3
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 
 	/**

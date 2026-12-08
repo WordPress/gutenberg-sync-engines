@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! interface_exists( 'WP_RTC_Awareness_Backend' ) ) {
 	/**
 	 * A substitute store for who is in a room and what they are doing,

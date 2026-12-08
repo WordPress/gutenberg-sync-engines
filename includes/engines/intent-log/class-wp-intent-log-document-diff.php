@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 	/**
 	 * Compares the document a writer started from with the document it
