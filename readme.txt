@@ -1,5 +1,5 @@
 === Real-Time Collaboration ===
-Contributors: nickchomey, smithjw1, iamchitti, jaredrethman, czarate, alecgeatches, joefusco
+Contributors: alecgeatches, czarate, smithjw1, joefusco, jaredrethman, nickchomey, iamchitti
 Tags: collaboration, real-time, block editor, gutenberg
 Requires at least: 7.0
 Tested up to: 7.2
