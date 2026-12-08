@@ -1,5 +1,7 @@
 # Real-Time Collaboration
 
+[![CI](https://github.com/WordPress/real-time-collaboration/actions/workflows/ci.yml/badge.svg)](https://github.com/WordPress/real-time-collaboration/actions/workflows/ci.yml)
+
 A WordPress plugin for **server-aware** real-time collaboration in
 Gutenberg. It provides one sync **engine**, intent-log
 (how the server merges edits from several people), and two
