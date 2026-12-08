@@ -14,11 +14,10 @@ through WordPress, with Core in control. The reasoning is explored in
 
 ## Where this plugin came from
 
-This repository was `gutenberg-sync-engines`, which compared three sync
-engines. The plugin continues from commit
-`9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5` with intent-log alone, and
-the three-engine version is kept at the `three-engine-comparison` tag.
-The other engines and the server-sent events transports stayed behind.
+This repository was `gutenberg-sync-engines`, a comparison of three sync
+engines, kept at the `three-engine-comparison` tag. The plugin continues
+from commit `9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5` with intent-log
+alone and without the server-sent events transports.
 
 - **The two plugins cannot be active on one site at the same time.**
   They declare the same PHP functions, so activating the second one is

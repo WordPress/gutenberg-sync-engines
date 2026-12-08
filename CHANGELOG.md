@@ -12,10 +12,9 @@ release, which the release script generates from the commit history.
 
 ### Changed
 
-- The plugin's slug, folder, main file and text domain are
-  `real-time-collaboration`, matching its repository. A site running it
-  as `wp-real-time-collaboration` needs it installed again under the new
-  name.
+- The plugin's slug and text domain are `real-time-collaboration`, to
+  match its repository. A site running it as `wp-real-time-collaboration`
+  needs it installed again.
 
 ## 0.0.3 — December 2026
 
