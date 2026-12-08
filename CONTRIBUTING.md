@@ -49,6 +49,10 @@ Start the title with a [conventional commit](https://www.conventionalcommits.org
 type, such as `feat:`, `fix:` or `docs:`, because release-please writes
 the changelog from the squashed titles.
 
+Whoever merges pastes props-bot's `Co-authored-by` lines at the bottom
+of the squash commit message, which is what credits everyone on
+WordPress.org.
+
 ## Use of AI Tools
 
 You are free to use artificial intelligence (AI) tooling to contribute,

@@ -41,6 +41,13 @@ jobs:
           persist-credentials: false
           ref: ${{ matrix.pr.headBranchName }}
       - run: bash bin/sync-versions.sh
+      - name: Add new contributors to readme.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ matrix.pr.number }}
+          PROPS_SORT_LAST: ${{ vars.PROPS_SORT_LAST }}
+        run: node .github/scripts/sync-contributors.js readme.txt
       # Pushed with RELEASE_PLEASE_TOKEN, since a push under GITHUB_TOKEN starts no CI and the release PR's required checks would never report.
       - name: Commit synced versions back to the release PR
         env:
@@ -67,6 +74,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROPS_SORT_LAST: ${{ vars.PROPS_SORT_LAST }}
         with:
           script: |
             const run = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/aggregate-props.js`);
