@@ -90,8 +90,10 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
-      - name: Drop bots and raw emails, and sync the WP.org link label
+      - name: Drop bots and raw emails, sort maintainers last, and sync the WP.org link label
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROPS_SORT_LAST: ${{ vars.PROPS_SORT_LAST }}
         with:
           script: |
             const run = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/clean-props-comment.js`);

@@ -1,5 +1,7 @@
 'use strict';
 
+const { maintainersFrom, maintainersLast } = require( './aggregate-props.js' );
+
 const LINK_LABEL = 'Needs WP.org Link';
 const MERGE_HEADING = "If you're merging code through a pull request on GitHub";
 const ACCOUNTS = /^(The following contributors have not linked their GitHub and WordPress\.org accounts: )(.+?)\.[ \t]*$/m;
@@ -47,7 +49,14 @@ async function realPeople( github, core, list ) {
 	return people;
 }
 
-function cleanBody( body, people ) {
+function cleanBody( body, people, maintainers = [] ) {
+	body = body.replace(
+		/(?:^Co-authored-by: .+$\n?)+/m,
+		( block ) => {
+			const lines = block.trimEnd().split( '\n' );
+			return maintainersLast( lines, maintainers ).join( '\n' ) + ( block.endsWith( '\n' ) ? '\n' : '' );
+		}
+	);
 	if ( people.length === 0 ) {
 		body = body.replace( SECTION, '' ).replace( UNLINKED_LINE, '' );
 	} else {
@@ -64,7 +73,7 @@ function cleanBody( body, people ) {
 	return body.replace( PRIVATE_EMAIL, '[redacted]' );
 }
 
-async function run( { github, context, core } ) {
+async function run( { github, context, core, env = process.env } ) {
 	const { owner, repo } = context.repo;
 	const issue_number = context.issue.number;
 
@@ -85,7 +94,11 @@ async function run( { github, context, core } ) {
 
 	const listed = comment.body.match( UNLINKED_LINE )?.[ 1 ] ?? '';
 	const people = await realPeople( github, core, listed );
-	const body = cleanBody( comment.body, people );
+	const body = cleanBody(
+		comment.body,
+		people,
+		maintainersFrom( env.PROPS_SORT_LAST )
+	);
 
 	if ( body !== comment.body ) {
 		await github.rest.issues.updateComment( {

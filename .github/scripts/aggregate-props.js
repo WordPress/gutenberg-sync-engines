@@ -35,6 +35,12 @@ function parseCoAuthors( body ) {
 	);
 }
 
+function coAuthorSlugs( body ) {
+	return [ ...body.matchAll( /<([^@>]+)@git\.wordpress\.org>/g ) ].map(
+		( m ) => m[ 1 ]
+	);
+}
+
 // A pull request whose only contributor is unlinked gets no Co-authored-by line, and those are the ones the recovery below exists for.
 function isPropsBotComment( comment ) {
 	return (
@@ -89,6 +95,31 @@ async function resolveWPOrgLogins( logins, { userAgent, fetchImpl = fetch } ) {
 		);
 }
 
+// PROPS_SORT_LAST lists the maintainers' WordPress.org usernames in order, comma-separated.
+function maintainersFrom( value = '' ) {
+	return value
+		.split( ',' )
+		.map( ( n ) => n.trim().toLowerCase() )
+		.filter( Boolean );
+}
+
+function slugOf( line ) {
+	return ( line.match( /<([^@>]+)@git\.wordpress\.org>/ )?.[ 1 ] ?? line )
+		.trim()
+		.toLowerCase();
+}
+
+// Keeps everyone else in their order and moves the maintainers to the end, in PROPS_SORT_LAST's order.
+function maintainersLast( items, maintainers ) {
+	const rank = new Map( maintainers.map( ( m, i ) => [ m, i ] ) );
+	return [
+		...items.filter( ( item ) => ! rank.has( slugOf( item ) ) ),
+		...items
+			.filter( ( item ) => rank.has( slugOf( item ) ) )
+			.sort( ( a, b ) => rank.get( slugOf( a ) ) - rank.get( slugOf( b ) ) ),
+	];
+}
+
 // Keeps the first line for each email, since the email is what WordPress.org credits.
 function dedupeCoAuthors( lines ) {
 	const seen = new Set();
@@ -118,6 +149,7 @@ async function run( {
 	github,
 	context,
 	core,
+	env = process.env,
 	fetchImpl = fetch,
 } ) {
 	const { owner, repo } = context.repo;
@@ -217,7 +249,10 @@ async function run( {
 		);
 	}
 
-	const lines = dedupeCoAuthors( [ ...propped, ...recovered ] );
+	const lines = maintainersLast(
+		dedupeCoAuthors( [ ...propped, ...recovered ] ),
+		maintainersFrom( env.PROPS_SORT_LAST )
+	);
 
 	if ( lines.length === 0 ) {
 		core.info(
@@ -255,9 +290,12 @@ async function run( {
 module.exports = run;
 module.exports.findCutoff = findCutoff;
 module.exports.parseCoAuthors = parseCoAuthors;
+module.exports.coAuthorSlugs = coAuthorSlugs;
 module.exports.parseUnlinkedLogins = parseUnlinkedLogins;
 module.exports.isPropsBotComment = isPropsBotComment;
 module.exports.resolveWPOrgLogins = resolveWPOrgLogins;
 module.exports.dedupeCoAuthors = dedupeCoAuthors;
+module.exports.maintainersFrom = maintainersFrom;
+module.exports.maintainersLast = maintainersLast;
 module.exports.buildComment = buildComment;
 module.exports.MARKER = MARKER;
