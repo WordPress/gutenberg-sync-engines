@@ -642,7 +642,7 @@ async function listPluginCopies( rest ) {
 	}
 	return data
 		.filter( ( row ) =>
-			String( row.plugin ?? '' ).endsWith( '/wp-real-time-collaboration' )
+			String( row.plugin ?? '' ).endsWith( '/real-time-collaboration' )
 		)
 		.map( ( row ) => ( { plugin: row.plugin, status: row.status } ) );
 }
@@ -1606,18 +1606,18 @@ async function main() {
 				copies.find(
 					( copy ) =>
 						! copy.plugin.startsWith(
-							'wp-real-time-collaboration/'
+							'real-time-collaboration/'
 						)
 				) ?? copies[ 0 ];
 			console.log(
-				`no active wp-real-time-collaboration copy — activating ${ preferred.plugin }…`
+				`no active real-time-collaboration copy — activating ${ preferred.plugin }…`
 			);
 			await setPluginStatus( rest, preferred.plugin, 'active' );
 			activeCopies = [ { ...preferred, status: 'active' } ];
 		}
 		if ( ! activeCopies.length ) {
 			throw new Error(
-				`no wp-real-time-collaboration plugin on ${ BASE } — install and activate it, then rerun`
+				`no real-time-collaboration plugin on ${ BASE } — install and activate it, then rerun`
 			);
 		}
 

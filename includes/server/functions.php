@@ -203,8 +203,8 @@ if ( ! function_exists( 'wp_rtc_register_storage_post_type' ) ) {
 			WP_RTC_Post_Meta_Storage::POST_TYPE,
 			array(
 				'labels'             => array(
-					'name'          => __( 'Sync Updates', 'wp-real-time-collaboration' ),
-					'singular_name' => __( 'Sync Update', 'wp-real-time-collaboration' ),
+					'name'          => __( 'Sync Updates', 'real-time-collaboration' ),
+					'singular_name' => __( 'Sync Update', 'real-time-collaboration' ),
 				),
 				'public'             => false,
 				'hierarchical'       => false,

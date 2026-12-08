@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds wp-real-time-collaboration.zip: a self-contained, ready-to-install
+# Builds real-time-collaboration.zip: a self-contained, ready-to-install
 # WordPress plugin. The zip bundles the pinned Gutenberg plugin (built from
 # the gutenberg/ folder) so the collaborative-editing framework is present
 # on any WordPress installation — the plugin entry loads the bundled copy
@@ -23,12 +23,12 @@ fi
 echo "Building the plugin bundle..."
 npm run build
 
-DIST=dist/wp-real-time-collaboration
-rm -rf dist wp-real-time-collaboration.zip
+DIST=dist/real-time-collaboration
+rm -rf dist real-time-collaboration.zip
 mkdir -p "$DIST"
 
 echo "Staging plugin files..."
-cp wp-real-time-collaboration.php uninstall.php README.md CHANGELOG.md LICENSE "$DIST/"
+cp real-time-collaboration.php uninstall.php README.md CHANGELOG.md LICENSE "$DIST/"
 rsync -a build/ "$DIST/build/"
 # Server PHP. Dev-only artifacts (composer vendor dirs, node_modules)
 # are excluded.
@@ -52,8 +52,8 @@ mkdir -p "$DIST/gutenberg/packages/icons/src/library"
 cp gutenberg/packages/icons/src/manifest.php "$DIST/gutenberg/packages/icons/src/"
 cp gutenberg/packages/icons/src/library/*.svg "$DIST/gutenberg/packages/icons/src/library/"
 
-echo "Creating wp-real-time-collaboration.zip..."
-( cd dist && zip -rq ../wp-real-time-collaboration.zip wp-real-time-collaboration )
+echo "Creating real-time-collaboration.zip..."
+( cd dist && zip -rq ../real-time-collaboration.zip real-time-collaboration )
 rm -rf dist
 
-du -h wp-real-time-collaboration.zip
+du -h real-time-collaboration.zip

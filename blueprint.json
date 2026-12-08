@@ -17,8 +17,8 @@
       "step": "installPlugin",
       "pluginData": {
         "resource": "url",
-        "url": "https://github.com/Automattic/wp-real-time-collaboration/releases/latest/download/wp-real-time-collaboration.zip",
-        "caption": "Downloading WP Real-Time Collaboration (latest release, bundles Gutenberg)"
+        "url": "https://github.com/WordPress/real-time-collaboration/releases/latest/download/real-time-collaboration.zip",
+        "caption": "Downloading Real-Time Collaboration (latest release, bundles Gutenberg)"
       },
       "options": {
         "activate": true

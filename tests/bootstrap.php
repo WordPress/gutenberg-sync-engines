@@ -42,7 +42,7 @@ tests_add_filter(
 			require $gutenberg;
 		}
 
-		require dirname( __DIR__ ) . '/wp-real-time-collaboration.php';
+		require dirname( __DIR__ ) . '/real-time-collaboration.php';
 	}
 );
 

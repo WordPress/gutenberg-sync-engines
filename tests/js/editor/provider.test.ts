@@ -84,7 +84,7 @@ jest.mock( '@wordpress/blocks', () => {
 } );
 
 const FILTER = 'sync.providers';
-const NAMESPACE = 'wp-real-time-collaboration/provider-test';
+const NAMESPACE = 'real-time-collaboration/provider-test';
 
 /** The server every tab of the current test connects to. */
 let wire: WireServer;

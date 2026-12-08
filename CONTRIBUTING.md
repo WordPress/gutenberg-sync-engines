@@ -1,4 +1,4 @@
-# Contributing to WP Real-Time Collaboration
+# Contributing to Real-Time Collaboration
 
 Thank you for your interest in contributing. This plugin is
 experimental: settings, filters and stored data can change or go away

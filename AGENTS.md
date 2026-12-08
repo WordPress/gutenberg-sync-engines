@@ -25,7 +25,7 @@ shared editing session.
 
 ## Repo layout
 
-- `wp-real-time-collaboration.php` — plugin entry.
+- `real-time-collaboration.php` — plugin entry.
 - `includes/` — server PHP: `server/` (what Gutenberg used to provide:
   the engine and transport contracts and registries, room names and
   permissions, routes, the settings printed for the browser, the on/off
@@ -169,7 +169,7 @@ Test traps:
   daemon suite started next fails with `Error: 'collaboration' is not a
   registered wp command.` Reactivate both first (this plugin requires
   the Presence API, so activating it alone fails):
-  `npx @wordpress/env --config .wp-env.tests.json run cli wp plugin activate presence-api wp-real-time-collaboration`.
+  `npx @wordpress/env --config .wp-env.tests.json run cli wp plugin activate presence-api real-time-collaboration`.
 - `test:php` and `test:e2e` need the running TESTS env with the Gutenberg copy
   built, and e2e needs `npx playwright install chromium` once. If the
   tests site is not on `:8889`, pass `WP_BASE_URL`. If ANOTHER
@@ -382,10 +382,10 @@ before a big change. A durable lesson from an issue goes here.
   which Gutenberg prints (false in the site editor).
 - The built Gutenberg copy's JS lands at `gutenberg/build/scripts/<pkg>/`.
 - A checkout in a folder with any name other than
-  `wp-real-time-collaboration` (a git worktree, for example) is mounted
+  `real-time-collaboration` (a git worktree, for example) is mounted
   twice: `.wp-env.json` lists `.` in `plugins`, which mounts it under
   the folder's name, AND maps `.` to
-  `wp-content/plugins/wp-real-time-collaboration`. A checkout whose
+  `wp-content/plugins/real-time-collaboration`. A checkout whose
   folder has that name is mounted once. Activating both copies is a
   fatal `Cannot redeclare wp_rtc_bootstrap()`. Keep the
   DIRECTORY-NAME copy active: `wp-env start` re-activates it on every

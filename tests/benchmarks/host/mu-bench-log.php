@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name: WP Real-Time Collaboration benchmark measurement (mu)
+ * Plugin Name: Real-Time Collaboration benchmark measurement (mu)
  * Description: Whole-request server measurement for the host benchmark, following the community RTC performance harness's MU-plugin model. Measures ANY request tagged with X-RTC-Test — page loads, admin-ajax, REST — from mu-plugin load to shutdown, and works with the wp-rtc plugin DEACTIVATED, which is what gives the benchmark's baseline phase real server-side CPU, memory, and worker numbers. Untagged requests pay one $_SERVER read. This repo's wp-env configs map this file into mu-plugins; on another site, copy it there yourself (it needs a plugin copy installed as "wp-rtc" to load the log class from).
  * Version: 0.0.0
- * Author: WP Real-Time Collaboration benchmarks
+ * Author: Real-Time Collaboration benchmarks
  * License: GPL-2.0-or-later
  *
  * @package WPRealTimeCollaboration
@@ -31,7 +31,7 @@ if ( '1' !== ( $_SERVER['HTTP_X_RTC_TEST'] ?? '' ) && '1' !== ( $_GET['_rtctest'
 // The log class lives in the plugin directory, which is mounted whether or
 // not the plugin is ACTIVE — that is the point: the baseline phase runs
 // with it deactivated.
-$wp_rtc_request_log = WP_PLUGIN_DIR . '/wp-real-time-collaboration/includes/diagnostics/class-wp-rtc-request-log.php';
+$wp_rtc_request_log = WP_PLUGIN_DIR . '/real-time-collaboration/includes/diagnostics/class-wp-rtc-request-log.php';
 if ( ! file_exists( $wp_rtc_request_log ) ) {
 	return;
 }
