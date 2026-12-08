@@ -192,6 +192,10 @@ The plugin's core (`src/engines/intent-log/`) is plain JavaScript that
 runs under Node, so a Node writer can use it for the copy and for the
 one-group-at-a-time rule.
 
+The [MCP example](../examples/block-edit-abilities/README.md) shows how a
+client can read the working copy and send one edit to a nested paragraph
+while someone has the page open.
+
 **Presence.** A writer shows itself to the people in the room by
 sending a presence state (`awareness`) to `POST /wp-rtc/v1/updates`, of
 the same shape a tab sends and with no updates if it has none. People
