@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1](https://github.com/WordPress/real-time-collaboration/compare/v0.1.0...v0.1.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* let release-please count from the 0.1.0 release ([#194](https://github.com/WordPress/real-time-collaboration/issues/194)) ([7857f6d](https://github.com/WordPress/real-time-collaboration/commit/7857f6ddeaa52399177997ec3d15ada6e00d009d))
+
+
+### Documentation
+
+* add an accessibility page ([#192](https://github.com/WordPress/real-time-collaboration/issues/192)) ([dfe3bb0](https://github.com/WordPress/real-time-collaboration/commit/dfe3bb0a12d6242a4ad784c4872a4664bfcaacfb))
+
 ## [0.1.0](https://github.com/WordPress/real-time-collaboration/compare/v0.0.3...v0.1.0) (2026-12-08)
 
 
