@@ -9,6 +9,7 @@
     "npm": ">=11.16.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@jest/globals": "^29.7.0",
     "@playwright/test": "^1.62.1",
     "@wordpress/api-fetch": "^7.51.0",

@@ -7,6 +7,7 @@
 /**
  * External dependencies
  */
+import AxeBuilder from '@axe-core/playwright';
 import type { FrameLocator, Locator, Page } from '@playwright/test';
 
 /**
@@ -129,4 +130,31 @@ export async function decideConflictCards(
 		decided++;
 	}
 	return decided;
+}
+
+/**
+ * Runs axe-core's WCAG 2.2 A and AA rules on part of a window.
+ *
+ * @param page     The window.
+ * @param selector The part to scan, as an array to reach into a frame.
+ */
+export async function accessibilityErrors(
+	page: Page,
+	selector: string | string[]
+): Promise< string[] > {
+	const { violations } = await new AxeBuilder( { page } )
+		.include( selector )
+		// Gutenberg's own rich text, https://github.com/WordPress/gutenberg/issues/42158.
+		.exclude( '[role="dialog"] .block-editor-rich-text__editable' )
+		.withTags( [ 'wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa' ] )
+		.analyze();
+
+	return violations.flatMap( ( violation ) =>
+		violation.nodes.map(
+			( node ) =>
+				`${ violation.id }: ${ violation.help } at ${ node.target.join(
+					' '
+				) }`
+		)
+	);
 }
