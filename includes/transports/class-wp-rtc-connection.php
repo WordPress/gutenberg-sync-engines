@@ -6,6 +6,10 @@
  * @since 0.0.3
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 
 	/**
@@ -156,6 +160,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 				return false;
 			}
 
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- A socket, not a file.
 			$data = fread( $this->stream, 65536 );
 
 			if ( false === $data ) {
@@ -334,7 +339,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 
 			// Intentional silencing: a peer disconnect mid-write raises a
 			// warning; the false return value is handled below.
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- A socket, not a file.
 			$written = @fwrite( $this->stream, $this->write_buffer );
 
 			if ( false === $written ) {
@@ -363,7 +368,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 			$this->is_open      = false;
 
 			if ( is_resource( $this->stream ) ) {
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- A socket, not a file.
 				@fclose( $this->stream );
 			}
 		}

@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Capture_CLI_Command' ) && defined( 'WP_CLI' ) && WP_CLI ) {
 
 	/**

@@ -8,7 +8,7 @@ covered in the [README](README.md#development).
 All code must follow the
 [WordPress Coding Standards and best practices](https://developer.wordpress.org/coding-standards/).
 
-- **WordPress**: The minimum required version is 7.0.
+- **WordPress**: The minimum required version is 7.1.
 - **PHP**: The minimum required version is 7.4.
 
 ## Guidelines

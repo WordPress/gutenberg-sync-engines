@@ -5,6 +5,10 @@
  * @package gutenberg
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Server_CLI_Command' ) && defined( 'WP_CLI' ) && WP_CLI ) {
 
 	/**

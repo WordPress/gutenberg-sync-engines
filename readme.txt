@@ -1,7 +1,7 @@
 === Real-Time Collaboration ===
 Contributors: alecgeatches, czarate, smithjw1, joefusco, jaredrethman, nickchomey, iamchitti
 Tags: collaboration, real-time, block editor, gutenberg
-Requires at least: 7.0
+Requires at least: 7.1
 Tested up to: 7.2
 Stable tag: 0.0.3
 Requires PHP: 7.4

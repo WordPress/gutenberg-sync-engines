@@ -21,7 +21,7 @@ alone and without the server-sent events transports.
 
 ## Requirements
 
-WordPress 7.0 and the
+WordPress 7.1 and the
 [Presence API](https://wordpress.org/plugins/presence-api/) plugin, which
 the plugins screen offers to install with one click.
 
