@@ -37,9 +37,40 @@ export interface EngineDocument {
 	propVersions?: Record< string, number >;
 }
 
+/**
+ * One step of a text edit, over one field's text (see text-ops.js): keep
+ * N units, insert a string, or delete N units. Positions count UTF-16
+ * units.
+ */
+export type TextOp = { retain: number } | { insert: string } | { delete: number };
+
+/**
+ * The mark a tab puts on an edit it has not sent yet, when the edit
+ * clashes with a row the tab already received. The server will never see
+ * that clash, because the edit is sent with a position after that row. So
+ * the tab decides it and says so: the server stores the edit as a review
+ * item and does not combine it.
+ */
+export interface SetAsideMark {
+	/** Why (one of ESCALATION_REASONS). */
+	reason: string;
+	/** Log index of the row the edit clashed with. */
+	atSeq: number;
+}
+
 export interface IntentEnvelope {
-	/** Server-generated ranges of one edit; never accepted from a client. */
+	/**
+	 * The parts of one edit that a split divided, one per block and field;
+	 * never accepted from a client.
+	 */
 	textSlices?: Record< string, unknown >[];
+	/** See SetAsideMark. Only on an edit a tab sends. */
+	setAside?: SetAsideMark;
+	/**
+	 * Only on a merge row while it is being combined, never stored: the
+	 * length of the absorbed block's field (see pinMerge in rebase.js).
+	 */
+	absorbedLength?: number;
 	/**
 	 * On an accepted row the server's transform moved: the payload as the
 	 * author sent it (never accepted from a client). Absent when the row
@@ -59,11 +90,65 @@ export interface IntentDisposition {
 	reason?: string;
 }
 
+/**
+ * One of the author's own edits that is not in the document: the fields
+ * it changed and the blocks it created exist only in the author's view.
+ */
+export interface Phantom {
+	intentId: string;
+	/** Frame keys the edit wrote (see frameWriteTargets). */
+	writes: string[];
+	/** Blocks the edit created. */
+	created: string[];
+	/** Log index of the row that settled it. */
+	atSeq: number;
+}
+
+/** A row after a batch's position, as it looks after the batch's edits. */
+export interface MovedRow {
+	/** The row's log index. */
+	seq: number;
+	/** The row, moved. Null when nothing is left of it. */
+	intent: IntentEnvelope | null;
+}
+
+/**
+ * Something the editor has not shown yet, as it applies on top of what
+ * the editor shows: another person's row, or one of this tab's own edits
+ * that did not come from the editor.
+ */
+export interface UnshownEntry {
+	/** A row's log index. Null for one of the tab's own edits. */
+	seq: number | null;
+	intent: IntentEnvelope | null;
+}
+
+/** The group of edits a tab has sent and has no full answer for. */
+export interface SentGroup {
+	/** Every edit of the group, as sent. */
+	members: IntentEnvelope[];
+	/** Ids of the members with no answer yet. */
+	pending: Set< string >;
+	/** The forecast: what the server will decide for each member. */
+	rows: PlanRow[];
+	/**
+	 * Whether an answer has arrived. The server had decided the whole
+	 * group by then, so the forecast no longer changes.
+	 */
+	frozen: boolean;
+}
+
 export interface ClientReplica extends LogReplica {
 	actorId: string;
 	cursor: number;
 	online: boolean;
+	/**
+	 * Every edit the server has not answered, oldest first: the pending
+	 * members of the sent group, then the edits not yet sent.
+	 */
 	outbox: IntentEnvelope[];
+	/** The group that was sent and is not fully answered, or null. */
+	sent: SentGroup | null;
 	nextIntent: number;
 	/**
 	 * Lowest seq the log must stay sliceable from beyond what the outbox
@@ -71,10 +156,19 @@ export interface ClientReplica extends LogReplica {
 	 */
 	retainFrom: number | null;
 	/**
-	 * This actor's set-aside intents with the log index that settled each,
-	 * the seed every replan starts from (see seedFrameState).
+	 * The log position of the document the editor shows. Equal to the
+	 * cursor when the editor is caught up.
 	 */
-	parked: Array< { intent: IntentEnvelope; atSeq: number } >;
+	shownSeq: number;
+	/** What the editor has not shown yet (see UnshownEntry). */
+	unshown: UnshownEntry[];
+	/** The tab's own edits that are not in the document (see Phantom). */
+	phantoms: Phantom[];
+	/**
+	 * Edits that came to nothing before they were sent, with the reason.
+	 * The owner takes them and tells whoever waits for an answer.
+	 */
+	dropped: Array< { intent: IntentEnvelope; reason: string } >;
 	baseDoc: EngineDocument;
 	doc: EngineDocument;
 	predictions: Map< string, IntentDisposition >;
@@ -85,7 +179,7 @@ export interface IntentProposal {
 	intent: IntentEnvelope;
 	actorId: string;
 	reason: string;
-	/** Log index of the entry that settled it (see frameEscalation). */
+	/** Log index of the row that settled it. */
 	atSeq: number;
 }
 
@@ -163,6 +257,8 @@ export interface StructurePayload {
 	survivorId: string;
 	/** Merge absorbed block. */
 	absorbedId: string;
+	/** Length of the survivor's field before the merge. */
+	joinOffset: number;
 	/** Transform target type. */
 	newBlockType: string;
 }
@@ -173,14 +269,14 @@ export interface TextPayload {
 	syncId: string;
 	/** Field name. */
 	field: string;
-	/** Insert/split position. */
+	/** Split position. */
 	offset: number;
-	/** Range start (delete/format/replace). */
+	/** The steps of a text edit (edit_text). */
+	ops: TextOp[];
+	/** Range start (format_text). */
 	start: number;
 	/** Range end (exclusive). */
 	end: number;
-	/** Inserted text. */
-	text: string;
 	/** Whether format_text adds (true) or removes. */
 	on: boolean;
 	/** Format id (format_text). */

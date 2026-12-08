@@ -8,8 +8,8 @@
  *   cache: --on copies the Redis Object Cache drop-in in (a persistent
  *   object cache on the env's sync-redis container, through the plugin's
  *   bundled Predis client — no PHP extension), --off removes it; --tests
- *   targets the tests env. With the drop-in on, the SSE transport detects
- *   Redis by itself and the room storage keeps presence in the cache.
+ *   targets the tests env. With the drop-in on, the room storage keeps
+ *   presence in the cache.
  *
  *   websockets: one-command start for the real websocket transport. Ensures
  *   wp-env is running, points the site at the websocket transport, and runs
@@ -39,14 +39,6 @@
  * (In the lifecycle script, `|| true` keeps a daemon failure — e.g. an
  * unbuilt subtree — from failing `wp-env start` itself; the diagnosis
  * still prints.)
- *
- * The serverless peer-relay test WebSocket provider this script used to
- * manage is only useful to client-merging engines; since the yjs-relay
- * engine was removed, both remaining engines are server-authoritative and
- * the relay demonstrates nothing. The e2e websocket suite manages that
- * fixture itself (tests/e2e/config/rtc-websocket-setup.ts); this script now
- * deactivates the fixture plugin in both modes so it never shadows the real
- * transport.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -59,11 +51,9 @@ import process from 'node:process';
 import { parseArgs } from 'node:util';
 
 const REPO_ROOT = process.cwd();
-const TEST_PROVIDER_PLUGIN_SLUG =
-	'sync-engines-test-plugins/rtc-websocket-provider';
-const TRANSPORT_OPTION = 'gutenberg_sync_engines_transport';
-const ADVISORY_OPTION = 'gutenberg_sync_engines_advisory_channel';
-const DAEMON_CONTAINER_NAME = 'wp-sync-ws-daemon';
+const TRANSPORT_OPTION = 'wp_rtc_transport';
+const ADVISORY_OPTION = 'wp_rtc_advisory_channel';
+const DAEMON_CONTAINER_NAME = 'wp-rtc-ws-daemon';
 
 const { values: CLI } = parseArgs( {
 	options: {
@@ -78,23 +68,21 @@ const { values: CLI } = parseArgs( {
 
 const DEFAULT_PORT = 8787;
 const WS_PORT = Number.parseInt(
-	CLI.port || process.env.WP_SYNC_WEBSOCKET_PORT || '',
+	CLI.port || process.env.WP_RTC_WEBSOCKET_PORT || '',
 	10
 );
-// The announced socket URL (ws://<WP_SYNC_WEBSOCKET_HOST>:<WP_SYNC_WEBSOCKET_PORT>)
+// The announced socket URL (ws://<WP_RTC_WEBSOCKET_HOST>:<WP_RTC_WEBSOCKET_PORT>)
 // comes from wp-config constants, so a non-default port here must be
-// matched by WP_SYNC_WEBSOCKET_PORT in .wp-env.json's config.
+// matched by WP_RTC_WEBSOCKET_PORT in .wp-env.json's config.
 const PORT = Number.isNaN( WS_PORT ) ? DEFAULT_PORT : WS_PORT;
 
 function parseMode() {
 	const mode = CLI.mode;
 	if (
-		! [ 'websockets', 'sse-daemon', 'daemon', 'http', 'doctor', 'cache' ].includes(
-			mode
-		)
+		! [ 'websockets', 'daemon', 'http', 'doctor', 'cache' ].includes( mode )
 	) {
 		throw new Error(
-			`Unknown --mode=${ mode }. Expected "websockets", "sse-daemon", "daemon", "http", "doctor", or "cache".`
+			`Unknown --mode=${ mode }. Expected "websockets", "daemon", "http", "doctor", or "cache".`
 		);
 	}
 	return mode;
@@ -152,12 +140,6 @@ function runWpCli( wpArgs, { allowFailure = false, configFile = null } = {} ) {
 }
 
 /**
- * Turns real-time collaboration on. Since WordPress/gutenberg#80658 the
- * framework gates RTC on the `gutenberg-real-time-collaboration`
- * experiment rather than the old `wp_collaboration_enabled` option (which
- * Gutenberg now deletes on upgrade). Other experiments are left alone.
- */
-/**
  * Whether the site runs a persistent object cache (the drop-in loaded).
  *
  * @param {Object}      options            Options.
@@ -205,21 +187,23 @@ async function cacheMode() {
 	process.stdout.write(
 		`${ label }: Redis object cache drop-in ${
 			CLI.on
-				? 'ON — a persistent object cache on sync-redis; the SSE transport now detects Redis by itself'
+				? 'ON — a persistent object cache on sync-redis'
 				: 'OFF — no persistent object cache'
 		}.\n`
 	);
 }
 
-async function enableCollaborationExperiment( { configFile = null } = {} ) {
-	process.stdout.write( 'Enabling collaboration experiment... ' );
-	await runWpCli(
-		[
-			'eval',
-			"$experiments = get_option( 'gutenberg-experiments', array() ); $experiments['gutenberg-real-time-collaboration'] = true; update_option( 'gutenberg-experiments', $experiments );",
-		],
-		{ configFile }
-	);
+/**
+ * Turns real-time collaboration on, through the plugin's own setting.
+ *
+ * @param {Object}      [options]            Options.
+ * @param {string|null} [options.configFile] The wp-env config to use.
+ */
+async function enableCollaboration( { configFile = null } = {} ) {
+	process.stdout.write( 'Switching collaboration on... ' );
+	await runWpCli( [ 'option', 'update', 'wp_rtc_enabled', '1' ], {
+		configFile,
+	} );
 	process.stdout.write( 'done\n' );
 }
 
@@ -267,7 +251,7 @@ function wpEnvWorkDirectory( configBasename = '.wp-env.json' ) {
 		// mounts the same plugin, so its work dir would also match — skip
 		// the `-tests-` variant or a stopped dev env reads as running on
 		// the tests site's port.
-		const needle = `${ REPO_ROOT }:/var/www/html/wp-content/plugins/gutenberg-sync-engines`;
+		const needle = `${ REPO_ROOT }:/var/www/html/wp-content/plugins/wp-real-time-collaboration`;
 		for ( const entry of readdirSync( home ) ) {
 			if ( entry.includes( '-tests-' ) ) {
 				continue;
@@ -361,7 +345,7 @@ async function isEnvRunning( composeFile ) {
  * (an unbuilt gutenberg.php bails before loading lib/, so the plugin goes
  * dormant), and in a git worktree wp-env mounts this plugin twice — under
  * the checkout's directory name (the plugins-list entry) AND as
- * gutenberg-sync-engines (the mapping). Activating a second copy while one
+ * wp-real-time-collaboration (the mapping). Activating a second copy while one
  * is active is a fatal redeclare, and `wp-env start` re-activates the
  * plugins-list copy on EVERY start — so the only steady state that
  * survives a restart is: directory-name copy active, mapping copy
@@ -374,7 +358,7 @@ async function ensurePluginsReady() {
 				'Run: cd gutenberg && npm install --ignore-scripts && npm run build'
 		);
 	}
-	if ( ! existsSync( path.join( REPO_ROOT, 'build/sync-engines.js' ) ) ) {
+	if ( ! existsSync( path.join( REPO_ROOT, 'build/wp-rtc.js' ) ) ) {
 		throw new Error(
 			"The plugin's client bundle is not built, so the editor has no engines or transports.\n" +
 				'Run: npm run build'
@@ -394,15 +378,15 @@ async function ensurePluginsReady() {
 		] )
 	);
 	const copies = plugins.filter( ( plugin ) =>
-		plugin.file.endsWith( '/gutenberg-sync-engines.php' )
+		plugin.file.endsWith( '/wp-real-time-collaboration.php' )
 	);
 	const keep =
 		copies.find( ( p ) => p.name === path.basename( REPO_ROOT ) ) ||
-		copies.find( ( p ) => p.name === 'gutenberg-sync-engines' ) ||
+		copies.find( ( p ) => p.name === 'wp-real-time-collaboration' ) ||
 		copies[ 0 ];
 	if ( ! keep ) {
 		throw new Error(
-			'The gutenberg-sync-engines plugin is not installed in this wp-env.'
+			'The wp-real-time-collaboration plugin is not installed in this wp-env.'
 		);
 	}
 	for ( const plugin of copies ) {
@@ -449,19 +433,11 @@ async function runWebSocketsMode( mode ) {
 
 	await ensurePluginsReady();
 
-	if ( 'websockets' === mode || 'sse-daemon' === mode ) {
-		const transport = 'websockets' === mode ? 'websocket' : 'sse-daemon';
-
-		process.stdout.write(
-			'Deactivating the e2e test provider plugin (if active)... '
-		);
-		await runWpCli( [ 'plugin', 'deactivate', TEST_PROVIDER_PLUGIN_SLUG ], {
-			allowFailure: true,
-		} );
-		process.stdout.write( 'done\n' );
+	if ( 'websockets' === mode ) {
+		const transport = 'websocket';
 
 		process.stdout.write( `Selecting the ${ transport } transport... ` );
-		await enableCollaborationExperiment();
+		await enableCollaboration();
 		await runWpCli( [ 'option', 'update', TRANSPORT_OPTION, transport ] );
 		process.stdout.write( 'done\n' );
 	}
@@ -518,9 +494,7 @@ async function runWebSocketsMode( mode ) {
 			`Websocket sync daemon running detached at ws://localhost:${ PORT }.\n` +
 				( 'websockets' === mode
 					? `RTC is on the websocket transport: open two windows at http://localhost:${ sitePort }/wp-admin and edit the same post.\n`
-					: 'sse-daemon' === mode
-						? `RTC is on the sse-daemon transport (the same daemon, streaming over HTTP): open two windows at http://localhost:${ sitePort }/wp-admin and edit the same post.\n`
-						: 'The site transport selection was left untouched; `npm run rtc:ws` switches the site onto the websocket transport.\n' ) +
+					: 'The site transport selection was left untouched; `npm run rtc:ws` switches the site onto the websocket transport.\n' ) +
 				'Stop the daemon with `npm run rtc:http` (or `docker rm -f ' +
 				DAEMON_CONTAINER_NAME +
 				'`).\n'
@@ -573,19 +547,11 @@ async function runWebSocketsMode( mode ) {
 }
 
 async function runHttpMode() {
-	process.stdout.write(
-		'Deactivating the e2e test provider plugin (if active)... '
-	);
-	await runWpCli( [ 'plugin', 'deactivate', TEST_PROVIDER_PLUGIN_SLUG ], {
-		allowFailure: true,
-	} );
-	process.stdout.write( 'done\n' );
-
 	process.stdout.write( 'Selecting the http-polling transport... ' );
 	await runWpCli( [ 'option', 'update', TRANSPORT_OPTION, 'http-polling' ] );
 	process.stdout.write( 'done\n' );
 
-	await enableCollaborationExperiment();
+	await enableCollaboration();
 
 	process.stdout.write( 'Stopping the websocket daemon (if running)... ' );
 	spawnSync( 'docker', [ 'rm', '-f', DAEMON_CONTAINER_NAME ], {
@@ -618,8 +584,8 @@ async function runDoctorMode() {
 	};
 
 	process.stdout.write( 'Builds:\n' );
-	if ( existsSync( path.join( REPO_ROOT, 'build/sync-engines.js' ) ) ) {
-		ok( 'plugin client bundle (build/sync-engines.js)' );
+	if ( existsSync( path.join( REPO_ROOT, 'build/wp-rtc.js' ) ) ) {
+		ok( 'plugin client bundle (build/wp-rtc.js)' );
 	} else {
 		fail(
 			'plugin client bundle missing — the editor has no engines or transports',
@@ -706,20 +672,20 @@ async function runDoctorMode() {
 		}
 
 		const copies = plugins.filter( ( plugin ) =>
-			plugin.file.endsWith( '/gutenberg-sync-engines.php' )
+			plugin.file.endsWith( '/wp-real-time-collaboration.php' )
 		);
 		const active = copies.filter( ( p ) => 'active' === p.status );
 		const directoryCopy = copies.find(
 			( p ) => p.name === path.basename( REPO_ROOT )
 		);
 		if ( 0 === copies.length ) {
-			fail( 'gutenberg-sync-engines is not installed in this env' );
+			fail( 'wp-real-time-collaboration is not installed in this env' );
 		} else if ( active.length > 1 ) {
 			fail(
 				`both plugin copies are active (${ active
 					.map( ( p ) => p.name )
 					.join( ', ' ) }) — fatal redeclare`,
-				'deactivate the mapping copy: wp plugin deactivate gutenberg-sync-engines (npm run rtc:ws repairs the dev env automatically)'
+				'deactivate the mapping copy: wp plugin deactivate wp-real-time-collaboration (npm run rtc:ws repairs the dev env automatically)'
 			);
 		} else if (
 			1 === active.length &&
@@ -760,14 +726,20 @@ async function runDoctorMode() {
 		const options = await runWpCli(
 			[
 				'eval',
-				"echo gutenberg_is_experiment_enabled( 'gutenberg-real-time-collaboration' ) ? '1' : '';",
+				"echo function_exists( 'wp_rtc_is_collaboration_enabled' ) && wp_rtc_is_collaboration_enabled() ? '1' : '';",
 			],
 			{ configFile, allowFailure: true }
 		);
-		const engine = await runWpCli( [ 'option', 'get', 'wp_sync_engine' ], {
-			configFile,
-			allowFailure: true,
-		} );
+		const engine = await runWpCli(
+			[
+				'eval',
+				"echo ( new WP_RTC_Engine_Registry( wp_rtc_get_storage() ) )->get_engine_slug_for_room( '' );",
+			],
+			{
+				configFile,
+				allowFailure: true,
+			}
+		);
 		const transport = await runWpCli(
 			[ 'option', 'get', TRANSPORT_OPTION ],
 			{ configFile, allowFailure: true }
@@ -782,15 +754,16 @@ async function runDoctorMode() {
 			}, engine ${ (
 				engine || '(default: intent-log)'
 			).trim() }, transport ${ (
-				transport || '(default: http-polling)'
+				transport ||
+				'(default: websocket with polling as backup; the tests site pins http-polling)'
 			).trim() }, advisory ${
 				( advisory || '(default: webrtc-advisory)' ).trim() || 'off'
 			}`
 		);
 
-		// The SSE transport wakes streams through Redis, which each env's
-		// afterStart hook starts as a sibling container on the env's own
-		// network (npm run redis:start). Without it SSE runs on polling.
+		// Redis backs the optional persistent object cache. Each env's
+		// afterStart hook starts it as a sibling container on the env's
+		// own network (npm run redis:start).
 		const redisContainer = `${ path.basename( workDirectory ) }-redis`;
 		const redisState = spawnSync(
 			'docker',
@@ -800,21 +773,14 @@ async function runDoctorMode() {
 		const redisRunning =
 			0 === redisState.status && 'true' === redisState.stdout.trim();
 		if ( redisRunning ) {
-			ok( `Redis running (${ redisContainer }) for the SSE transport` );
-		} else if ( 'sse' === ( transport || '' ).trim() ) {
-			fail(
-				`the site selects the SSE transport but Redis container ${ redisContainer } is ${
-					0 === redisState.status ? 'stopped' : 'absent'
-				} — every tab falls back to polling`,
-				`${
-					configFile ? 'npm run env:tests start' : 'npm run env start'
-				} (its afterStart hook runs npm run redis:start)`
+			ok(
+				`Redis running (${ redisContainer }) for the object cache drop-in`
 			);
 		} else {
 			info(
 				`Redis ${
 					0 === redisState.status ? 'stopped' : 'absent'
-				} (${ redisContainer }); only the SSE transport needs it`
+				} (${ redisContainer }); only the object cache drop-in needs it`
 			);
 		}
 
@@ -824,7 +790,7 @@ async function runDoctorMode() {
 		if ( null !== persistentCache ) {
 			info(
 				persistentCache
-					? `object cache: Redis drop-in ON (persistent cache on sync-redis; SSE wakes on Redis notices; npm run cache:${
+					? `object cache: Redis drop-in ON (persistent cache on sync-redis; npm run cache:${
 							configFile ? 'tests:' : ''
 					  }off removes it)`
 					: `object cache: none (npm run cache:${

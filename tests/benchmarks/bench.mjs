@@ -7,7 +7,7 @@
  *                                        # measured against the same site
  *                                        # with the plugin deactivated
  *                                        # (tests/benchmarks/host/)
- *   npm run bench -- --engine=de-rtc --peers=3     # host report, targeted
+ *   npm run bench -- --engine=intent-log --peers=3 # host report, targeted
  *   npm run bench -- --suite=engines     # engine-decision matrix (below)
  *   npm run bench -- --suite=transport --transport=http-polling --trials=30
  *   npm run bench -- --peers=5 --p95-ms=2000
@@ -32,7 +32,7 @@
  * invariant-certification sweep, from a single invocation.
  *
  *   npm run bench -- --suite=engines     # every engine x the decision matrix
- *   npm run bench -- --engines=de-rtc --scenarios=editorial-session
+ *   npm run bench -- --engines=intent-log --scenarios=editorial-session
  *   npm run bench -- --certify=10        # invariant sweep across 10 seeds
  *
  * The matrix runs each engine over six complementary scenarios
@@ -79,6 +79,9 @@ const HELP = `npm run bench -- [--suite=<name>] [--key=value …]
 
 Suites (--suite=; default: host):
   text-slices  JavaScript core cost after repeated paragraph splits; no WordPress.
+  long-history The cost of one commit, and of one idle read, on a room
+             that already holds many stored edits. Arguments:
+             --history= (sizes, comma-separated), --samples=, --json=.
   host       The host cost report: what the plugin adds to a server —
              baseline/sync/delta/delta-% tables plus summary stats, ONE
              engine per run. The baseline is the same people producing the
@@ -86,18 +89,14 @@ Suites (--suite=; default: host):
              deactivated) — so the delta isolates what real-time
              collaboration itself costs. Arguments:
                --engine=     the one engine to measure (intent-log |
-                             yjs-server | de-rtc | current; default: the
-                             site's current engine — comparing engines
-                             is what --suite=engines is for)
-               --transport=  http-polling | sse | websocket
+                             current; default: the site's current
+                             engine)
+               --transport=  http-polling | websocket
                              (default: the site's current transport)
                --cache=      none | redis | current: the persistent object
                              cache for the run (redis = the Redis Object
                              Cache drop-in on the env's Redis; wp-env
                              sites only; restored after)
-               --wake=       auto | redis | cache | table: what an SSE
-                             stream sleeps on (cache needs --cache=redis,
-                             table needs --cache=none)
                --peers=      total peers (default 2; --windows is an alias)
                --p95-ms=     optional maximum p95 edit delivery delay
                --max-lag-ms= maximum typing schedule delay (default 1000 ms)
@@ -145,7 +144,7 @@ WP_USERNAME/WP_PASSWORD.
 
 Examples:
   npm run bench
-  npm run bench -- --engine=de-rtc --peers=3 --polling-interval=2
+  npm run bench -- --engine=intent-log --peers=3 --polling-interval=2
   npm run bench -- --suite=sweep --plan=scaling
   npm run bench -- --suite=engines --scenarios=editorial-session
   npm run bench -- --certify=10
@@ -177,6 +176,7 @@ if ( positionals.length ) {
 // ---------------------------------------------------------------------
 const SUITE_SCRIPTS = {
 	'text-slices': 'tests/benchmarks/text-slices.mjs',
+	'long-history': 'tests/benchmarks/long-history.mjs',
 	host: 'tests/benchmarks/host/host-benchmark.mjs',
 	sweep: 'tests/benchmarks/host/sweep.mjs',
 	transport: 'tests/benchmarks/transport/benchmark-transport.mjs',
@@ -212,7 +212,7 @@ if ( 'engines' !== SUITE ) {
 			);
 		} else {
 			console.error(
-				`unknown suite "${ SUITE }" — known: host (default), sweep, engines, transport, text-slices`
+				`unknown suite "${ SUITE }" — known: host (default), sweep, engines, transport, text-slices, long-history`
 			);
 		}
 		process.exit( 1 );
@@ -235,9 +235,21 @@ const ENV_CONFIG = process.env.BENCH_WPENV_CONFIG ?? '.wp-env.tests.json';
 const ENV_CWD = `wp-content/plugins/${ path.basename( process.cwd() ) }`;
 const OUT_DIR = args.out ?? 'bench-results';
 const SEED = Number( args.seed ?? 42 );
-const ENGINES = ( args.engines ?? 'intent-log,yjs-server,de-rtc' )
+const KNOWN_ENGINES = [ 'intent-log' ];
+const ENGINES = ( args.engines ?? KNOWN_ENGINES.join( ',' ) )
 	.split( ',' )
 	.filter( Boolean );
+const unknownEngines = ENGINES.filter(
+	( engine ) => ! KNOWN_ENGINES.includes( engine )
+);
+if ( unknownEngines.length ) {
+	console.error(
+		`unknown engine "${ unknownEngines.join(
+			', '
+		) }" — known: ${ KNOWN_ENGINES.join( ', ' ) }`
+	);
+	process.exit( 1 );
+}
 
 // The decision matrix: steady concurrency, deep-lag settlement,
 // structural conflict policy, edit-vs-remove conflict policy, field-sync
@@ -262,6 +274,15 @@ const MATRIX = {
 		reps: 3,
 		warmup: 1,
 	},
+	// Typing in one paragraph: text that does not overlap must merge
+	// without review, also when a client's edits meet rows it had not seen.
+	'shared-paragraph': {
+		rounds: 60,
+		clients: 4,
+		paragraphs: 4,
+		reps: 3,
+		warmup: 1,
+	},
 	'structural-churn': {
 		rounds: 60,
 		clients: 4,
@@ -283,7 +304,7 @@ const MATRIX = {
 		reps: 3,
 		warmup: 1,
 	},
-	// DE-RTC's native cadence applied to every engine: two
+	// A save-centric cadence applied to every engine: two
 	// minutes of staggered ~10s save beats + 10s sync reads. The fair
 	// measurement for the save-centric design; compare its byte and
 	// escalation shapes against the per-second scenarios above.
@@ -450,7 +471,7 @@ console.log( `env: ${ ENV_CONFIG } (${ ENV_CWD }); activating plugins…` );
  * The framework is BUNDLED: the plugin loads the vendored Gutenberg subtree
  * itself, so only the plugin needs activating — and only its DIRECTORY-NAME
  * copy. wp-env mounts the plugin twice (the directory name via `plugins`,
- * plus the fixed `gutenberg-sync-engines` mapping); in a worktree those are
+ * plus the fixed `wp-real-time-collaboration` mapping); in a worktree those are
  * two distinct plugin entries and activating both is a fatal redeclaration,
  * so activate the directory-name copy (the arrangement `wp-env start`
  * re-creates) and make sure the mapped copy is off. A stale `gutenberg`
@@ -459,8 +480,8 @@ console.log( `env: ${ ENV_CONFIG } (${ ENV_CWD }); activating plugins…` );
  */
 const PLUGIN_DIR = path.basename( process.cwd() );
 wp( 'wp', 'plugin', 'activate', PLUGIN_DIR );
-if ( 'gutenberg-sync-engines' !== PLUGIN_DIR ) {
-	wpTry( 'wp', 'plugin', 'deactivate', 'gutenberg-sync-engines' );
+if ( 'wp-real-time-collaboration' !== PLUGIN_DIR ) {
+	wpTry( 'wp', 'plugin', 'deactivate', 'wp-real-time-collaboration' );
 }
 const gutenbergVersion = wpTry(
 	'wp',

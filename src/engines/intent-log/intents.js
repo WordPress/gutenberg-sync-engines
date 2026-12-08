@@ -4,8 +4,10 @@
  * Design principles: identity-addressed (every intent targets a syncId, never
  * a tree position); closed vocabulary with explicit lifecycle operations
  * (split/merge are first-class, never delete+insert); destructive operations
- * carry removed content so they are invertible; atomic groups via txnId.
+ * are invertible from the document before them; atomic groups via txnId.
  */
+
+import { isValid as isValidOps } from './text-ops.js';
 
 /** @typedef {import('./engine-types').IntentEnvelope} IntentEnvelope */
 
@@ -40,11 +42,10 @@ export const IntentTypes = {
 	SPLIT_BLOCK: 'split_block',
 	MERGE_BLOCKS: 'merge_blocks',
 	TRANSFORM_BLOCK: 'transform_block',
-	// Text family.
-	INSERT_TEXT: 'insert_text',
-	DELETE_TEXT: 'delete_text',
+	// Text family. One edit carries every insert, delete and rewrite, as
+	// Delta steps (see text-ops.js).
+	EDIT_TEXT: 'edit_text',
 	FORMAT_TEXT: 'format_text',
-	REPLACE_TEXT: 'replace_text',
 	// Coarse family (server-agent decomposer fallback).
 	REPLACE_ATTR_CONTENT: 'replace_attr_content',
 };
@@ -130,18 +131,10 @@ const PAYLOAD_SCHEMAS = {
 		syncId: isString,
 		newBlockType: isString,
 	},
-	[ IntentTypes.INSERT_TEXT ]: {
+	[ IntentTypes.EDIT_TEXT ]: {
 		syncId: isString,
 		field: isString,
-		offset: isNonNegativeInt,
-		text: isString,
-	},
-	[ IntentTypes.DELETE_TEXT ]: {
-		syncId: isString,
-		field: isString,
-		start: isNonNegativeInt,
-		end: isNonNegativeInt,
-		removedText: isText,
+		ops: isValidOps,
 	},
 	[ IntentTypes.FORMAT_TEXT ]: {
 		syncId: isString,
@@ -151,14 +144,6 @@ const PAYLOAD_SCHEMAS = {
 		format: isString,
 		on: isBoolean,
 	},
-	[ IntentTypes.REPLACE_TEXT ]: {
-		syncId: isString,
-		field: isString,
-		start: isNonNegativeInt,
-		end: isNonNegativeInt,
-		removedText: isText,
-		text: isString,
-	},
 	[ IntentTypes.REPLACE_ATTR_CONTENT ]: {
 		syncId: isString,
 		field: isString,
@@ -167,17 +152,9 @@ const PAYLOAD_SCHEMAS = {
 	},
 };
 
-const RANGE_TYPES = new Set( [
-	IntentTypes.DELETE_TEXT,
-	IntentTypes.FORMAT_TEXT,
-	IntentTypes.REPLACE_TEXT,
-] );
-
 export const TEXT_INTENT_TYPES = new Set( [
-	IntentTypes.INSERT_TEXT,
-	IntentTypes.DELETE_TEXT,
+	IntentTypes.EDIT_TEXT,
 	IntentTypes.FORMAT_TEXT,
-	IntentTypes.REPLACE_TEXT,
 ] );
 
 /**
@@ -221,17 +198,13 @@ export function createIntent( type, payload, envelope ) {
 		);
 	}
 	if (
-		RANGE_TYPES.has( type ) &&
+		type === IntentTypes.FORMAT_TEXT &&
 		/** @type {number} */ ( payload.end ) <
 			/** @type {number} */ ( payload.start )
 	) {
 		throw new TypeError( `Range end before start for "${ type }"` );
 	}
-	if (
-		( type === IntentTypes.DELETE_TEXT ||
-			type === IntentTypes.FORMAT_TEXT ) &&
-		payload.end === payload.start
-	) {
+	if ( type === IntentTypes.FORMAT_TEXT && payload.end === payload.start ) {
 		throw new TypeError( `Empty range for "${ type }"` );
 	}
 	if ( ! envelope || ! isString( envelope.actorId ) ) {

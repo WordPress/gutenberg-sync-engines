@@ -9,8 +9,8 @@
  *
  *   "center": { "engine": "intent-log", "windows": 2, "postSize": "medium" },
  *   "vary": [
- *     { "engine": [ "intent-log", "de-rtc" ], "windows": [ 1, 2, 3 ] },
- *     { "engine": [ "intent-log", "de-rtc" ], "postSize": [ "empty", "large" ] }
+ *     { "transport": [ "http-polling", "websocket" ], "windows": [ 1, 2, 3 ] },
+ *     { "transport": [ "http-polling", "websocket" ], "postSize": [ "empty", "large" ] }
  *   ]
  *
  * is 6 + 4 = 10 setups, each with every other variable at its center
@@ -34,22 +34,17 @@ import { canonical, seededRandom, shortHash } from './record.mjs';
 export const VARIABLES = {
 	engine: {
 		arg: 'engine',
-		check: ( v ) => [ 'intent-log', 'yjs-server', 'de-rtc' ].includes( v ),
+		check: ( v ) => [ 'intent-log' ].includes( v ),
 	},
 	transport: {
 		arg: 'transport',
 		default: 'http-polling',
-		check: ( v ) => [ 'http-polling', 'sse', 'websocket' ].includes( v ),
+		check: ( v ) => [ 'http-polling', 'websocket' ].includes( v ),
 	},
 	cache: {
 		arg: 'cache',
 		default: 'none',
 		check: ( v ) => [ 'none', 'redis' ].includes( v ),
-	},
-	wake: {
-		arg: 'wake',
-		default: 'auto',
-		check: ( v ) => [ 'auto', 'redis', 'cache', 'table' ].includes( v ),
 	},
 	windows: {
 		arg: 'peers',
@@ -167,12 +162,6 @@ export function validateSetup( setup ) {
 				`plan variable ${ name } cannot be ${ JSON.stringify( value ) }`
 			);
 		}
-	}
-	if ( 'cache' === setup.wake && 'redis' !== setup.cache ) {
-		throw new Error( 'wake "cache" needs cache "redis"' );
-	}
-	if ( 'table' === setup.wake && 'none' !== setup.cache ) {
-		throw new Error( 'wake "table" needs cache "none"' );
 	}
 }
 

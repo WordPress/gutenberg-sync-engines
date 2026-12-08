@@ -9,8 +9,8 @@
  *   1. Ensures wp-env is running (starts it if not) and derives the tests
  *      site URL from the generated compose file, so autoPort drift or a
  *      FOREIGN wp-env on :8889 cannot silently retarget the run.
- *   2. Per combo: selects the engine (`wp_sync_engine`) and transport
- *      (`gutenberg_sync_engines_transport`) on the tests site via wp-cli,
+ *   2. Per combo: selects the transport
+ *      (`wp_rtc_transport`) on the tests site via wp-cli,
  *      empties every room (room lineage is stamped per engine;
  *      stale collection rooms 409 over websocket where healing can't run),
  *      and — for websocket combos — runs the `wp collaboration sync-server`
@@ -27,7 +27,7 @@
  * Usage:
  *   npm run fuzz                                  # full matrix, 5 seeds each
  *   npm run fuzz -- --seeds=20 --steps=15
- *   npm run fuzz -- --engines=yjs-server --transports=websocket
+ *   npm run fuzz -- --engines=intent-log --transports=websocket
  *   npm run fuzz -- --combos=intent-log/http-polling --seed-list=42 \
  *       --trace=retain-on-failure                 # replay one seed
  */
@@ -46,34 +46,38 @@ const __filename = fileURLToPath( import.meta.url );
 const FUZZER_ROOT = path.dirname( __filename );
 const REPO_ROOT = path.resolve( FUZZER_ROOT, '../..' );
 
-const ENGINE_OPTION = 'wp_sync_engine';
-const TRANSPORT_OPTION = 'gutenberg_sync_engines_transport';
+const TRANSPORT_OPTION = 'wp_rtc_transport';
 const WS_PORT = Number.parseInt( process.env.RTC_FUZZ_WS_PORT || '8787', 10 );
 const WS_DAEMON_CONTAINER = 'rtc-fuzz-ws-daemon';
 // The DEV env's afterStart hook auto-starts its own daemon under this name
 // (tests/e2e/bin/rtc-dev.mjs); it serves the DEV database but holds host
 // port 8787, so websocket combos must displace it. `npm run env start` (or
 // `npm run rtc:ws`) brings it back after a fuzz run.
-const DEV_WS_DAEMON_CONTAINER = 'wp-sync-ws-daemon';
+const DEV_WS_DAEMON_CONTAINER = 'wp-rtc-ws-daemon';
 // The fuzzer targets the TESTS environment (a single-site wp-env: services
 // are plain `cli`/`wordpress`, port from WP_ENV_PORT).
 const TESTS_CONFIG = '.wp-env.tests.json';
 
-const DEFAULT_ENGINES = [ 'intent-log', 'yjs-server', 'de-rtc' ];
+const DEFAULT_ENGINES = [ 'intent-log' ];
 
 /*
- * Documented engine capability gaps the fuzzer must not "rediscover"
- * (docs/engine-comparison.md): an action an engine cannot sync is dropped
+ * Documented engine capability gaps the fuzzer must not "rediscover":
+ * an action an engine cannot sync is dropped
  * from that engine's lanes instead of being reported as divergence.
  *
- * No engine declares a gap today. De-rtc used to declare `syncsTitle:
- * false`, but it syncs the title now — the whole entity property map rides
- * every commit (src/engines/de-rtc/doc-bridge.ts, readFlatProperties) and
- * the server merges it per property. Add an entry here only alongside the
+ * No engine declares a gap today. Add an entry here only alongside the
  * doc that documents the gap.
  */
 const ENGINE_CAPABILITIES = {};
-const DEFAULT_TRANSPORTS = [ 'http-polling', 'sse', 'sse-daemon', 'websocket' ];
+const DEFAULT_TRANSPORTS = [ 'http-polling', 'websocket', 'mixed' ];
+
+// `mixed` is not a transport of the site. The site runs on websocket, and
+// the spec keeps every second joining tab off the socket, so one room has
+// tabs on websocket and tabs on polling.
+const usesDaemon = ( transport ) =>
+	'websocket' === transport || 'mixed' === transport;
+const siteTransport = ( transport ) =>
+	'mixed' === transport ? 'websocket' : transport;
 
 const CLI_OPTIONS = {
 	engines: { type: 'string' },
@@ -149,8 +153,9 @@ function printUsage() {
 		[
 			'Usage: npm run fuzz -- [options]',
 			'',
-			'  --engines=a,b        Engines to sweep (default: intent-log,yjs-server,de-rtc)',
-			'  --transports=a,b     Transports to sweep (default: http-polling,sse,sse-daemon,websocket)',
+			'  --engines=a,b        Engines to sweep (default: intent-log)',
+			'  --transports=a,b     Transports to sweep (default: http-polling,websocket,mixed;',
+			'                       mixed = one room with tabs on websocket and on polling)',
 			'  --combos=e/t,...     Explicit engine/transport pairs (overrides the cross product)',
 			'  --seeds=N            Seeds per combo (default: 5)',
 			'  --seed-start=N       First seed (default: 1)',
@@ -397,16 +402,10 @@ async function setOption( name, value ) {
 }
 
 /**
- * Turns real-time collaboration on. Since WordPress/gutenberg#80658 the
- * framework gates RTC on the `gutenberg-real-time-collaboration`
- * experiment rather than the old `wp_collaboration_enabled` option. Other
- * experiments are left alone.
+ * Turns real-time collaboration on, through the plugin's own setting.
  */
-async function enableCollaborationExperiment() {
-	await runWpCli( [
-		'eval',
-		"$experiments = get_option( 'gutenberg-experiments', array() ); $experiments['gutenberg-real-time-collaboration'] = true; update_option( 'gutenberg-experiments', $experiments );",
-	] );
+async function enableCollaboration() {
+	await runWpCli( [ 'option', 'update', 'wp_rtc_enabled', '1' ] );
 }
 
 /**
@@ -424,30 +423,6 @@ async function wipeSyncRooms() {
 	const count = Number.parseInt( stdout.trim(), 10 ) || 0;
 	await runWpCli( [ 'collaboration', 'storage', 'reset', '--yes' ] );
 	return count;
-}
-
-/**
- * The SSE transport wakes its streams through Redis, which the tests
- * config's afterStart hook runs as a sibling container of the env
- * (`<work directory name>-redis`). Without it every tab silently
- * receives over polling, and an sse combo would certify nothing.
- *
- * @param {string} workDirectory The tests env's wp-env work directory.
- */
-function assertRedisRunning( workDirectory ) {
-	const container = `${ path.basename( workDirectory ) }-redis`;
-	const state = spawnSync(
-		'docker',
-		[ 'inspect', '-f', '{{.State.Running}}', container ],
-		{ encoding: 'utf8' }
-	);
-	if ( 0 !== state.status || 'true' !== state.stdout.trim() ) {
-		throw new Error(
-			`sse combos need Redis, but container ${ container } is ${
-				0 === state.status ? 'stopped' : 'absent'
-			} — npm run env:tests start (its afterStart hook runs npm run redis:start)`
-		);
-	}
 }
 
 function stopWsDaemon() {
@@ -744,7 +719,7 @@ async function main() {
 			fix: 'cd gutenberg && npm install --ignore-scripts && npm run build',
 		},
 		{
-			relativePath: 'build/sync-engines.js',
+			relativePath: 'build/wp-rtc.js',
 			what: "plugin's client bundle is not built",
 			fix: 'npm run build',
 		},
@@ -810,8 +785,7 @@ async function main() {
 		throw new Error( `Tests site REST root unreachable at ${ baseUrl }` );
 	}
 
-	// Remember the site's engine/transport to restore afterwards.
-	const previousEngine = await getOption( ENGINE_OPTION );
+	// Remember the site's transport to restore afterwards.
 	const previousTransport = await getOption( TRANSPORT_OPTION );
 
 	const ndjsonPath = path.join( runDir, 'summary.ndjson' );
@@ -830,22 +804,20 @@ async function main() {
 			await fs.mkdir( comboDir, { recursive: true } );
 			log( `=== ${ comboKey } ===` );
 
-			await enableCollaborationExperiment();
-			await setOption( ENGINE_OPTION, combo.engine );
-			await setOption( TRANSPORT_OPTION, combo.transport );
+			await enableCollaboration();
+			await setOption(
+				TRANSPORT_OPTION,
+				siteTransport( combo.transport )
+			);
 			const wiped = await wipeSyncRooms();
 			if ( wiped ) {
 				log( `Emptied ${ wiped } sync-storage room(s).` );
 			}
 
-			if ( combo.transport === 'sse' ) {
-				assertRedisRunning( workDirectory );
-			}
-
-			// The daemon caches options at boot: start it AFTER the engine
+			// The daemon caches options at boot: start it AFTER the transport
 			// flip, per combo.
 			let daemon = null;
-			if ( [ 'websocket', 'sse-daemon' ].includes( combo.transport ) ) {
+			if ( usesDaemon( combo.transport ) ) {
 				log( 'Starting sync daemon…' );
 				daemon = await startWsDaemon( composeFile );
 				log( `Daemon healthy on ws://localhost:${ WS_PORT }.` );
@@ -1009,8 +981,7 @@ async function main() {
 		}
 	} finally {
 		stopWsDaemon();
-		log( 'Restoring previous engine/transport settings…' );
-		await setOption( ENGINE_OPTION, previousEngine ).catch( () => {} );
+		log( 'Restoring previous transport settings…' );
 		await setOption( TRANSPORT_OPTION, previousTransport ).catch(
 			() => {}
 		);

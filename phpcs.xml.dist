@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<ruleset name="Gutenberg Sync Engines">
+<ruleset name="WP Real-Time Collaboration">
 	<description>PHP coding standards, mirroring wordpress-develop.</description>
 
 	<!-- What to scan. -->
@@ -10,17 +10,8 @@
 	<exclude-pattern>/build/*</exclude-pattern>
 	<!-- The pinned Gutenberg subtree is vendored runtime, not this plugin's code. -->
 	<exclude-pattern>/gutenberg/*</exclude-pattern>
-	<!-- Vendored y-php library (deliberately mirrors JS Yjs, not WPCS; it
-	     carries its own phpcs.xml.dist). -->
-	<exclude-pattern>/includes/lib/y-php/*</exclude-pattern>
-	<!-- Vendored automerge-php library (deliberately mirrors upstream
-	     Automerge style, PHP 8.2+, not WPCS; ported verbatim from the
-	     wordpress-develop add/distributed-editing branch). -->
-	<exclude-pattern>/includes/lib/automerge-php/*</exclude-pattern>
-	<!-- The DE-RTC merge core is ported verbatim from wordpress-develop
-	     (upstream style, core text domain, wp_de_rtc_ prefix); frozen like
-	     the intent-log cross-language core. -->
-	<exclude-pattern>/includes/engines/de-rtc/merge-core.php</exclude-pattern>
+	<!-- The pinned copy of the Delta library (delta-php-pin.json) keeps its own code style. -->
+	<exclude-pattern>/includes/lib/*</exclude-pattern>
 	<!-- Frozen JS engine core + vectors are not PHP. -->
 	<exclude-pattern>*/engines/intent-log/*.js</exclude-pattern>
 
@@ -62,9 +53,7 @@
 	<rule ref="WordPress.WP.AlternativeFunctions">
 		<exclude-pattern>/tests/*</exclude-pattern>
 		<exclude-pattern>/includes/transports/websocket/*</exclude-pattern>
-		<exclude-pattern>/includes/transports/class-wp-sync-connection.php</exclude-pattern>
-		<exclude-pattern>/includes/transports/sse/class-wp-sync-sse-connection.php</exclude-pattern>
-		<exclude-pattern>/includes/transports/sse/class-wp-sync-redis.php</exclude-pattern>
+		<exclude-pattern>/includes/transports/class-wp-rtc-connection.php</exclude-pattern>
 	</rule>
 
 	<!-- Test fixtures and benchmark profiles colocate small helper
@@ -84,7 +73,7 @@
 	<rule ref="WordPress.WP.I18n">
 		<properties>
 			<property name="text_domain" type="array">
-				<element value="gutenberg-sync-engines"/>
+				<element value="wp-real-time-collaboration"/>
 				<element value="gutenberg"/>
 				<element value="default"/>
 			</property>
@@ -98,17 +87,13 @@
 		<exclude-pattern>/tests/*</exclude-pattern>
 		<properties>
 			<property name="prefixes" type="array">
-				<element value="gutenberg_sync_engines"/>
-				<element value="Gutenberg_Sync_Engines"/>
-				<!-- Engine/transport classes implement framework contracts and
-				     keep their framework-canonical WP_* names. -->
+				<!-- Names the plugin as a whole owns. -->
+				<element value="WP_RTC"/>
+				<element value="wp_rtc"/>
+				<!-- The intent-log engine and the WebSocket transport keep
+				     their own class prefixes. -->
 				<element value="WP_Intent_Log"/>
-				<element value="WP_De_RTC"/>
-				<element value="WP_Yjs_Server"/>
-				<element value="WP_HTTP_Polling"/>
-				<element value="WP_HTTP_Long_Polling"/>
 				<element value="WP_WebSocket"/>
-				<element value="WP_Sync"/>
 			</property>
 		</properties>
 	</rule>

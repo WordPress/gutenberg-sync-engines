@@ -11,6 +11,11 @@ toolchains. Where the engine benchmark (`tests/benchmarks/`) replays
 between them: **real captured traffic, replayed at HTTP scale** — repeatable
 load with genuine engine payloads, no browsers needed at replay time.
 
+A capture holds requests exactly as they were sent, so it only replays
+against a site that speaks the same engine protocol version. A capture
+made before intent-log protocol 3 is refused with a 409: record it
+again.
+
 ## The workflow
 
 ```bash
@@ -34,7 +39,7 @@ node tests/debugging/replay/replay.mjs my-session-clean.json --speed=1
 ## The fixture format
 
 The export is the community harness's `capture-export` JSON — one frame per
-captured `/wp-sync/` request:
+captured `/wp-rtc/` request:
 
 ```json
 {
@@ -52,7 +57,7 @@ captured `/wp-sync/` request:
 plus four **additive** top-level keys the community format does not carry
 (its sanitizer drops them; ours preserves them): `engine`, `transport`, and
 `base_title` / `base_content` — the post state when capture started. This
-plugin's engines validate updates against server state (the community
+plugin's engine validates updates against server state (the community
 harness's relay endpoint did not), so replay recreates the starting
 document from `base_content` before sending frames; without it, intents
 that target pre-existing blocks void or escalate instead of applying.
@@ -99,7 +104,7 @@ list. Environment: `WP_BASE_URL` (default
 
 Capture and the per-request benchmark log live in
 `includes/diagnostics/` and load only on local/development sites or under
-the `GUTENBERG_SYNC_ENGINES_DIAGNOSTICS` constant — never in the
+the `WP_RTC_DIAGNOSTICS` constant — never in the
 production path. Replayed requests carry the community harness's tags
 (`X-RTC-Test`, `X-RTC-Scenario`), so the request log records dispatch
 wall/CPU time, `db_queries`, `db_time_ms` (needs `SAVEQUERIES`), memory,

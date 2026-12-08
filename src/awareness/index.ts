@@ -1,10 +1,9 @@
 /**
  * Bootstraps slow awareness when the site has turned it on.
  *
- * The server passes the mode in `window._gutenbergSyncEnginesSettings`:
- * `awarenessIntervalMs` (0 keeps the framework's live cursors) and
- * `awarenessChannel` (`sync` rides the sync transport's awareness state;
- * `heartbeat` rides WordPress Heartbeat, a separate request stream).
+ * The server passes the mode in `window._wpRtcSettings`:
+ * `awarenessIntervalMs` (0 keeps the framework's live cursors).
+ * Block presence uses the sync transport's awareness state.
  */
 
 /**
@@ -37,7 +36,7 @@ export function bootstrapSlowAwareness(): void {
 	// The badge layer needs no editor slot: it draws into the canvas
 	// document itself, so it mounts on a plugin-owned root.
 	const host = document.createElement( 'div' );
-	host.className = 'gutenberg-sync-engines-awareness';
+	host.className = 'wp-rtc-awareness';
 	document.body.appendChild( host );
 	createRoot( host ).render( createElement( PresenceBadges ) );
 

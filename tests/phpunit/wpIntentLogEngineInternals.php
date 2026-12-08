@@ -37,7 +37,7 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 	 * @return WP_Intent_Log_Engine Engine instance.
 	 */
 	private static function engine(): WP_Intent_Log_Engine {
-		return new WP_Intent_Log_Engine( new WP_Sync_Table_Storage() );
+		return new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 	}
 
 	/**
@@ -298,7 +298,7 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		self::snapshot_doc( self::engine(), $room );
 		// …then a concurrent initializer loses the race and appends a bogus
 		// duplicate (empty document).
-		$storage = new WP_Sync_Table_Storage();
+		$storage = new WP_RTC_Table_Storage();
 		$storage->add_update(
 			$room,
 			array(
@@ -323,12 +323,11 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 							'actorId'  => 'ignored',
 							'baseSeq'  => 0,
 							'txnId'    => null,
-							'type'     => 'insert_text',
+							'type'     => 'edit_text',
 							'payload'  => array(
 								'syncId' => $target,
 								'field'  => 'content',
-								'offset' => 0,
-								'text'   => 'x',
+								'ops'    => WP_Intent_Log_Text_Ops::change_ops( 0, 0, 'x' ),
 							),
 						)
 					),
@@ -352,7 +351,7 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		 * the transformed intent lives in the log AND a voided marker
 		 * records its true disposition.
 		 */
-		$storage = new WP_Sync_Table_Storage();
+		$storage = new WP_RTC_Table_Storage();
 		$intent  = array(
 			'intentId' => 'av-1',
 			'actorId'  => 'u9c9',
@@ -365,7 +364,8 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 			$room,
 			array(
 				'client_id' => 9,
-				'data'      => wp_json_encode( $intent ),
+				// A stored edit carries the room's position after it.
+				'data'      => wp_json_encode( array_merge( $intent, array( 'seq' => 1 ) ) ),
 				'type'      => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
 			)
 		);
@@ -407,6 +407,7 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 			),
 			$result['dispositions']
 		);
+		$this->assertSame( 1, self::engine()->head_seq( $room ), 'The stored edit is still in the history.' );
 	}
 
 	public function test_materialize_returns_null_for_unparseable_room() {

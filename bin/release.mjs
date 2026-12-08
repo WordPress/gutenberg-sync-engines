@@ -8,7 +8,7 @@
  *   1. Refuses to run on a dirty working tree.
  *   2. Bumps the version in package.json + package-lock.json (npm version).
  *   3. Stamps the new version into the plugin header and the
- *      GUTENBERG_SYNC_ENGINES_VERSION constant, and replaces any `n.e.x.t`
+ *      WP_RTC_VERSION constant, and replaces any `n.e.x.t`
  *      placeholders in tracked source files.
  *   4. Turns the changelog's "Unreleased" section into the new version's
  *      section: the hand-written highlights (if any) stay on top, and
@@ -52,16 +52,16 @@ const repoUrl = ( () => {
 	} catch {
 		// No origin remote — fall through.
 	}
-	return 'https://github.com/WordPress/gutenberg-sync-engines';
+	return 'https://github.com/Automattic/wp-real-time-collaboration';
 } )();
 
 /**
  * Lists the commits merged since the last release tag as changelog lines.
  *
- * Trunk is squash-merged, so each commit's subject is its pull request's
+ * The main branch is squash-merged, so each commit's subject is its pull request's
  * title and ends with "(#NN)". That number becomes a link to the PR; any
  * other "#NN" in the title (an issue reference) is linked too. A commit
- * that reached trunk without a PR is listed without a link, and a plain
+ * that reached main without a PR is listed without a link, and a plain
  * merge commit ("Merge pull request #NN ...") is listed under its body's
  * first line.
  *
@@ -139,12 +139,12 @@ run( 'npm', [ 'version', type, '--no-git-tag-version' ] );
 const version = JSON.parse( readFileSync( 'package.json', 'utf8' ) ).version;
 
 // Plugin header + version constant.
-const entryPath = 'gutenberg-sync-engines.php';
+const entryPath = 'wp-real-time-collaboration.php';
 let entry = readFileSync( entryPath, 'utf8' );
 const stamped = entry
 	.replace( /^( \* Version:\s+).*$/m, `$1${ version }` )
 	.replace(
-		/(define\( 'GUTENBERG_SYNC_ENGINES_VERSION', ')[^']*(' \);)/,
+		/(define\( 'WP_RTC_VERSION', ')[^']*(' \);)/,
 		`$1${ version }$2`
 	);
 if ( stamped === entry ) {

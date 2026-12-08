@@ -24,7 +24,16 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 	 *   stores ACCEPTED intents with their transformed payloads, and relays
 	 *   those rows to every client (including the author, who needs the
 	 *   authoritative transformed form). The engine log = intent rows in
-	 *   storage order; an intent's `baseSeq` counts intent rows.
+	 *   storage order; an intent's `baseSeq` counts intent rows. Each
+	 *   stored intent row carries `seq`, the room's position after it
+	 *   (the first edit of a room has 1), stamped by the server. A tab
+	 *   checks it and starts the room over when a number is missing.
+	 *   A tab sends one group of edits and waits for the answer before
+	 *   it sends the next. An edit sent too early is refused as
+	 *   `stale-base` (see drop_repeats()). A tab may mark one of its own
+	 *   edits with `setAside: { reason, atSeq }`, when the edit clashes
+	 *   with a row the tab already received. The server stores a marked
+	 *   edit as a review item and does not combine it.
 	 * - `parked` (server → clients): JSON `{ intent, actorId, reason }` —
 	 *   an escalated intent parked for review (the proposal lane).
 	 * - `voided` (server → clients): JSON `{ intentId, reason }` — a voided
@@ -41,12 +50,15 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 	 * authoring model. Client-sent actorId values are ignored.
 	 *
 	 * Compaction: a checkpoint snapshot row is appended once
-	 * `wp_sync_intent_log_checkpoint_interval` intent rows (default 500)
+	 * `wp_rtc_intent_log_checkpoint_interval` intent rows (default 500)
 	 * accumulate since the previous checkpoint; history below the previous
 	 * checkpoint is then trimmed and recorded as the room floor. Clients
 	 * whose cursor falls below the floor bootstrap again from the retained
 	 * checkpoint snapshot, and unresolved proposals below the trim are
-	 * re-appended so review work survives (see maybe_checkpoint()).
+	 * re-appended so review work survives (see maybe_checkpoint()). The
+	 * rows between the previous checkpoint and the newest one stay stored,
+	 * and load_room() keeps them in the history, so an edit made just
+	 * before a checkpoint is still combined after it.
 	 *
 	 * Genesis/materialization map a block's inner HTML onto the engine's
 	 * `content` field plus the `_wrapper` internal attr (the Phase 2a
@@ -58,7 +70,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 	 * @since 7.2.0
 	 * @access private
 	 */
-	class WP_Intent_Log_Engine implements WP_Sync_Engine {
+	class WP_Intent_Log_Engine implements WP_RTC_Engine {
 		/**
 		 * Engine slug.
 		 *
@@ -68,12 +80,49 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		const SLUG = 'intent-log';
 
 		/**
-		 * Engine protocol version.
+		 * Engine protocol version. Version 4 replaced the three text edits
+		 * (`insert_text`, `delete_text`, `replace_text`) with one,
+		 * `edit_text`, whose payload is a list of Delta steps.
+		 *
+		 * A room remembers the number it was written with (see
+		 * PROTOCOL_META_KEY). A room written with a lower number is started
+		 * over from the saved post when it is loaded (see load_room()).
 		 *
 		 * @since 7.2.0
 		 * @var int
 		 */
-		const PROTOCOL_VERSION = 2;
+		const PROTOCOL_VERSION = 4;
+
+		/**
+		 * Room-meta key that holds the protocol version a room was written
+		 * with. It is stamped when the room's first document is stored,
+		 * beside the engine lineage, and goes away with the room when the
+		 * room is reset.
+		 *
+		 * @since 0.0.3
+		 * @var string
+		 */
+		const PROTOCOL_META_KEY = 'intent_log_protocol';
+
+		/**
+		 * The text edit types of protocol 3 and earlier. No tab may send
+		 * them, and a stored row of one of these types marks a room this
+		 * version cannot read.
+		 *
+		 * @since 0.0.3
+		 * @var string[]
+		 */
+		const REMOVED_EDIT_TYPES = array( 'insert_text', 'delete_text', 'replace_text' );
+
+		/**
+		 * The most parts one edit from a tab may have (see
+		 * is_usable_text_slices()). An edit gets one more part for each
+		 * split of its text that it had not seen.
+		 *
+		 * @since 0.0.3
+		 * @var int
+		 */
+		const MAX_TEXT_SLICES = 64;
 
 		/**
 		 * Update type: client-authored intent (stored transformed; when the
@@ -146,12 +195,16 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * Storage backend.
 		 *
 		 * @since 7.2.0
-		 * @var WP_Sync_Storage
+		 * @var WP_RTC_Storage
 		 */
-		private WP_Sync_Storage $storage;
+		private WP_RTC_Storage $storage;
 
 		/**
-		 * Per-request cache of room state, keyed by room.
+		 * Loaded room state, keyed by room. Each entry remembers the id of
+		 * the room's newest stored row at the time it was loaded (its
+		 * `cursor`), and load_room() uses the entry only while that row is
+		 * still the newest. Row ids only grow and are never used twice, so
+		 * a write or a reset by another process always shows.
 		 *
 		 * @since 7.2.0
 		 * @var array<string, array>
@@ -169,13 +222,22 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		private array $debug_stash = array();
 
 		/**
+		 * The newest position of a room after this request's commit, keyed
+		 * by room. The read half of the same request sends it as `seq`.
+		 *
+		 * @since 0.0.3
+		 * @var array<string, int>
+		 */
+		private array $head_seq_stash = array();
+
+		/**
 		 * Constructor.
 		 *
 		 * @since 7.2.0
 		 *
-		 * @param WP_Sync_Storage $storage Storage backend.
+		 * @param WP_RTC_Storage $storage Storage backend.
 		 */
-		public function __construct( WP_Sync_Storage $storage ) {
+		public function __construct( WP_RTC_Storage $storage ) {
 			$this->storage = $storage;
 		}
 
@@ -244,7 +306,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 		/**
 		 * Acquires the per-room ingest lock (Core-style options-row lock;
-		 * see WP_Sync_Room_Lock for why not GET_LOCK).
+		 * see WP_RTC_Room_Lock for why not GET_LOCK).
 		 *
 		 * @since 7.2.0
 		 *
@@ -253,7 +315,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 */
 		private function acquire_room_lock( string $room ) {
 			// 5s budget; a plan is milliseconds, so contention clears fast.
-			$token = WP_Sync_Room_Lock::acquire( $this->room_lock_name( $room ), 5.0 );
+			$token = WP_RTC_Room_Lock::acquire( $this->room_lock_name( $room ), 5.0 );
 			if ( is_wp_error( $token ) ) {
 				// Budget exhausted: the client retries on its normal poll
 				// cadence.
@@ -272,7 +334,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param string $room Room identifier.
 		 */
 		private function release_room_lock( string $room ): void {
-			WP_Sync_Room_Lock::release(
+			WP_RTC_Room_Lock::release(
 				$this->room_lock_name( $room ),
 				(string) ( $this->room_lock_tokens[ $room ] ?? '' )
 			);
@@ -291,9 +353,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @return string Lock name.
 		 */
 		private function room_lock_name( string $room ): string {
-			global $wpdb;
-
-			return $wpdb->prefix . 'sync_ingest_' . md5( $room );
+			return WP_RTC_Room_Lock::name_for_room( $room );
 		}
 
 		/**
@@ -327,14 +387,94 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$lock_wait_ms = round( ( microtime( true ) - $lock_started ) * 1000, 1 );
 			if ( is_wp_error( $lock ) ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-sync: ingest lock timeout for {$room} after {$lock_wait_ms}ms" );
+				do_action( 'qm/debug', "wp-rtc: ingest lock timeout for {$room} after {$lock_wait_ms}ms" );
 				return $lock;
 			}
 			try {
-				return $this->handle_updates_locked( $room, $client_id, $updates, $context, $lock_wait_ms );
+				return $this->handle_updates_in_one_batch( $room, $client_id, $updates, $context, $lock_wait_ms );
 			} finally {
 				$this->release_room_lock( $room );
 			}
+		}
+
+		/**
+		 * Runs the commit so that the rows of one request are stored
+		 * together or not at all, where the storage can do that. A commit
+		 * is many writes: one per edit, plus markers, review items and a
+		 * snapshot. A failure in the middle must not leave half of them
+		 * stored, because the sender tries the whole request again.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room         Room identifier.
+		 * @param int    $client_id    Client identifier.
+		 * @param array  $updates      Typed updates.
+		 * @param array  $context      Transport context.
+		 * @param float  $lock_wait_ms Time spent acquiring the ingest lock.
+		 * @return array|WP_Error array( 'dispositions' => array ) or error.
+		 * @throws Throwable Whatever the commit raises, after the batch
+		 *                   was thrown away.
+		 */
+		private function handle_updates_in_one_batch( string $room, int $client_id, array $updates, array $context, float $lock_wait_ms ) {
+			if ( ! $this->storage_has_batches( $room ) || ! $this->storage->begin_batch() ) {
+				return $this->handle_updates_locked( $room, $client_id, $updates, $context, $lock_wait_ms );
+			}
+
+			try {
+				$result = $this->handle_updates_locked( $room, $client_id, $updates, $context, $lock_wait_ms );
+			} catch ( Throwable $error ) {
+				$this->storage->rollback_batch();
+				unset( $this->room_state[ $room ] );
+				throw $error;
+			}
+
+			if ( is_wp_error( $result ) ) {
+				$this->storage->rollback_batch();
+				unset( $this->room_state[ $room ] );
+				return $result;
+			}
+			if ( ! $this->storage->commit_batch() ) {
+				unset( $this->room_state[ $room ] );
+				return new WP_Error(
+					'rest_sync_storage_error',
+					__( 'Failed to store sync update.', 'gutenberg' ),
+					array( 'status' => 500 )
+				);
+			}
+
+			return $result;
+		}
+
+		/**
+		 * Whether a commit to this room runs as one batch of writes.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room Room identifier.
+		 * @return bool Whether the storage offers batches and they are on.
+		 */
+		private function storage_has_batches( string $room ): bool {
+			if (
+				! method_exists( $this->storage, 'begin_batch' ) ||
+				! method_exists( $this->storage, 'commit_batch' ) ||
+				! method_exists( $this->storage, 'rollback_batch' )
+			) {
+				return false;
+			}
+
+			/**
+			 * Filters whether the rows of one request are stored in one
+			 * database transaction. Return false where the connection
+			 * already runs inside a transaction of its own, because
+			 * starting one ends the other. The plugin's own PHPUnit
+			 * suite does that: WordPress runs each test in a transaction.
+			 *
+			 * @since 0.0.3
+			 *
+			 * @param bool   $enabled Default true.
+			 * @param string $room    Room identifier.
+			 */
+			return (bool) apply_filters( 'wp_rtc_commit_in_transaction', true, $room );
 		}
 
 		/**
@@ -355,110 +495,167 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return $state;
 			}
 
-			$actor_id      = self::actor_id( $client_id );
-			$base_seq      = (int) ( $state['base_seq'] ?? 0 );
-			$head_seq      = $base_seq + count( $state['log'] );
-			$intents       = array();
-			$resolutions   = array();
-			$cancels       = array();
-			$invalid       = array();
-			$submitted_ids = array();
-			foreach ( $updates as $update ) {
-				if ( self::UPDATE_TYPE_RESOLVED === $update['type'] ) {
-					$resolution = json_decode( $update['data'], true );
-					if (
-						! is_array( $resolution ) ||
-						! is_string( $resolution['proposalId'] ?? null ) || '' === $resolution['proposalId'] ||
-						! in_array( $resolution['resolution'] ?? null, array( 'restored', 'dismissed' ), true )
-					) {
-						return new WP_Error(
-							'rest_sync_invalid_intent',
-							__( 'Malformed proposal resolution.', 'gutenberg' ),
-							array( 'status' => 400 )
-						);
-					}
-					$resolutions[] = $resolution;
+			$actor_id = self::actor_id( $client_id );
+			$base_seq = (int) ( $state['base_seq'] ?? 0 );
+			$head_seq = $base_seq + count( $state['log'] );
+
+			// 1. Read the rows. A bad row is refused here, by itself.
+			$decoded = self::decode_updates( $updates, $actor_id, $head_seq );
+			if ( $decoded['refused'] > 0 ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+				do_action( 'qm/debug', "wp-rtc: {$decoded['refused']} malformed row(s) refused in {$room}" );
+			}
+			$stored = $this->store_refusals( $room, $client_id, $decoded['refusals'], $state );
+			if ( is_wp_error( $stored ) ) {
+				return $stored;
+			}
+
+			// 2. Cancellations of edits that have no verdict yet.
+			$cancel_dispositions = $this->apply_cancels( $room, $client_id, $decoded['cancels'], $state );
+			if ( is_wp_error( $cancel_dispositions ) ) {
+				return $cancel_dispositions;
+			}
+
+			// 3. Drop repeats, edits based below the stored history, edits
+			// sent before the answer to the sender's earlier ones, and edits
+			// whose set-aside mark cannot be taken. A script save is not made
+			// on top of the script's own earlier edits, so its edits are
+			// combined with every row after their position, also rows by the
+			// same actor.
+			$stale         = array();
+			$bad_marks     = array();
+			$one_at_a_time = WP_Intent_Log_Base_Seq_Preflight::WRITER_CLIENT_ID !== $client_id;
+			$units         = self::drop_repeats( $decoded['intents'], $state, $base_seq, $one_at_a_time, $stale, $bad_marks );
+			$stored        = $this->store_refusals( $room, $client_id, $bad_marks, $state );
+			if ( is_wp_error( $stored ) ) {
+				return $stored;
+			}
+
+			// 4. Markup the author may not publish is held for approval.
+			list( $units, $requires_approval ) = self::split_by_markup_policy( $units );
+			$doc_at                            = self::document_reader( $state );
+			$stored                            = $this->park_for_approval( $room, $client_id, $requires_approval, $head_seq, $doc_at, $state );
+			if ( is_wp_error( $stored ) ) {
+				return $stored;
+			}
+
+			// 5. Combine the edits with every row stored after their
+			// position. The server keeps no memory of an author's set-aside
+			// edits between requests: a tab that types on top of one marks
+			// those edits itself (`setAside`).
+			$plan = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
+
+			// 6. Store the result.
+			$stored = $this->store_plan( $room, $client_id, $plan, $head_seq, $doc_at, $state );
+			if ( is_wp_error( $stored ) ) {
+				return $stored;
+			}
+
+			// 7. Growth bound: append a compaction checkpoint (and trim
+			// behind the previous one) once the retained window is large
+			// enough.
+			$accepted_count = 0;
+			foreach ( $plan['rows'] as $row ) {
+				if ( null !== $row['accepted'] ) {
+					++$accepted_count;
+				}
+			}
+			$checkpointed = $this->maybe_checkpoint(
+				$room,
+				$client_id,
+				$head_seq - $state['snapshot_seq'] + $accepted_count,
+				$head_seq + $accepted_count,
+				$plan['headDoc']
+			);
+			$this->note_commit( $room, $context, $lock_wait_ms, $state, $plan, $stale, $requires_approval, $head_seq + $accepted_count, $checkpointed );
+			$this->head_seq_stash[ $room ] = $head_seq + $accepted_count;
+
+			// 8. Review decisions, after the edits.
+			$refused_decisions = $this->apply_decisions( $room, $client_id, $actor_id, $decoded['resolutions'], $state );
+			if ( is_wp_error( $refused_decisions ) ) {
+				return $refused_decisions;
+			}
+
+			unset( $this->room_state[ $room ] ); // Rows changed.
+
+			// 9. One answer per row, in the order the rows were sent.
+			return array(
+				'dispositions' => self::build_answers( $decoded['answers'], $state, $stale, $cancel_dispositions, $refused_decisions ),
+			);
+		}
+
+		/**
+		 * Stores the refusals of malformed edits.
+		 *
+		 * The refusal of a malformed edit is stored like any other
+		 * verdict, so the same row sent again gets the same answer.
+		 * Without the marker the answer could change: an edit refused
+		 * because its base was past the end of the history would be
+		 * applied once the history had grown.
+		 *
+		 * An edit refused as `stale-base` (further down) needs no
+		 * marker. The start of the stored history only moves forward,
+		 * and a row by the same sender stays in the history after the
+		 * edit's position, so a repeat is refused again. A marker would
+		 * also reach the author's tab before the answer does, and settle
+		 * the edit there before the tab has recovered its text.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room      Room identifier.
+		 * @param int    $client_id Client identifier.
+		 * @param array  $refusals  Edit id => refusal, from decode_updates().
+		 * @param array  $state     Room state. Its verdicts are updated.
+		 * @return true|WP_Error True, or a storage error.
+		 */
+		private function store_refusals( string $room, int $client_id, array $refusals, array &$state ) {
+			foreach ( $refusals as $intent_id => $verdict ) {
+				if ( isset( $state['settled'][ $intent_id ] ) ) {
 					continue;
 				}
-				if ( self::UPDATE_TYPE_CANCEL === $update['type'] ) {
-					$cancel = json_decode( $update['data'], true );
-					if (
-						! is_array( $cancel ) ||
-						! is_string( $cancel['cancelId'] ?? null ) || '' === $cancel['cancelId'] ||
-						! is_array( $cancel['intentIds'] ?? null ) || array() === $cancel['intentIds']
-					) {
-						return new WP_Error(
-							'rest_sync_invalid_intent',
-							__( 'Malformed intent cancellation.', 'gutenberg' ),
-							array( 'status' => 400 )
-						);
-					}
-					$cancels[] = $cancel;
-					continue;
-				}
-				if ( self::UPDATE_TYPE_INTENT !== $update['type'] ) {
+				$stored = $this->add_row(
+					$room,
+					$client_id,
+					self::UPDATE_TYPE_VOIDED,
+					array(
+						'intentId' => $intent_id,
+						'reason'   => $verdict['reason'],
+					)
+				);
+				if ( ! $stored ) {
 					return new WP_Error(
-						'rest_invalid_update_type',
-						__( 'Clients may only send intent, cancel, or resolution updates to an intent-log room.', 'gutenberg' ),
-						array( 'status' => 400 )
+						'rest_sync_storage_error',
+						__( 'Failed to store sync update.', 'gutenberg' ),
+						array( 'status' => 500 )
 					);
 				}
-				$intent    = json_decode( $update['data'], true );
-				$intent_id = is_array( $intent ) && is_string( $intent['intentId'] ?? null ) && '' !== $intent['intentId']
-					? $intent['intentId']
-					: null;
-
-				/*
-				 * Malformed rows settle PER-INTENT as `invalid-payload`
-				 * voids instead of failing the whole request: a request-
-				 * level 400 would let one bad row (a client bug, or a
-				 * hostile crafted row) starve every valid edit in the batch
-				 * and wedge the author's outbox in a permanent retry loop.
-				 * Rows without even a recoverable intentId are dropped —
-				 * nothing could correlate their disposition anyway.
-				 */
-				$envelope_ok = null !== $intent_id &&
-					! array_key_exists( 'textSlices', $intent ) &&
-					! array_key_exists( 'authoredPayload', $intent ) &&
-					is_int( $intent['baseSeq'] ?? null ) && $intent['baseSeq'] >= 0 &&
-					$intent['baseSeq'] <= $head_seq &&
-					is_string( $intent['type'] ?? null ) &&
-					is_array( $intent['payload'] ?? null ) &&
-					( null === ( $intent['txnId'] ?? null ) || is_string( $intent['txnId'] ) );
-				// Payloads reach typed planner/document code: validate the
-				// full vocabulary schema up front so a malformed intent
-				// voids cleanly instead of fataling mid-plan.
-				if ( ! $envelope_ok || ! WP_Intent_Log_Planner::is_valid_payload( $intent['type'], $intent['payload'] ) ) {
-					if ( null !== $intent_id ) {
-						$submitted_ids[]       = $intent_id;
-						$invalid[ $intent_id ] = array(
-							'status' => 'voided',
-							'reason' => 'invalid-payload',
-						);
-					}
-					continue;
-				}
-				// Attribution is a server-side fact: stamp, never trust.
-				$intent['actorId'] = $actor_id;
-				$intent['txnId']   = $intent['txnId'] ?? null;
-				$intents[]         = $intent;
-				$submitted_ids[]   = $intent_id;
-			}
-			if ( count( $invalid ) > 0 ) {
-				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', 'wp-sync: ' . count( $invalid ) . " invalid intent(s) voided in {$room}" );
+				$state['settled'][ $intent_id ] = $verdict;
 			}
 
-			/*
-			 * Intent cancellations (the pre-settle undo lane).
-			 * All-or-nothing per cancel row: if ANY target already settled
-			 * (other than as canceled), nothing cancels and the cancel acks
-			 * `cancel-too-late` — the client resurrects the unit from the
-			 * accepted rows. Confirmed targets settle as voided/`canceled`
-			 * marker rows: idempotent against redelivery, dead against a
-			 * late-arriving copy of the intent, and same-batch copies drop
-			 * in the settled filter below.
-			 */
+			return true;
+		}
+
+		/**
+		 * Applies the cancellations of one request.
+		 *
+		 * Intent cancellations (the pre-settle undo lane).
+		 * All-or-nothing per cancel row: if ANY target already settled
+		 * (other than as canceled), nothing cancels and the cancel acks
+		 * `cancel-too-late` — the client resurrects the unit from the
+		 * accepted rows. Confirmed targets settle as voided/`canceled`
+		 * marker rows: idempotent against redelivery, dead against a
+		 * late-arriving copy of the intent, and same-batch copies drop
+		 * in the settled filter below.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room      Room identifier.
+		 * @param int    $client_id Client identifier.
+		 * @param array  $cancels   Cancel rows, from decode_updates().
+		 * @param array  $state     Room state. Its verdicts are updated.
+		 * @return array|WP_Error Cancel id => answer, or a storage error.
+		 */
+		private function apply_cancels( string $room, int $client_id, array $cancels, array &$state ) {
 			$cancel_dispositions = array();
 			foreach ( $cancels as $cancel ) {
 				$targets  = array_values( array_filter( $cancel['intentIds'], 'is_string' ) );
@@ -471,10 +668,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					}
 				}
 				if ( $too_late ) {
-					$cancel_dispositions[] = array(
-						'intentId' => $cancel['cancelId'],
-						'status'   => 'voided',
-						'reason'   => 'cancel-too-late',
+					$cancel_dispositions[ $cancel['cancelId'] ] = array(
+						'status' => 'voided',
+						'reason' => 'cancel-too-late',
 					);
 					continue;
 				}
@@ -503,64 +699,116 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						'reason' => 'canceled',
 					);
 				}
-				$cancel_dispositions[] = array(
-					'intentId' => $cancel['cancelId'],
-					'status'   => 'applied',
-				);
+				$cancel_dispositions[ $cancel['cancelId'] ] = array( 'status' => 'applied' );
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', 'wp-sync: canceled ' . count( $targets ) . " queued intent(s) in {$room}" );
+				do_action( 'qm/debug', 'wp-rtc: canceled ' . count( $targets ) . " queued intent(s) in {$room}" );
 			}
 
-			// Group first, then drop already-settled intents within units, so
-			// a redelivered prefix cannot fuse two distinct units (mirrors the
-			// JS engine's serverIngestBatch). The in-batch set extends the
-			// idempotency to duplicates WITHIN one request: the settled map
-			// is only populated after planning. Intents authored BELOW the
-			// retention horizon (baseSeq < base_seq — the priors they need
-			// were compacted away, so a one-sided transform is impossible)
-			// settle immediately as stale voids without planning; the client
-			// re-derives the work from its editor tree after its reset.
+			return $cancel_dispositions;
+		}
+
+		/**
+		 * Groups the edits of one request into units and drops the ones
+		 * that need no combining.
+		 *
+		 * Group first, then drop already-settled intents within units, so
+		 * a redelivered prefix cannot fuse two distinct units (mirrors the
+		 * JS engine's serverIngestBatch). The in-batch set extends the
+		 * idempotency to duplicates WITHIN one request: the settled map
+		 * is only populated after planning.
+		 *
+		 * Three kinds of fresh edit are refused here, without planning:
+		 *
+		 * - An edit made BELOW the start of the stored history (baseSeq <
+		 *   base_seq). The rows it would be combined with were trimmed
+		 *   away. It is refused as `stale-base`, and the tab works its
+		 *   edit out again from what its editor shows.
+		 * - An edit whose set-aside mark cannot be taken (see
+		 *   WP_Intent_Log_Planner::is_valid_set_aside()). It is refused as
+		 *   `invalid-payload`, and the refusal is stored.
+		 * - An unmarked edit that names a position with a row of its own
+		 *   sender after it. A tab sends one group, waits for the answer,
+		 *   and only then sends the next, so this edit was sent too early
+		 *   and its positions would count the sender's row twice. It is
+		 *   refused as `stale-base`.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $intents       Usable edits, from decode_updates().
+		 * @param array $state         Room state.
+		 * @param int   $base_seq      Where the stored history starts.
+		 * @param bool  $one_at_a_time Whether the sender is held to one
+		 *                             group at a time. False for a script
+		 *                             save.
+		 * @param array $stale         Filled with edit id => `stale-base` refusal.
+		 * @param array $bad_marks     Filled with edit id => `invalid-payload`
+		 *                             refusal, for the commit to store.
+		 * @return array[] The units left to combine.
+		 */
+		private static function drop_repeats( array $intents, array $state, int $base_seq, bool $one_at_a_time, array &$stale, array &$bad_marks ): array {
 			$seen_in_batch = array();
-			$stale         = array();
 			$units         = array();
 			foreach ( WP_Intent_Log_Planner::group_units( $intents ) as $unit ) {
-				$fresh = array_values(
-					array_filter(
-						$unit,
-						function ( $intent ) use ( $state, $base_seq, &$seen_in_batch, &$stale ) {
-							$intent_id = $intent['intentId'];
-							if ( isset( $state['settled'][ $intent_id ] ) || isset( $seen_in_batch[ $intent_id ] ) ) {
-								return false;
-							}
-							$seen_in_batch[ $intent_id ] = true;
-							if ( $intent['baseSeq'] < $base_seq ) {
-								$stale[ $intent_id ] = array(
-									'status' => 'voided',
-									'reason' => 'stale-base',
-								);
-								return false;
-							}
-							return true;
+				$fresh = array();
+				foreach ( $unit as $intent ) {
+					$intent_id = $intent['intentId'];
+					if ( isset( $state['settled'][ $intent_id ] ) || isset( $seen_in_batch[ $intent_id ] ) ) {
+						continue;
+					}
+					$seen_in_batch[ $intent_id ] = true;
+					if ( $intent['baseSeq'] < $base_seq ) {
+						$stale[ $intent_id ] = array(
+							'status' => 'voided',
+							'reason' => 'stale-base',
+						);
+						continue;
+					}
+					if ( isset( $intent['setAside'] ) ) {
+						if ( ! WP_Intent_Log_Planner::is_valid_set_aside( $intent, $state['log'], $base_seq ) ) {
+							$bad_marks[ $intent_id ] = array(
+								'status' => 'voided',
+								'reason' => 'invalid-payload',
+							);
+							continue;
 						}
-					)
-				);
+					} elseif ( $one_at_a_time && WP_Intent_Log_Planner::follows_own_row( $intent, $state['log'], $base_seq ) ) {
+						$stale[ $intent_id ] = array(
+							'status' => 'voided',
+							'reason' => 'stale-base',
+						);
+						continue;
+					}
+					$fresh[] = $intent;
+				}
 				if ( count( $fresh ) > 0 ) {
 					$units[] = $fresh;
 				}
 			}
 
-			/*
-			 * Capability enforcement (the kses lane): when the authoring user
-			 * lacks `unfiltered_html`, an intent whose payload carries
-			 * protected markup never reaches the planner — its WHOLE unit (a
-			 * batch of edits made together) parks as a `requires-approval`
-			 * proposal instead. This closes the laundering hole where a
-			 * filtered user's markup would otherwise materialize into every
-			 * collaborator's editor and then persist under a privileged
-			 * saver's capability. Restoring the proposal re-authors the
-			 * content as ordinary intents under the RESTORER's capability, so
-			 * approval semantics need no separate machinery.
-			 */
+			return $units;
+		}
+
+		/**
+		 * Splits the units into those to combine and those to hold for
+		 * approval.
+		 *
+		 * Capability enforcement (the kses lane): when the authoring user
+		 * lacks `unfiltered_html`, an intent whose payload carries
+		 * protected markup never reaches the planner — its WHOLE unit (a
+		 * batch of edits made together) parks as a `requires-approval`
+		 * proposal instead. This closes the laundering hole where a
+		 * filtered user's markup would otherwise materialize into every
+		 * collaborator's editor and then persist under a privileged
+		 * saver's capability. Restoring the proposal re-authors the
+		 * content as ordinary intents under the RESTORER's capability, so
+		 * approval semantics need no separate machinery.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array[] $units Units of edits.
+		 * @return array{array[], array[]} Units to combine, units to hold.
+		 */
+		private static function split_by_markup_policy( array $units ): array {
 			$requires_approval = array();
 			if ( ! current_user_can( 'unfiltered_html' ) ) {
 				$kept = array();
@@ -581,9 +829,26 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$units = $kept;
 			}
 
+			return array( $units, $requires_approval );
+		}
+
+		/**
+		 * A function that gives the document at a position of a loaded
+		 * room, replayed from the nearest document it already has.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $state Room state.
+		 * @return callable Position => document.
+		 */
+		private static function document_reader( array $state ): callable {
+			$base_seq  = (int) $state['base_seq'];
 			$log       = $state['log'];
-			$doc_cache = array( $base_seq => $state['genesis'] );
-			$doc_at    = function ( int $seq ) use ( $log, $base_seq, &$doc_cache ): array {
+			$doc_cache = array(
+				$base_seq              => $state['genesis'],
+				$state['snapshot_seq'] => $state['snapshot_doc'],
+			);
+			return static function ( int $seq ) use ( $log, $base_seq, &$doc_cache ): array {
 				if ( isset( $doc_cache[ $seq ] ) ) {
 					return $doc_cache[ $seq ];
 				}
@@ -600,10 +865,24 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$doc_cache[ $seq ] = $doc;
 				return $doc;
 			};
+		}
 
-			// Park capability-gated units as proposals (same row shape as
-			// planner escalations, so replay/retention/resolution machinery
-			// applies unchanged).
+		/**
+		 * Stores the units held for approval as review items, in the same
+		 * row shape as the planner's set-aside edits, so replay, retention
+		 * and review decisions treat them alike.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string   $room              Room identifier.
+		 * @param int      $client_id         Client identifier.
+		 * @param array[]  $requires_approval Units to hold.
+		 * @param int      $head_seq          The newest position before this commit.
+		 * @param callable $doc_at            Position => document.
+		 * @param array    $state             Room state. Updated.
+		 * @return true|WP_Error True, or a storage error.
+		 */
+		private function park_for_approval( string $room, int $client_id, array $requires_approval, int $head_seq, callable $doc_at, array &$state ) {
 			foreach ( $requires_approval as $unit ) {
 				foreach ( $unit as $intent ) {
 					$intent_id = $intent['intentId'];
@@ -629,7 +908,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 							array( 'status' => 500 )
 						);
 					}
-					$state['proposals_open'][ $intent_id ] = true;
+					$state['proposals_open'][ $intent_id ] = array(
+						'reason'  => self::ESCALATION_REQUIRES_APPROVAL,
+						'actorId' => $intent['actorId'],
+					);
 					$state['settled'][ $intent_id ]        = array(
 						'status' => 'escalated',
 						'reason' => self::ESCALATION_REQUIRES_APPROVAL,
@@ -637,23 +919,33 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 			}
 
-			// The batch's frame continues from this actor's earlier set-aside
-			// intents, so a typist whose editor still shows a set-aside
-			// letter parks the keystrokes that follow it beside it (rule 6
-			// across requests) instead of landing them misplaced.
-			$plan = WP_Intent_Log_Planner::plan_batch(
-				$units,
-				$state['log'],
-				$doc_at,
-				$base_seq,
-				WP_Intent_Log_Planner::seed_frame_state( $state['parked'][ $actor_id ] ?? array() )
-			);
+			return true;
+		}
 
-			// Commit the plan to storage.
+		/**
+		 * Stores what the planner decided: accepted edits, set-aside edits
+		 * and markers for the ones thrown away.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string   $room      Room identifier.
+		 * @param int      $client_id Client identifier.
+		 * @param array    $plan      The planner's result.
+		 * @param int      $head_seq  The newest position before this commit.
+		 * @param callable $doc_at    Position => document.
+		 * @param array    $state     Room state. Updated.
+		 * @return true|WP_Error True, or a storage error.
+		 */
+		private function store_plan( string $room, int $client_id, array $plan, int $head_seq, callable $doc_at, array &$state ) {
+			$seq = $head_seq;
 			foreach ( $plan['rows'] as $row ) {
 				$intent_id = $row['intent']['intentId'];
 				if ( null !== $row['accepted'] ) {
 					$accepted = $row['accepted'];
+
+					// The room's position after this edit, stored with it.
+					// Nobody has to count rows to know where an edit sits.
+					$accepted['seq'] = ++$seq;
 
 					/*
 					 * The row stores the transformed form (its coordinates
@@ -683,7 +975,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					);
 					$stored              = $this->add_row( $room, $client_id, self::UPDATE_TYPE_PARKED, $proposal );
 					// Same-request resolutions can target it.
-					$state['proposals_open'][ $intent_id ] = true;
+					$state['proposals_open'][ $intent_id ] = array(
+						'reason'  => $proposal['reason'],
+						'actorId' => $proposal['actorId'],
+					);
 				} else {
 					$stored = true;
 				}
@@ -710,24 +1005,27 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$state['settled'][ $intent_id ] = $row['disposition'];
 			}
 
-			// Growth bound: append a compaction checkpoint (and trim behind
-			// the previous one) once the retained window is large enough.
-			$accepted_count = 0;
-			foreach ( $plan['rows'] as $row ) {
-				if ( null !== $row['accepted'] ) {
-					++$accepted_count;
-				}
-			}
-			$checkpointed = $this->maybe_checkpoint(
-				$room,
-				$client_id,
-				count( $state['log'] ) + $accepted_count,
-				$head_seq + $accepted_count,
-				$plan['headDoc']
-			);
+			return true;
+		}
 
-			// Breadcrumbs + the debug envelope stash (attached by the read
-			// half of this same request when the client opted in).
+		/**
+		 * Reports what a commit did to Query Monitor, and keeps the
+		 * numbers for the debug section of the answer when the tab asked
+		 * for it (the read half of the same request attaches them).
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string  $room              Room identifier.
+		 * @param array   $context           Transport context (debug opt-in).
+		 * @param float   $lock_wait_ms      Time spent acquiring the lock.
+		 * @param array   $state             Room state.
+		 * @param array   $plan              The planner's result.
+		 * @param array   $stale             Edits refused as `stale-base`.
+		 * @param array[] $requires_approval Units held for approval.
+		 * @param int     $new_head_seq      The newest position after this commit.
+		 * @param bool    $checkpointed      Whether a checkpoint was written.
+		 */
+		private function note_commit( string $room, array $context, float $lock_wait_ms, array $state, array $plan, array $stale, array $requires_approval, int $new_head_seq, bool $checkpointed ): void {
 			$plan_counts = array(
 				'applied'   => 0,
 				'escalated' => 0,
@@ -743,35 +1041,58 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$plan_counts['approval'] = array_sum( array_map( 'count', $requires_approval ) );
 			if ( $plan_counts['escalated'] > 0 ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-sync: {$plan_counts['escalated']} intent(s) escalated for review in {$room}" );
+				do_action( 'qm/debug', "wp-rtc: {$plan_counts['escalated']} intent(s) escalated for review in {$room}" );
 			}
 			if ( $plan_counts['approval'] > 0 ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-sync: {$plan_counts['approval']} intent(s) parked for approval in {$room} (author lacks unfiltered_html)" );
+				do_action( 'qm/debug', "wp-rtc: {$plan_counts['approval']} intent(s) parked for approval in {$room} (author lacks unfiltered_html)" );
 			}
 			if ( $plan_counts['stale'] > 0 ) {
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-sync: {$plan_counts['stale']} stale-base intent(s) voided in {$room} (client below retention horizon)" );
+				do_action( 'qm/debug', "wp-rtc: {$plan_counts['stale']} stale-base intent(s) voided in {$room} (client below retention horizon)" );
 			}
 			if ( ! empty( $context['debug'] ) ) {
 				$this->debug_stash[ $room ] = array(
 					'lock_wait_ms' => $lock_wait_ms,
 					'window_rows'  => count( $state['log'] ),
-					'head_seq'     => $head_seq + $accepted_count,
+					'head_seq'     => $new_head_seq,
 					'plan'         => $plan_counts,
 					'checkpoint'   => $checkpointed,
 				);
 			}
+		}
 
-			/*
-			 * Resolutions, after intents: close open proposals. Idempotent by
-			 * proposalId — a redelivered, concurrent, or trimmed-and-resolved
-			 * (unknown) id acks as resolved without a new row; only a
-			 * currently-open proposal appends one.
-			 */
-			foreach ( $resolutions as $resolution ) {
+		/**
+		 * Applies the review decisions of one request.
+		 *
+		 * Resolutions, after intents: close open proposals. Idempotent by
+		 * proposalId — a redelivered, concurrent, or trimmed-and-resolved
+		 * (unknown) id acks as resolved without a new row; only a
+		 * currently-open proposal appends one, and only when the sender
+		 * may decide it (see may_decide()). A refused decision leaves
+		 * the proposal open.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room        Room identifier.
+		 * @param int    $client_id   Client identifier.
+		 * @param string $actor_id    The sender.
+		 * @param array  $resolutions Decision rows, from decode_updates().
+		 * @param array  $state       Room state. Updated.
+		 * @return array|WP_Error The places (in `$resolutions`) of the
+		 *                        refused decisions as keys, or a storage error.
+		 */
+		private function apply_decisions( string $room, int $client_id, string $actor_id, array $resolutions, array &$state ) {
+			$refused_decisions = array();
+			foreach ( $resolutions as $index => $resolution ) {
 				$proposal_id = $resolution['proposalId'];
 				if ( isset( $state['proposals_open'][ $proposal_id ] ) && ! isset( $state['resolved'][ $proposal_id ] ) ) {
+					if ( ! self::may_decide( $state['proposals_open'][ $proposal_id ], $resolution['resolution'] ) ) {
+						$refused_decisions[ $index ] = true;
+						// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+						do_action( 'qm/debug', "wp-rtc: refused a review decision in {$room} (the sender may not decide this item)" );
+						continue;
+					}
 					$stored = $this->add_row(
 						$room,
 						$client_id,
@@ -794,29 +1115,456 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 			}
 
-			$this->room_state[ $room ] = null; // Invalidate: rows changed.
+			return $refused_decisions;
+		}
 
+		/**
+		 * Builds the answer: one verdict per row, in the order sent.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array[] $answers             One entry per row, from decode_updates().
+		 * @param array   $state               Room state after the commit.
+		 * @param array   $stale               Edits refused as `stale-base`.
+		 * @param array   $cancel_dispositions Cancel id => answer.
+		 * @param array   $refused_decisions   Places of the refused decisions.
+		 * @return array[] The verdicts.
+		 */
+		private static function build_answers( array $answers, array $state, array $stale, array $cancel_dispositions, array $refused_decisions ): array {
 			$dispositions = array();
-			foreach ( $submitted_ids as $intent_id ) {
-				$dispositions[] = array_merge(
-					array( 'intentId' => $intent_id ),
-					$state['settled'][ $intent_id ]
-						?? $stale[ $intent_id ]
-						?? $invalid[ $intent_id ]
-						?? array( 'status' => 'unknown' )
-				);
-			}
-			foreach ( $resolutions as $resolution ) {
-				$dispositions[] = array(
-					'intentId' => $resolution['proposalId'],
-					'status'   => 'resolved',
-				);
-			}
-			foreach ( $cancel_dispositions as $cancel_disposition ) {
-				$dispositions[] = $cancel_disposition;
+			foreach ( $answers as $answer ) {
+				$id = $answer['id'];
+				switch ( $answer['kind'] ) {
+					case 'intent':
+						$dispositions[] = array_merge(
+							array( 'intentId' => $id ),
+							$state['settled'][ $id ]
+								?? $stale[ $id ]
+								?? $answer['verdict']
+								?? array( 'status' => 'unknown' )
+						);
+						break;
+					case 'resolution':
+						if ( isset( $refused_decisions[ $answer['index'] ] ) ) {
+							$dispositions[] = array(
+								'intentId' => $id,
+								'status'   => 'refused',
+								'reason'   => 'not-allowed',
+							);
+							break;
+						}
+						$dispositions[] = array(
+							'intentId' => $id,
+							'status'   => 'resolved',
+						);
+						break;
+					case 'cancel':
+						$dispositions[] = array_merge( array( 'intentId' => $id ), $cancel_dispositions[ $id ] );
+						break;
+					default:
+						$dispositions[] = $answer['verdict'];
+				}
 			}
 
-			return array( 'dispositions' => $dispositions );
+			return $dispositions;
+		}
+
+		/**
+		 * Reads the rows of one request and sorts them into edits, review
+		 * decisions and cancellations.
+		 *
+		 * A row that cannot be used is refused by itself and never fails
+		 * the request: one bad row (a client bug, or a hostile crafted
+		 * row) must not keep the good edits beside it from being stored,
+		 * which would leave their author sending them again forever.
+		 *
+		 * Every row gets one entry in `answers`, in the order sent, so
+		 * the sender gets one answer per row. An entry is one of:
+		 *
+		 * - `intent`: an edit. Its verdict is known after the commit. A
+		 *   malformed edit with a readable id carries its refusal as
+		 *   `verdict`, used unless the id already has a stored verdict.
+		 *   The first row with an id decides for that id: `refusals`
+		 *   lists the ids whose first row was malformed, for the commit
+		 *   to store, and a later good row with such an id is not used.
+		 * - `resolution` or `cancel`: a usable review decision or
+		 *   cancellation, answered by the commit. A `resolution` carries
+		 *   its place in `resolutions` as `index`.
+		 * - `refused`: a complete refusal. A row with no readable id is
+		 *   named by `row`, its place in the request counted from 0.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array  $updates  Typed updates as sent.
+		 * @param string $actor_id The sender, stamped on every edit.
+		 * @param int    $head_seq The newest position in the room.
+		 * @return array{intents: array[], resolutions: array[], cancels: array[], answers: array[], refusals: array<string, array>, refused: int}
+		 */
+		private static function decode_updates( array $updates, string $actor_id, int $head_seq ): array {
+			$intents     = array();
+			$resolutions = array();
+			$cancels     = array();
+			$answers     = array();
+			$refusals    = array();
+			$seen        = array();
+			$refused     = 0;
+
+			$refuse = static function ( int $row, ?string $id, string $reason ) use ( &$answers, &$refused ): void {
+				$verdict = array(
+					'status' => 'voided',
+					'reason' => $reason,
+				);
+				if ( null === $id ) {
+					$verdict = array_merge( array( 'row' => $row ), $verdict );
+				} else {
+					$verdict = array_merge( array( 'intentId' => $id ), $verdict );
+				}
+				$answers[] = array(
+					'kind'    => 'refused',
+					'id'      => $id,
+					'verdict' => $verdict,
+				);
+				++$refused;
+			};
+
+			foreach ( array_values( $updates ) as $row => $update ) {
+				$type    = is_array( $update ) ? ( $update['type'] ?? null ) : null;
+				$data    = is_array( $update ) ? ( $update['data'] ?? null ) : null;
+				$decoded = is_string( $data ) ? json_decode( $data, true ) : null;
+				$decoded = is_array( $decoded ) ? $decoded : array();
+
+				if ( self::UPDATE_TYPE_RESOLVED === $type ) {
+					$proposal_id = self::readable_id( $decoded, 'proposalId' );
+					if ( null === $proposal_id || ! in_array( $decoded['resolution'] ?? null, array( 'restored', 'dismissed' ), true ) ) {
+						$refuse( $row, $proposal_id, 'invalid-payload' );
+						continue;
+					}
+					$resolutions[] = $decoded;
+					$answers[]     = array(
+						'kind'  => 'resolution',
+						'id'    => $proposal_id,
+						'index' => count( $resolutions ) - 1,
+					);
+					continue;
+				}
+
+				if ( self::UPDATE_TYPE_CANCEL === $type ) {
+					$cancel_id = self::readable_id( $decoded, 'cancelId' );
+					if ( null === $cancel_id || ! is_array( $decoded['intentIds'] ?? null ) || array() === $decoded['intentIds'] ) {
+						$refuse( $row, $cancel_id, 'invalid-payload' );
+						continue;
+					}
+					$cancels[] = $decoded;
+					$answers[] = array(
+						'kind' => 'cancel',
+						'id'   => $cancel_id,
+					);
+					continue;
+				}
+
+				if ( self::UPDATE_TYPE_INTENT !== $type ) {
+					// A tab may send edits, cancellations and review
+					// decisions. The other row types are the server's.
+					$refuse( $row, null, 'invalid-type' );
+					continue;
+				}
+
+				$intent    = $decoded;
+				$intent_id = self::readable_id( $intent, 'intentId' );
+				if ( null === $intent_id ) {
+					$refuse( $row, null, 'invalid-payload' );
+					continue;
+				}
+
+				// The fields the server writes itself are never taken from
+				// a tab. A set-aside mark is, when it has the right shape.
+				// Whether the row it names can be used is checked against
+				// the history, in drop_repeats().
+				$envelope_ok = ( ! array_key_exists( 'textSlices', $intent ) || self::is_usable_text_slices( $intent ) ) &&
+					! array_key_exists( 'authoredPayload', $intent ) &&
+					! array_key_exists( 'absorbedLength', $intent ) &&
+					( ! array_key_exists( 'setAside', $intent ) || WP_Intent_Log_Planner::is_set_aside_mark( $intent['setAside'] ) ) &&
+					is_int( $intent['baseSeq'] ?? null ) && $intent['baseSeq'] >= 0 &&
+					$intent['baseSeq'] <= $head_seq &&
+					is_string( $intent['type'] ?? null ) &&
+					is_array( $intent['payload'] ?? null ) &&
+					( null === ( $intent['txnId'] ?? null ) || is_string( $intent['txnId'] ) );
+				// Payloads reach typed planner/document code: validate the
+				// full vocabulary schema up front so a malformed intent
+				// voids cleanly instead of fataling mid-plan.
+				$usable = $envelope_ok;
+				// The planner checks the id and the type of an inserted
+				// block and of each child. The rest of the body is checked
+				// here, and first: the planner's check walks the children
+				// and expects them to be a list.
+				if ( $usable && 'insert_block' === $intent['type'] ) {
+					$usable = self::is_usable_block_body( $intent['payload']['block'] ?? null );
+				}
+				$usable = $usable && WP_Intent_Log_Planner::is_valid_payload( $intent['type'], $intent['payload'] );
+				if ( ! $usable ) {
+					$verdict = array(
+						'status' => 'voided',
+						'reason' => 'invalid-payload',
+					);
+					if ( ! isset( $seen[ $intent_id ] ) ) {
+						$refusals[ $intent_id ] = $verdict;
+					}
+					$seen[ $intent_id ] = true;
+					$answers[]          = array(
+						'kind'    => 'intent',
+						'id'      => $intent_id,
+						'verdict' => $verdict,
+					);
+					++$refused;
+					continue;
+				}
+
+				$seen[ $intent_id ] = true;
+				$answers[]          = array(
+					'kind'    => 'intent',
+					'id'      => $intent_id,
+					'verdict' => $refusals[ $intent_id ] ?? null,
+				);
+				if ( isset( $refusals[ $intent_id ] ) ) {
+					// An earlier row of this request already refused the id.
+					continue;
+				}
+
+				// Attribution is a server-side fact: stamp, never trust.
+				// So is the position, which the commit stamps on storing.
+				unset( $intent['seq'] );
+				$intent['actorId'] = $actor_id;
+				$intent['txnId']   = $intent['txnId'] ?? null;
+				$intents[]         = $intent;
+			}
+
+			return array(
+				'intents'     => $intents,
+				'resolutions' => $resolutions,
+				'cancels'     => $cancels,
+				'answers'     => $answers,
+				'refusals'    => $refusals,
+				'refused'     => $refused,
+			);
+		}
+
+		/**
+		 * Whether the parts a tab sent with an edit can be used.
+		 *
+		 * A tab adjusts the edits it has not sent around the rows it
+		 * receives. When someone else splits the block, an edit of its
+		 * text gets one part per block (`textSlices`), and the tab sends
+		 * it that way. Only a text edit or a format can have parts. Each
+		 * part must be a valid payload of the edit's own type, and the
+		 * parts of a format must carry the format the edit itself names:
+		 * the check for markup that needs approval reads that one.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $intent The decoded edit.
+		 * @return bool Whether the parts are usable.
+		 */
+		private static function is_usable_text_slices( array $intent ): bool {
+			$type    = $intent['type'] ?? null;
+			$parts   = $intent['textSlices'];
+			$payload = $intent['payload'] ?? null;
+			if (
+				! in_array( $type, array( 'edit_text', 'format_text' ), true ) ||
+				! is_array( $payload ) ||
+				! is_array( $parts ) ||
+				array_values( $parts ) !== $parts ||
+				count( $parts ) < 2 ||
+				count( $parts ) > self::MAX_TEXT_SLICES
+			) {
+				return false;
+			}
+			foreach ( $parts as $part ) {
+				if ( ! is_array( $part ) || ! WP_Intent_Log_Planner::is_valid_payload( $type, $part ) ) {
+					return false;
+				}
+				if (
+					'format_text' === $type &&
+					( ( $payload['format'] ?? null ) !== $part['format'] || ( $payload['on'] ?? null ) !== $part['on'] )
+				) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/**
+		 * Whether the current user may decide an open review item.
+		 *
+		 * An ordinary merge item is open to everyone who can edit the
+		 * post, which the transport has already checked. An edit held
+		 * because its author may not publish its markup is different:
+		 * approving it publishes that markup, so only a user with
+		 * `unfiltered_html` may approve it. Dismissing it throws the held
+		 * edit away, which its author may also do.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array  $proposal   The open item: `reason` and `actorId`.
+		 * @param string $resolution `restored` (approve) or `dismissed`.
+		 * @return bool Whether the decision is allowed.
+		 */
+		private static function may_decide( array $proposal, string $resolution ): bool {
+			if ( self::ESCALATION_REQUIRES_APPROVAL !== $proposal['reason'] ) {
+				return true;
+			}
+			if ( current_user_can( 'unfiltered_html' ) ) {
+				return true;
+			}
+
+			// The actor id is `u{user id}c{client id}`, stamped by the server.
+			$is_author = 0 === strpos( (string) $proposal['actorId'], 'u' . get_current_user_id() . 'c' );
+
+			return 'dismissed' === $resolution && $is_author;
+		}
+
+		/**
+		 * Whether the body of an inserted block has the types the document
+		 * code expects: text that is a string, formats that are a list of
+		 * ranges, attributes that are a map, and children built the same
+		 * way. A body of another shape would be stored as sent and then
+		 * raise a PHP error whenever the room is read.
+		 *
+		 * The planner checks the id and the block type, of the block and
+		 * of each child (see `is_valid_payload()`). This check runs before
+		 * it, so it makes no assumption about either.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param mixed $block The block as sent.
+		 * @return bool Whether the body can be stored.
+		 */
+		private static function is_usable_block_body( $block ): bool {
+			if ( ! is_array( $block ) ) {
+				return false;
+			}
+			foreach ( array( 'attrs', 'attrVersions', 'fields', 'children' ) as $key ) {
+				if ( array_key_exists( $key, $block ) && ! is_array( $block[ $key ] ) ) {
+					return false;
+				}
+			}
+			foreach ( $block['attrVersions'] ?? array() as $version ) {
+				if ( ! is_int( $version ) || $version < 0 ) {
+					return false;
+				}
+			}
+			if ( null !== ( $block['syncParent'] ?? null ) && ! is_string( $block['syncParent'] ) ) {
+				return false;
+			}
+
+			// Text and formats may sit on the block itself, as a short form
+			// of the `content` field.
+			if ( ! self::is_usable_field( $block ) ) {
+				return false;
+			}
+			foreach ( $block['fields'] ?? array() as $name => $field ) {
+				if ( ! is_string( $name ) || '' === $name || ! is_array( $field ) || ! self::is_usable_field( $field ) ) {
+					return false;
+				}
+			}
+			foreach ( $block['children'] ?? array() as $child ) {
+				if ( ! self::is_usable_block_body( $child ) ) {
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		/**
+		 * Whether `text` and `formats`, where present, are a string and a
+		 * list of `{ start, end, format }` ranges.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $field A field of an inserted block, or the block
+		 *                     itself for the short form.
+		 * @return bool Whether both have the expected types.
+		 */
+		private static function is_usable_field( array $field ): bool {
+			if ( array_key_exists( 'text', $field ) && ! is_string( $field['text'] ) ) {
+				return false;
+			}
+			if ( ! array_key_exists( 'formats', $field ) ) {
+				return true;
+			}
+			if ( ! is_array( $field['formats'] ) ) {
+				return false;
+			}
+			foreach ( $field['formats'] as $range ) {
+				if (
+					! is_array( $range ) ||
+					! is_int( $range['start'] ?? null ) || $range['start'] < 0 ||
+					! is_int( $range['end'] ?? null ) || $range['end'] < $range['start'] ||
+					! is_string( $range['format'] ?? null ) || '' === $range['format']
+				) {
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		/**
+		 * Whether a list of stored rows holds an edit with no `seq`: the
+		 * mark of a room written before edits carried their position. A
+		 * text search, so a tab's first read of a long room stays cheap.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array[] $rows Stored rows (`type`, `data`).
+		 * @return bool Whether such an edit is among them.
+		 */
+		private static function has_unnumbered_edit( array $rows ): bool {
+			foreach ( $rows as $row ) {
+				if ( self::UPDATE_TYPE_INTENT === ( $row['type'] ?? null ) && false === strpos( (string) ( $row['data'] ?? '' ), '"seq":' ) ) {
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		/**
+		 * Whether a room that holds rows was written with a lower protocol
+		 * version than this one, or with none on record.
+		 *
+		 * The number is kept in room meta (PROTOCOL_META_KEY), stamped when
+		 * the room's first document is stored. A storage that keeps no room
+		 * meta cannot tell, and its rooms are read as they are.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string  $room Room identifier.
+		 * @param array[] $rows The room's stored rows, or the first of them.
+		 * @return bool Whether the room must start over.
+		 */
+		private function is_older_protocol_room( string $room, array $rows ): bool {
+			if ( array() === $rows || ! method_exists( $this->storage, 'get_room_meta' ) ) {
+				return false;
+			}
+			$written_with = $this->storage->get_room_meta( $room, self::PROTOCOL_META_KEY );
+
+			return ! is_int( $written_with ) || $written_with < self::PROTOCOL_VERSION;
+		}
+
+		/**
+		 * The id a row carries under a key, when it is a non-empty string.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array  $decoded The row's decoded data.
+		 * @param string $key     The key that holds the id.
+		 * @return string|null The id, or null when there is none to read.
+		 */
+		private static function readable_id( array $decoded, string $key ): ?string {
+			$id = $decoded[ $key ] ?? null;
+
+			return is_string( $id ) && '' !== $id ? $id : null;
 		}
 
 		/**
@@ -1084,8 +1832,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * @param string $room               Room identifier.
 		 * @param int    $client_id          Requesting client id (row attribution).
-		 * @param int    $window_intent_rows Intent rows since the reconstructed
-		 *                                   genesis, after this commit.
+		 * @param int    $window_intent_rows Intent rows since the newest
+		 *                                   stored snapshot, after this commit.
 		 * @param int    $head_seq           Engine seq at the new head.
 		 * @param array  $head_doc           Document at the new head.
 		 * @return bool Whether a checkpoint was appended.
@@ -1118,7 +1866,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			 * @param int    $interval Interval in intent rows.
 			 * @param string $room     Room identifier.
 			 */
-			$interval = (int) apply_filters( 'wp_sync_intent_log_checkpoint_interval', 500, $room );
+			$interval = (int) apply_filters( 'wp_rtc_intent_log_checkpoint_interval', 500, $room );
 			if ( $interval < 1 || $window_intent_rows < $interval ) {
 				return false;
 			}
@@ -1190,7 +1938,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return true;
 			}
 			// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-			do_action( 'qm/debug', "wp-sync: checkpoint at seq {$head_seq} for {$room}" );
+			do_action( 'qm/debug', "wp-rtc: checkpoint at seq {$head_seq} for {$room}" );
 			$this->storage->set_room_meta(
 				$room,
 				'intent_log_checkpoint',
@@ -1207,7 +1955,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$this->storage->remove_updates_before_cursor( $room, (int) $previous['cursor'] );
 				$this->storage->set_room_meta( $room, 'intent_log_floor', (int) $previous['cursor'] );
 				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
-				do_action( 'qm/debug', "wp-sync: trimmed history below cursor {$previous['cursor']} for {$room}" );
+				do_action( 'qm/debug', "wp-rtc: trimmed history below cursor {$previous['cursor']} for {$room}" );
 			}
 			return true;
 		}
@@ -1229,17 +1977,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 */
 		public function get_updates_since( string $room, int $client_id, int $cursor, array $context ): array {
 			/*
-			 * Ensure genesis exists so first pollers receive the snapshot —
-			 * WITHOUT reconstructing full engine state: a pure read only
-			 * needs the stored rows. Reconstruction (load_room) is an
-			 * ingest-path concern; running it here made every poll
-			 * O(session length).
-			 */
-			if ( 0 === $this->storage->get_cursor( $room ) ) {
-				$this->load_room( $room );
-			}
-
-			/*
 			 * Compaction floor: a cursor below the trimmed history cannot be
 			 * caught up row-by-row (its missing rows are gone). Serve from
 			 * the retained checkpoint row instead — the client receives it
@@ -1252,7 +1989,30 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 			}
 
-			$rows          = $this->storage->get_updates_after_cursor( $room, $cursor );
+			$rows = $this->storage->get_updates_after_cursor( $room, $cursor );
+
+			/*
+			 * A room that holds no row at all has no first document yet.
+			 * Build it, so the first tab receives the snapshot. The check
+			 * comes after the read on purpose: the storage only knows the
+			 * room's newest row once it has read, and a long-lived process
+			 * may hold a position from before another process reset the
+			 * room. A room that holds rows needs nothing more than the
+			 * rows, so an ordinary poll never rebuilds the room's state.
+			 */
+			if (
+				0 === $this->storage->get_cursor( $room ) ||
+				( 0 === $cursor && ( self::has_unnumbered_edit( $rows ) || $this->is_older_protocol_room( $room, $rows ) ) )
+			) {
+				// The second case is a room written by an older protocol
+				// version: before edits carried their position, or before
+				// the room remembered its version. Loading it resets it
+				// (see load_room()), so a tab that opens the post never
+				// receives rows it cannot read.
+				$this->load_room( $room );
+				$rows = $this->storage->get_updates_after_cursor( $room, $cursor );
+			}
+
 			$typed_updates = array();
 			foreach ( $rows as $row ) {
 				$typed_updates[] = array(
@@ -1268,6 +2028,13 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				'total_updates'  => $this->storage->get_update_count( $room ),
 				'updates'        => $typed_updates,
 			);
+
+			// The room's newest position, when this request committed. The
+			// tab compares it with the rows it has, to notice a missing one.
+			if ( isset( $this->head_seq_stash[ $room ] ) ) {
+				$response['seq'] = $this->head_seq_stash[ $room ];
+				unset( $this->head_seq_stash[ $room ] );
+			}
 
 			// The debug envelope: engine facts from this request's ingest
 			// half (the stash) plus read-side counts. Attached only when
@@ -1309,9 +2076,30 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return null;
 			}
 
+			return self::document_at_seq( $state, $seq );
+		}
+
+		/**
+		 * The document at a position inside a loaded room's history,
+		 * replayed from the nearest stored snapshot at or before it.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $state Room state from load_room().
+		 * @param int   $seq   A position from `base_seq` to the head.
+		 * @return array Engine document.
+		 */
+		private static function document_at_seq( array $state, int $seq ): array {
+			$from_seq = (int) $state['base_seq'];
+			$from_doc = $state['genesis'];
+			if ( $seq >= $state['snapshot_seq'] ) {
+				$from_seq = (int) $state['snapshot_seq'];
+				$from_doc = $state['snapshot_doc'];
+			}
+
 			return WP_Intent_Log_Document::replay(
-				$state['genesis'],
-				array_slice( $state['log'], 0, $seq - $base_seq )
+				$from_doc,
+				array_slice( $state['log'], $from_seq - (int) $state['base_seq'], $seq - $from_seq )
 			);
 		}
 
@@ -1345,8 +2133,45 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if ( is_wp_error( $state ) ) {
 				return null;
 			}
-			$doc = WP_Intent_Log_Document::replay( $state['genesis'], $state['log'] );
+			$doc = self::document_at_seq( $state, (int) $state['base_seq'] + count( $state['log'] ) );
 
+			return self::serialize_document( $doc );
+		}
+
+		/**
+		 * The room's newest document as post content, with the position it
+		 * is at. Both come from one read of the room, so they belong
+		 * together: a writer that changes this content and names this
+		 * position as its base is compared with exactly what it read.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room Room identifier.
+		 * @return array{seq: int, content: string}|null The position and the
+		 *               content, or null when the room cannot be loaded.
+		 */
+		public function head_content( string $room ): ?array {
+			$state = $this->load_room( $room );
+			if ( is_wp_error( $state ) || ! is_array( $state['genesis'] ?? null ) ) {
+				return null;
+			}
+			$seq = (int) $state['base_seq'] + count( $state['log'] );
+
+			return array(
+				'seq'     => $seq,
+				'content' => self::serialize_document( self::document_at_seq( $state, $seq ) ),
+			);
+		}
+
+		/**
+		 * Writes an engine document as serialized block content.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $doc Engine document.
+		 * @return string Serialized block content.
+		 */
+		private static function serialize_document( array $doc ): string {
 			$serialized = array();
 			foreach ( $doc['root'] as $block ) {
 				$serialized[] = serialize_block( self::to_serializable_block( $block ) );
@@ -1364,18 +2189,32 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @return array|WP_Error array( 'genesis', 'log', 'settled' ).
 		 */
 		private function load_room( string $room ) {
-			if ( isset( $this->room_state[ $room ] ) && null !== $this->room_state[ $room ] ) {
-				return $this->room_state[ $room ];
+			$kept = $this->room_state[ $room ] ?? null;
+			if ( null !== $kept ) {
+				/*
+				 * Use the kept copy only while the row it was loaded at is
+				 * still the room's newest. Another process may have written
+				 * or reset the room since: a polling request beside the
+				 * WebSocket daemon, a script save, or a tab that left.
+				 */
+				$newer = $this->storage->get_updates_after_cursor( $room, $kept['cursor'] );
+				if ( array() === $newer && $this->storage->get_cursor( $room ) === $kept['cursor'] ) {
+					return $kept;
+				}
+				unset( $this->room_state[ $room ] );
 			}
 
 			$rows           = $this->storage->get_updates_after_cursor( $room, 0 );
+			$cursor         = $this->storage->get_cursor( $room );
 			$genesis        = null;
 			$log            = array();
 			$settled        = array();
 			$proposals_open = array();
 			$resolved       = array();
-			$parked         = array();
 			$base_seq       = 0;
+			$snapshot_seq   = 0;
+			$snapshot_doc   = null;
+			$outdated       = false;
 
 			foreach ( $rows as $row ) {
 				$decoded = json_decode( $row['data'], true );
@@ -1384,23 +2223,50 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 				switch ( $row['type'] ) {
 					case self::UPDATE_TYPE_SNAPSHOT:
-						if ( ! empty( $decoded['checkpoint'] ) ) {
-							// A compaction checkpoint supersedes everything
-							// before it: reconstruct from here. Settled
-							// state for the retained window rebuilds from
-							// the rows that follow.
-							$genesis  = $decoded['doc'];
-							$base_seq = (int) ( $decoded['seq'] ?? 0 );
-							$log      = array();
-							$settled  = array();
-						} elseif ( null === $genesis ) {
-							// Genesis: the first snapshot wins, so a racing
-							// second initializer is ignored the same way
-							// on every server.
-							$genesis = $decoded['doc'];
+						$is_checkpoint = ! empty( $decoded['checkpoint'] );
+						$seq           = $is_checkpoint ? (int) ( $decoded['seq'] ?? 0 ) : 0;
+						if ( null === $genesis ) {
+							/*
+							 * The oldest stored snapshot is where the history
+							 * starts: the room's first document, or the
+							 * oldest checkpoint the trim kept. A second first
+							 * document from a racing initializer is ignored,
+							 * the same way on every server.
+							 */
+							$genesis      = $decoded['doc'];
+							$base_seq     = $seq;
+							$snapshot_seq = $seq;
+							$snapshot_doc = $genesis;
+						} elseif ( $is_checkpoint && $seq === $base_seq + count( $log ) ) {
+							/*
+							 * A later checkpoint. The edits before it stay in
+							 * the history, with their verdicts, for as long
+							 * as their rows are stored: an edit that was on
+							 * its way when the checkpoint was written is
+							 * still combined, and a repeat still gets its
+							 * first verdict. The checkpoint only saves
+							 * replaying those edits to reach the newest
+							 * document.
+							 */
+							$snapshot_seq = $seq;
+							$snapshot_doc = $decoded['doc'];
+						} elseif ( $is_checkpoint ) {
+							// The rows before it do not add up to its
+							// position, so nothing before it can be used.
+							$genesis      = $decoded['doc'];
+							$base_seq     = $seq;
+							$snapshot_seq = $seq;
+							$snapshot_doc = $genesis;
+							$log          = array();
+							$settled      = array();
 						}
 						break;
 					case self::UPDATE_TYPE_INTENT:
+						// An edit with no position, or of a type this version
+						// no longer has, was written by an older version.
+						if ( ! is_int( $decoded['seq'] ?? null ) || in_array( $decoded['type'] ?? null, self::REMOVED_EDIT_TYPES, true ) ) {
+							$outdated = true;
+						}
 						$log[]                           = $decoded;
 						$settled[ $decoded['intentId'] ] = array( 'status' => 'applied' );
 						break;
@@ -1409,24 +2275,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 							'status' => 'escalated',
 							'reason' => $decoded['reason'],
 						);
-						$proposals_open[ $decoded['intent']['intentId'] ] = true;
-
-						/*
-						 * A planner escalation stays part of its author's
-						 * frame until the author observes the clash
-						 * (resolved or not): later batches from that actor
-						 * plan from it (see seed_frame_state). The settling
-						 * seq rides the row. A row written before it was
-						 * recorded falls back to the head at parking, the
-						 * conservative choice. Security holds are not frame
-						 * phantoms and are left out.
-						 */
-						if ( self::ESCALATION_REQUIRES_APPROVAL !== $decoded['reason'] ) {
-							$parked[ $decoded['actorId'] ][] = array(
-								'intent' => $decoded['intent'],
-								'atSeq'  => isset( $decoded['atSeq'] ) ? (int) $decoded['atSeq'] : (int) ( $decoded['at'] ?? 0 ) - 1,
-							);
-						}
+						$proposals_open[ $decoded['intent']['intentId'] ] = array(
+							'reason'  => $decoded['reason'],
+							'actorId' => $decoded['actorId'] ?? '',
+						);
 						break;
 					case self::UPDATE_TYPE_RESOLVED:
 						unset( $proposals_open[ $decoded['proposalId'] ] );
@@ -1443,43 +2295,90 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 			}
 
+			/*
+			 * A room written by an older protocol version cannot be read by
+			 * today's code, and there is no conversion. Replaying its rows
+			 * would skip the edits this version does not know and build a
+			 * wrong document without any error. Such a room holds an edit
+			 * with no position, an edit of a removed type, or it carries a
+			 * lower protocol number or none.
+			 *
+			 * The room is reset: emptied here, under the lock, and given a
+			 * new first document from the saved post just below. Edits in
+			 * it that were never saved are lost, and so are its open review
+			 * items.
+			 */
+			if ( ! $outdated ) {
+				$outdated = $this->is_older_protocol_room( $room, $rows );
+			}
+			if ( $outdated && method_exists( $this->storage, 'reset_room' ) ) {
+				if ( isset( $this->room_lock_tokens[ $room ] ) ) {
+					$this->storage->reset_room( $room );
+					// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+					do_action( 'qm/debug', "wp-rtc: reset room {$room} (written by an older protocol version)" );
+				}
+				$genesis        = null;
+				$log            = array();
+				$settled        = array();
+				$proposals_open = array();
+				$resolved       = array();
+				$base_seq       = 0;
+				$snapshot_seq   = 0;
+			}
+
+			$created = false;
+			if ( null === $genesis && ! isset( $this->room_lock_tokens[ $room ] ) ) {
+				/*
+				 * The room has no first document, and this is not a commit
+				 * (a commit holds the lock already). A read is the usual
+				 * first caller. Take the lock and look again: two readers
+				 * that both find the room empty must not both store a
+				 * first document, and a reset must not run in between.
+				 */
+				$lock = $this->acquire_room_lock( $room );
+				if ( is_wp_error( $lock ) ) {
+					return $lock;
+				}
+				try {
+					return $this->load_room( $room );
+				} finally {
+					$this->release_room_lock( $room );
+				}
+			}
 			if ( null === $genesis ) {
 				$genesis = $this->initialize_room( $room );
 				if ( is_wp_error( $genesis ) ) {
 					return $genesis;
 				}
+				$snapshot_doc = $genesis;
+				$created      = true;
 			}
 
-			// A park settled below the retained window is dropped from the
-			// seed: it cannot affect any intent that can still be planned,
-			// since stale bases are voided before planning.
-			foreach ( $parked as $actor => $parks ) {
-				$parked[ $actor ] = array_values(
-					array_filter(
-						$parks,
-						static function ( $park ) use ( $base_seq ) {
-							return $park['atSeq'] >= $base_seq;
-						}
-					)
-				);
-			}
-
-			$state                     = array(
+			$state = array(
 				'genesis'        => $genesis,
 				'log'            => $log,
 				'settled'        => $settled,
 				// Review lifecycle: open proposals (escalations minus
-				// resolutions) and resolved ids, for resolution validation.
+				// resolutions), each with its reason and author, and
+				// resolved ids, for resolution validation.
 				'proposals_open' => $proposals_open,
 				'resolved'       => $resolved,
-				// Each actor's planner escalations with their settling seq:
-				// the frame state the actor's next batch plans from.
-				'parked'         => $parked,
-				// Engine seq of the reconstructed genesis (0, or the
+				// Engine seq of the oldest stored snapshot (0, or that
 				// checkpoint's seq): log[i] is engine seq base_seq + i.
 				'base_seq'       => $base_seq,
+				// The newest stored snapshot, a shortcut to recent
+				// documents. Equal to the genesis when there is only one.
+				'snapshot_seq'   => $snapshot_seq,
+				'snapshot_doc'   => $snapshot_doc,
+				// The id of the room's newest row when this was loaded.
+				'cursor'         => $cursor,
 			);
-			$this->room_state[ $room ] = $state;
+
+			// A first document that was only just stored is not kept: its
+			// row id is not known here, so the next use loads the room.
+			if ( ! $created ) {
+				$this->room_state[ $room ] = $state;
+			}
 
 			return $state;
 		}
@@ -1498,7 +2397,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @return array Property name => raw scalar value.
 		 */
 		private static function genesis_props( WP_Post $post ): array {
-			return WP_Sync_Post_Genesis_Props::for_post( $post );
+			return WP_RTC_Post_Genesis_Props::for_post( $post );
 		}
 
 		/**
@@ -1515,7 +2414,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @return array|WP_Error Genesis document.
 		 */
 		private function initialize_room( string $room ) {
-			$parsed  = WP_Sync_Config::parse_room( $room );
+			$parsed  = WP_RTC_Config::parse_room( $room );
 			$genesis = array( 'root' => array() );
 
 			if ( null !== $parsed && 'postType' === $parsed['entity_kind'] && ! empty( $parsed['object_id'] ) ) {
@@ -1536,6 +2435,23 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						self::genesis_props( $post )
 					);
 				}
+			}
+
+			/*
+			 * The room remembers the protocol version it is written with,
+			 * so a later version can tell that it cannot read the rows (see
+			 * load_room()). The number is stored before the first row: a
+			 * room that holds rows always has its number.
+			 */
+			if (
+				method_exists( $this->storage, 'set_room_meta' ) &&
+				! $this->storage->set_room_meta( $room, self::PROTOCOL_META_KEY, self::PROTOCOL_VERSION )
+			) {
+				return new WP_Error(
+					'rest_sync_storage_error',
+					__( 'Failed to store the room genesis snapshot.', 'gutenberg' ),
+					array( 'status' => 500 )
+				);
 			}
 
 			if ( ! $this->add_row( $room, 0, self::UPDATE_TYPE_SNAPSHOT, array( 'doc' => $genesis ) ) ) {

@@ -10,13 +10,12 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 	/**
 	 * TEST FIXTURE: a naive opaque-relay sync engine.
 	 *
-	 * This is the retired production yjs-relay engine, preserved verbatim
-	 * (renamed, new slug) as the reference "dumbest possible engine" for
-	 * exercising engine-AGNOSTIC machinery: the transport's row
+	 * It stores and returns bytes without reading them. It is the
+	 * reference "dumbest possible engine" for exercising engine-AGNOSTIC machinery: the transport's row
 	 * store-and-forward mechanics and the registry's lineage
 	 * stamping/fencing. Those tests need an engine that accepts arbitrary
-	 * opaque bytes without validating them — a real engine (yjs-server,
-	 * intent-log) inspects payloads and would conflate engine behavior with
+	 * opaque bytes without validating them — a real engine
+	 * (intent-log) inspects payloads and would conflate engine behavior with
 	 * the machinery under test.
 	 *
 	 * Behavior summary: stores opaque payloads (sync_step1/sync_step2/
@@ -26,10 +25,10 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 	 * threshold. Merge semantics live entirely in the clients; the server
 	 * relays and never interprets payload bytes.
 	 *
-	 * Registered per-test via the `wp_sync_engines` filter; never in
+	 * Registered per-test via the `wp_rtc_engines` filter; never in
 	 * production code.
 	 */
-	class Test_Opaque_Relay_Engine implements WP_Sync_Engine {
+	class Test_Opaque_Relay_Engine implements WP_RTC_Engine {
 		/**
 		 * Engine slug.
 		 *
@@ -92,16 +91,16 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 		 *
 		 * @since 7.2.0
 		 */
-		private WP_Sync_Storage $storage;
+		private WP_RTC_Storage $storage;
 
 		/**
 		 * Constructor.
 		 *
 		 * @since 7.2.0
 		 *
-		 * @param WP_Sync_Storage $storage Storage backend for sync updates.
+		 * @param WP_RTC_Storage $storage Storage backend for sync updates.
 		 */
-		public function __construct( WP_Sync_Storage $storage ) {
+		public function __construct( WP_RTC_Storage $storage ) {
 			$this->storage = $storage;
 		}
 
@@ -156,7 +155,7 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 		 * @return array{dispositions: null}|WP_Error Ingest result. The relay produces no
 		 *                                            per-update dispositions.
 		 */
-		public function handle_updates( string $room, int $client_id, int $cursor, array $updates, array $context ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- $context is part of the WP_Sync_Engine contract.
+		public function handle_updates( string $room, int $client_id, int $cursor, array $updates, array $context ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- $context is part of the WP_RTC_Engine contract.
 			foreach ( $updates as $update ) {
 				$result = $this->process_sync_update( $room, $client_id, $cursor, $update );
 				if ( is_wp_error( $result ) ) {

@@ -19,6 +19,7 @@ import {
 	mulberry32,
 	runSimulation,
 	syncClient,
+	textOps,
 } from './simulator.js';
 import { genesisSyncId } from './genesis-sync-id.js';
 
@@ -78,8 +79,8 @@ test( 'long-offline divergence on disjoint blocks merges with zero escalations',
 
 	const edit = ( client, syncId, index ) => {
 		const intent = createIntent(
-			IntentTypes.INSERT_TEXT,
-			{ syncId, offset: 0, text: `${ client.actorId }${ index } ` },
+			IntentTypes.EDIT_TEXT,
+			{ syncId, ops: textOps( 0, 0, `${ client.actorId }${ index } ` ) },
 			{
 				actorId: client.actorId,
 				baseSeq: client.cursor,
@@ -130,40 +131,38 @@ test( 'deep divergence on the same block escalates conflicts without losing work
 	// conflicted block (its coordinates depend on the escalated delete),
 	// once in an untouched block.
 	const aliceIntent = createIntent(
-		IntentTypes.REPLACE_TEXT,
-		{
-			syncId: target,
-			start: 4,
-			end: 8,
-			removedText: 'rain',
-			text: 'snow',
-		},
+		IntentTypes.EDIT_TEXT,
+		{ syncId: target, ops: textOps( 4, 4, 'snow' ) },
 		{ actorId: 'alice', baseSeq: 0, intentId: 'alice#0' }
 	);
 	alice.outbox.push( aliceIntent );
 	syncClient( server, alice );
 
 	const conflicting = createIntent(
-		IntentTypes.DELETE_TEXT,
-		{ syncId: target, start: 0, end: 8, removedText: 'The rain' },
+		IntentTypes.EDIT_TEXT,
+		{ syncId: target, ops: textOps( 0, 8, '' ) },
 		{ actorId: 'bob', baseSeq: 0, intentId: 'bob#0' }
 	);
 	const dependent = createIntent(
-		IntentTypes.INSERT_TEXT,
-		{ syncId: target, offset: 18, text: ' Heavily.' },
+		IntentTypes.EDIT_TEXT,
+		{ syncId: target, ops: textOps( 18, 0, ' Heavily.' ) },
 		{ actorId: 'bob', baseSeq: 0, intentId: 'bob#1' }
 	);
 	const safe = createIntent(
-		IntentTypes.INSERT_TEXT,
-		{ syncId: elsewhere, offset: 0, text: 'Then: ' },
+		IntentTypes.EDIT_TEXT,
+		{ syncId: elsewhere, ops: textOps( 0, 0, 'Then: ' ) },
 		{ actorId: 'bob', baseSeq: 0, intentId: 'bob#2' }
 	);
 	bob.outbox.push( conflicting, dependent, safe );
 	syncClient( server, bob );
 
 	assert.equal( server.dispositions.get( 'bob#0' ).status, 'escalated' );
+	assert.equal(
+		server.dispositions.get( 'bob#0' ).reason,
+		'concurrent-replace-overlap'
+	);
 	// bob#1 was authored on local state that included the escalated delete;
-	// its offsets are meaningless in the server frame, so it follows the
+	// its offsets are meaningless on the server's text, so it follows the
 	// delete into review instead of landing at a wrong position.
 	assert.deepEqual( server.dispositions.get( 'bob#1' ), {
 		status: 'escalated',

@@ -14,7 +14,7 @@
  * spacing is jittered so arrivals sample the transport's polling phase
  * rather than locking to it.
  *
- * Alongside latency it counts every `/wp-sync/v1/` request and WebSocket
+ * Alongside latency it counts every `/wp-rtc/v1/` request and WebSocket
  * frame per window (body bytes only — HTTP headers are not included), both
  * while editing and over a configurable idle phase. The idle numbers are the
  * per-collaborator carrying cost hosts care about.
@@ -22,18 +22,14 @@
  * Arguments are bare `key=value` tokens (same convention as the engine
  * benchmark):
  *
- *   transport=  http-polling | sse | websocket | current
+ *   transport=  http-polling | websocket | current
  *               Switched via the Settings → Collaboration screen and
  *               restored afterwards. Default: current (no switch).
  *   cache=      none | redis | current: the persistent object cache the
  *               site runs for the run (redis = the Redis Object Cache
  *               drop-in on the env's Redis; this checkout's wp-env sites
  *               only; restored afterwards). Default: current.
- *   wake=       auto | redis | cache | table: what an SSE stream sleeps
- *               on (auto = whatever the site has, Redis when detectable;
- *               cache needs cache=redis, table needs cache=none). The
- *               report records the wait the streams actually got.
- *   engine=     intent-log | yjs-server | current (default: current)
+ *   engine=     intent-log | current (default: current)
  *   trials=     measured token round-trips (default 30)
  *   warmup=     unmeasured leading trials (default 3)
  *   idle=       seconds of idle-traffic measurement (default 30, 0 skips)
@@ -46,11 +42,11 @@
  *   json=       write full results as JSON to this path
  *   headed=1    run with a visible browser (debugging)
  *
- * Every /wp-sync/ request the two windows make is tagged with the
+ * Every /wp-rtc/ request the two windows make is tagged with the
  * community RTC performance harness's headers (X-RTC-Test,
  * X-RTC-Scenario: editing|idle), so a site with this plugin's diagnostics
  * enabled (local/development wp-env, or the
- * GUTENBERG_SYNC_ENGINES_DIAGNOSTICS constant) records per-request
+ * WP_RTC_DIAGNOSTICS constant) records per-request
  * server-side metrics — dispatch ms, CPU ms, db_queries, db_time (needs
  * SAVEQUERIES), peak memory, concurrency — which this tool clears before
  * the run and folds into the summary afterwards (`serverSide`). Without
@@ -86,7 +82,6 @@ import {
 	kb,
 	login,
 	makeRestClient,
-	observeSseWait,
 	observeTransport,
 	parseCliOptions,
 	percentile,
@@ -99,9 +94,20 @@ import {
 const opts = parseCliOptions();
 
 const TRANSPORT = String( opts.transport ?? 'current' );
+if ( ! [ 'http-polling', 'websocket', 'current' ].includes( TRANSPORT ) ) {
+	console.error(
+		`unknown transport "${ TRANSPORT }" — known: http-polling, websocket, current`
+	);
+	process.exit( 1 );
+}
 const ENGINE = String( opts.engine ?? 'current' );
+if ( ! [ 'intent-log', 'current' ].includes( ENGINE ) ) {
+	console.error(
+		`unknown engine "${ ENGINE }" — known: intent-log, current`
+	);
+	process.exit( 1 );
+}
 const CACHE = String( opts.cache ?? 'current' );
-const WAKE = String( opts.wake ?? 'auto' );
 const TRIALS = Number( opts.trials ?? 30 );
 const WARMUP = Number( opts.warmup ?? 3 );
 const IDLE_SECONDS = Number( opts.idle ?? 30 );
@@ -114,7 +120,7 @@ async function main() {
 		throw new Error( 'trials must be a positive number' );
 	}
 	// Site-wide, so before any window opens.
-	const hostCache = configureHostCache( { cache: CACHE, wake: WAKE } );
+	const hostCache = configureHostCache( { cache: CACHE } );
 	const browser = await chromium.launch( { headless: ! HEADED } );
 	let settings = null;
 	let pageA = null;
@@ -123,7 +129,7 @@ async function main() {
 	try {
 		const contextA = await browser.newContext();
 
-		// Tag all /wp-sync/ traffic with the current phase so the plugin's
+		// Tag all /wp-rtc/ traffic with the current phase so the plugin's
 		// diagnostics request log (when present) attributes rows to it.
 		const phase = { value: 'setup' };
 		await installScenarioTagging( contextA, phase );
@@ -142,7 +148,6 @@ async function main() {
 		const contextB = contextA;
 
 		const countersA = attachCounters( pageA );
-		await countersA.ready;
 
 		// Window A creates a fresh post.
 		await pageA.goto( `${ BASE }/wp-admin/post-new.php` );
@@ -180,7 +185,7 @@ async function main() {
 							? input
 							: input.url ?? String( input );
 					if (
-						! decodeURIComponent( url ).includes( '/wp-sync/v1/' )
+						! decodeURIComponent( url ).includes( '/wp-rtc/v1/' )
 					) {
 						return nativeFetch( input, init );
 					}
@@ -213,7 +218,6 @@ async function main() {
 		}
 
 		const countersB = attachCounters( pageB );
-		await countersB.ready;
 		for ( const [ key, page ] of [
 			[ 'a', pageA ],
 			[ 'b', pageB ],
@@ -482,16 +486,7 @@ async function main() {
 							return false;
 						}
 						const url = decodeURIComponent( response.url() );
-						if ( settings.active.engine === 'de-rtc' ) {
-							return (
-								url.includes( '/autosaves' ) &&
-								response
-									.request()
-									.postData()
-									?.includes( 'benchrecoveryx' )
-							);
-						}
-						if ( ! url.includes( '/wp-sync/v1/updates' ) ) {
+						if ( ! url.includes( '/wp-rtc/v1/updates' ) ) {
 							return false;
 						}
 						const body = response.request().postDataJSON();
@@ -575,8 +570,6 @@ async function main() {
 				transportRequested: settings.active.transport,
 				transportObserved: observedTransport,
 				cache: CACHE,
-				wake: WAKE,
-				sseWaitObserved: observeSseWait( countersA ),
 				trials: TRIALS,
 				warmup: WARMUP,
 				idleSeconds: IDLE_SECONDS,
@@ -645,7 +638,7 @@ async function main() {
 			console.log(
 				'── no server-side metrics (site lacks the diagnostics request log; ' +
 					'run against a local/development env or define ' +
-					'GUTENBERG_SYNC_ENGINES_DIAGNOSTICS) ──'
+					'WP_RTC_DIAGNOSTICS) ──'
 			);
 		}
 		console.log(
@@ -676,7 +669,9 @@ async function main() {
 		try {
 			restoreHostCache( hostCache );
 		} catch ( error ) {
-			console.warn( `WARNING: failed to restore the object cache: ${ error }` );
+			console.warn(
+				`WARNING: failed to restore the object cache: ${ error }`
+			);
 		}
 		const changedSettings =
 			settings &&

@@ -1,9 +1,10 @@
 /**
- * Plugin-local collaboration fixtures: the subtree's fixture wiring
- * (user setup, collaboration toggle, teardown) around a hardened
- * CollaborationUtils. Joining users authenticate through a bounded login
- * request before opening the editor. Both the browser specs and fuzzer use
- * this module; the pinned subtree remains unchanged.
+ * The collaboration fixtures: user setup, the collaboration switch, and
+ * teardown, around a hardened CollaborationUtils. Joining users
+ * authenticate through a bounded login request before opening the editor.
+ * Both the browser specs and the fuzzer use this module. The base helpers
+ * are in `collaboration-utils.ts`, the plugin's own copy of the file
+ * Gutenberg used to ship.
  */
 
 /**
@@ -16,10 +17,7 @@ export { expect } from '@wordpress/e2e-test-utils-playwright';
 /**
  * Internal dependencies
  */
-import {
-	SECOND_USER,
-	setCollaboration,
-} from '../../../gutenberg/test/e2e/specs/editor/collaboration/fixtures/collaboration-utils';
+import { SECOND_USER, setCollaboration } from './collaboration-utils';
 import CollaborationUtils from './authenticated-collaboration-utils';
 
 /**
@@ -133,7 +131,7 @@ export async function waitForSyncQuiet( page: Page ): Promise< void > {
 	const MAX_MS = 10000;
 	let lastRequestAt = Date.now();
 	const onRequest = ( request: { url: () => string } ) => {
-		if ( request.url().includes( 'wp-sync' ) ) {
+		if ( request.url().includes( 'wp-rtc' ) ) {
 			lastRequestAt = Date.now();
 		}
 	};
@@ -176,7 +174,7 @@ class HardenedCollaborationUtils extends CollaborationUtils {
 	 * a block that changed type keeps its old keys first (`content,
 	 * metadata, level`), while the editor that made the change built the
 	 * block fresh (`content, level, metadata`). With every block carrying
-	 * `metadata.syncId` under de-rtc, that difference shows up on any
+	 * `metadata.syncId`, that difference shows up on any
 	 * type-changing edit (a paste over the document). Sort keys before
 	 * comparing: two editors agree when their attributes agree.
 	 *

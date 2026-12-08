@@ -2,8 +2,8 @@
  * Field-scoped conflict granularity: blocks with several rich-text fields
  * (quote value + citation). The contract under test:
  *
- * - concurrent edits to DIFFERENT fields of the same block never conflict —
- *   not in rebase, not in the frame rules;
+ * - concurrent edits to DIFFERENT fields of the same block never conflict,
+ *   and an edit never follows a set-aside edit of another field;
  * - concurrent edits to the SAME field conflict exactly as before;
  * - split moves only the split field to the tail; merge joins only the
  *   merged field and escalates concurrent edits to the fields it drops.
@@ -31,6 +31,7 @@ import {
 	flushClient,
 	predictedDisposition,
 } from '../../../../src/engines/intent-log/client.js';
+import { textOps } from './simulator.js';
 
 const baseDoc = () =>
 	createDocument( [
@@ -82,14 +83,14 @@ function makeActorClient( actorId ) {
 
 test( 'intents default to the content field; explicit fields are preserved', () => {
 	const plain = createIntent(
-		IntentTypes.INSERT_TEXT,
-		{ syncId: 'q1', offset: 0, text: 'x' },
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'q1', ops: textOps( 0, 0, 'x' ) },
 		{ actorId: 'a', baseSeq: 0 }
 	);
 	assert.equal( plain.payload.field, 'content' );
 	const cited = createIntent(
-		IntentTypes.INSERT_TEXT,
-		{ syncId: 'q1', field: 'citation', offset: 0, text: 'x' },
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'q1', field: 'citation', ops: textOps( 0, 0, 'x' ) },
 		{ actorId: 'a', baseSeq: 0 }
 	);
 	assert.equal( cited.payload.field, 'citation' );
@@ -98,25 +99,19 @@ test( 'intents default to the content field; explicit fields are preserved', () 
 test( 'concurrent destructive edits to different fields of one block both apply', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
-		makeActor( 'alice' )( IntentTypes.REPLACE_TEXT, {
+		makeActor( 'alice' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'content',
-			start: 0,
-			end: 5,
-			removedText: 'To be',
-			text: 'To exist',
+			ops: textOps( 0, 5, 'To exist' ),
 		} ),
 	] );
 	// bob's citation edit was authored against the same base and overlaps
 	// the same OFFSETS — but a different field, so no conflict.
 	const [ disposition ] = serverIngestBatch( server, [
-		makeActor( 'bob' )( IntentTypes.REPLACE_TEXT, {
+		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
-			start: 0,
-			end: 11,
-			removedText: 'Shakespeare',
-			text: 'W. Shakespeare',
+			ops: textOps( 0, 11, 'W. Shakespeare' ),
 		} ),
 	] );
 	assert.deepEqual( disposition, { status: 'applied' } );
@@ -128,23 +123,17 @@ test( 'concurrent destructive edits to different fields of one block both apply'
 test( 'same-field concurrent overlap still escalates (granularity did not overshoot)', () => {
 	const server = createServer( baseDoc() );
 	serverIngestBatch( server, [
-		makeActor( 'alice' )( IntentTypes.REPLACE_TEXT, {
+		makeActor( 'alice' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
-			start: 0,
-			end: 11,
-			removedText: 'Shakespeare',
-			text: 'Bacon',
+			ops: textOps( 0, 11, 'Bacon' ),
 		} ),
 	] );
 	const [ disposition ] = serverIngestBatch( server, [
-		makeActor( 'bob' )( IntentTypes.REPLACE_TEXT, {
+		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
-			start: 0,
-			end: 11,
-			removedText: 'Shakespeare',
-			text: 'Marlowe',
+			ops: textOps( 0, 11, 'Marlowe' ),
 		} ),
 	] );
 	assert.deepEqual( disposition, {
@@ -165,17 +154,15 @@ test( 'coarse rewrite of one field leaves concurrent edits to the other field cl
 	] );
 	const bob = makeActor( 'bob' );
 	const [ sameField, otherField ] = serverIngestBatch( server, [
-		bob( IntentTypes.INSERT_TEXT, {
+		bob( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'content',
-			offset: 0,
-			text: 'x',
+			ops: textOps( 0, 0, 'x' ),
 		} ),
-		bob( IntentTypes.INSERT_TEXT, {
+		bob( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
-			offset: 0,
-			text: 'William ',
+			ops: textOps( 0, 0, 'William ' ),
 		} ),
 	] );
 	assert.deepEqual( sameField, {
@@ -221,11 +208,10 @@ test( 'a citation edit rides through a concurrent content split untouched', () =
 	// Offset 8 would cross the split point in content coordinates; in the
 	// citation's frame it is untouched by the split.
 	const [ disposition ] = serverIngestBatch( server, [
-		makeActor( 'bob' )( IntentTypes.INSERT_TEXT, {
+		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'q1',
 			field: 'citation',
-			offset: 11,
-			text: ' (1600)',
+			ops: textOps( 11, 0, ' (1600)' ),
 		} ),
 	] );
 	assert.deepEqual( disposition, { status: 'applied' } );
@@ -248,18 +234,16 @@ test( 'merge joins the named field and escalates concurrent edits to dropped fie
 	const bob = makeActor( 'bob' );
 	const [ mergedField, droppedField ] = serverIngestBatch( server, [
 		// Edit inside q2's content: follows the content across the join.
-		bob( IntentTypes.INSERT_TEXT, {
+		bob( IntentTypes.EDIT_TEXT, {
 			syncId: 'q2',
 			field: 'content',
-			offset: 0,
-			text: '>> ',
+			ops: textOps( 0, 0, '>> ' ),
 		} ),
 		// Edit to q2's citation: that field was dropped by the merge.
-		bob( IntentTypes.INSERT_TEXT, {
+		bob( IntentTypes.EDIT_TEXT, {
 			syncId: 'q2',
 			field: 'citation',
-			offset: 0,
-			text: 'old ',
+			ops: textOps( 0, 0, 'old ' ),
 		} ),
 	] );
 	assert.deepEqual( mergedField, { status: 'applied' } );
@@ -303,31 +287,28 @@ test( 'a wholesale rewrite of an absorbed block field escalates rather than void
 	} );
 } );
 
-test( 'frame rules are field-scoped: pipelined edits to one field survive a remote write to the other', () => {
+test( 'edits are field-scoped: pipelined edits to one field survive a remote write to the other', () => {
 	const server = createServer( baseDoc() );
 	const alice = makeActorClient( 'alice' );
 	const bob = makeActorClient( 'bob' );
 
 	// bob pipelines two dependent edits to the CITATION (his second offset
 	// only makes sense after his first applies).
-	bob.author( IntentTypes.INSERT_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'citation',
-		offset: 0,
-		text: 'Wm. ',
+		ops: textOps( 0, 0, 'Wm. ' ),
 	} );
-	bob.author( IntentTypes.INSERT_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'citation',
-		offset: 4,
-		text: 'X ',
+		ops: textOps( 4, 0, 'X ' ),
 	} );
 	// alice concurrently writes the CONTENT of the same block.
-	alice.author( IntentTypes.INSERT_TEXT, {
+	alice.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'content',
-		offset: 0,
-		text: 'Q: ',
+		ops: textOps( 0, 0, 'Q: ' ),
 	} );
 	flushClient( server, alice.client );
 
@@ -335,7 +316,7 @@ test( 'frame rules are field-scoped: pipelined edits to one field survive a remo
 	for ( const row of report ) {
 		assert.deepEqual( row.predicted, row.actual, row.intentId );
 	}
-	// No frame-conflict: alice's write is to a different field's frame.
+	// alice's write is to a different field: nothing of bob's moves.
 	assert.deepEqual(
 		report.map( ( row ) => row.actual ),
 		[ { status: 'applied' }, { status: 'applied' } ]
@@ -349,28 +330,25 @@ test( 'frame rules are field-scoped: pipelined edits to one field survive a remo
 	);
 } );
 
-test( 'frame rules still catch pipelined edits when the remote write IS the same field', () => {
+test( 'pipelined edits merge with a remote write to the SAME field when the places differ', () => {
 	const server = createServer( baseDoc() );
 	const alice = makeActorClient( 'alice' );
 	const bob = makeActorClient( 'bob' );
 
-	bob.author( IntentTypes.INSERT_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'citation',
-		offset: 0,
-		text: 'Wm. ',
+		ops: textOps( 0, 0, 'Wm. ' ),
 	} );
-	bob.author( IntentTypes.INSERT_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'citation',
-		offset: 4,
-		text: 'X ',
+		ops: textOps( 4, 0, 'X ' ),
 	} );
-	alice.author( IntentTypes.INSERT_TEXT, {
+	alice.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'citation',
-		offset: 11,
-		text: ' the Bard',
+		ops: textOps( 11, 0, ' the Bard' ),
 	} );
 	flushClient( server, alice.client );
 
@@ -378,19 +356,75 @@ test( 'frame rules still catch pipelined edits when the remote write IS the same
 	for ( const row of report ) {
 		assert.deepEqual( row.predicted, row.actual, row.intentId );
 	}
-	// The clash sets bob's burst aside whole: the first write goes with
-	// the second instead of landing as a fragment.
-	assert.deepEqual( report[ 0 ].actual, {
-		status: 'escalated',
-		reason: 'frame-conflict',
-	} );
-	assert.deepEqual( report[ 1 ].actual, {
-		status: 'escalated',
-		reason: 'dependent-on-escalated',
-	} );
+	// alice changed the same field, at another place. bob's second edit
+	// counts on his first, and both are placed where he put them.
+	assert.deepEqual(
+		report.map( ( row ) => row.actual ),
+		[ { status: 'applied' }, { status: 'applied' } ]
+	);
+	assert.equal( server.proposals.length, 0 );
+	assert.equal(
+		getBlock( headDoc( server ), 'q1' ).fields.citation.text,
+		'Wm. X Shakespeare the Bard'
+	);
+	assert.equal(
+		canonicalJson( bob.client.doc ),
+		canonicalJson( headDoc( server ) )
+	);
 } );
 
-test( 'a merge poisons pending coordinates for ALL fields of the absorbed block (block-wide frame key)', () => {
+test( 'a pipelined edit follows a set-aside edit of the same field, and not one of another field', () => {
+	const server = createServer( baseDoc() );
+	const alice = makeActorClient( 'alice' );
+	const bob = makeActorClient( 'bob' );
+
+	// bob types inside "Shakespeare", then again right after it, then in
+	// the content of the same block.
+	bob.author( IntentTypes.EDIT_TEXT, {
+		syncId: 'q1',
+		field: 'citation',
+		ops: textOps( 5, 0, '-' ),
+	} );
+	bob.author( IntentTypes.EDIT_TEXT, {
+		syncId: 'q1',
+		field: 'citation',
+		ops: textOps( 6, 0, '-' ),
+	} );
+	bob.author( IntentTypes.EDIT_TEXT, {
+		syncId: 'q1',
+		field: 'content',
+		ops: textOps( 0, 0, 'Q: ' ),
+	} );
+	// alice deletes the citation at the same time.
+	alice.author( IntentTypes.EDIT_TEXT, {
+		syncId: 'q1',
+		field: 'citation',
+		ops: textOps( 0, 11, '' ),
+	} );
+	flushClient( server, alice.client );
+
+	const report = flushClient( server, bob.client );
+	for ( const row of report ) {
+		assert.deepEqual( row.predicted, row.actual, row.intentId );
+	}
+	assert.deepEqual(
+		report.map( ( row ) => row.actual ),
+		[
+			{ status: 'escalated', reason: 'position-in-deleted-range' },
+			{ status: 'escalated', reason: 'dependent-on-escalated' },
+			{ status: 'applied' },
+		]
+	);
+	const block = getBlock( headDoc( server ), 'q1' );
+	assert.equal( block.fields.citation.text, '' );
+	assert.equal( block.fields.content.text, 'Q: To be or not to be' );
+	assert.equal(
+		canonicalJson( bob.client.doc ),
+		canonicalJson( headDoc( server ) )
+	);
+} );
+
+test( 'an edit typed after a set-aside merge goes to review with it', () => {
 	const server = createServer( baseDoc() );
 	const alice = makeActorClient( 'alice' );
 	const bob = makeActorClient( 'bob' );
@@ -403,11 +437,10 @@ test( 'a merge poisons pending coordinates for ALL fields of the absorbed block 
 		field: 'content',
 		joinOffset: 18,
 	} );
-	bob.author( IntentTypes.INSERT_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'content',
-		offset: 20,
-		text: '!',
+		ops: textOps( 20, 0, '!' ),
 	} );
 	// alice concurrently deletes q2 — bob's merge will escalate
 	// (target-deleted), and his follow-up insert depends on it.
@@ -428,6 +461,57 @@ test( 'a merge poisons pending coordinates for ALL fields of the absorbed block 
 	} );
 } );
 
+test( 'a merge follows a set-aside edit of ANY field of the block it absorbs', () => {
+	const server = createServer( baseDoc() );
+	const alice = makeActorClient( 'alice' );
+	const bob = makeActorClient( 'bob' );
+
+	// bob edits q2's citation, then merges q2 into q1 by its content. The
+	// merge drops q2's citation, the text bob had just changed.
+	bob.author( IntentTypes.EDIT_TEXT, {
+		syncId: 'q2',
+		field: 'citation',
+		ops: textOps( 0, 0, 'Lord ' ),
+	} );
+	bob.author( IntentTypes.MERGE_BLOCKS, {
+		survivorId: 'q1',
+		absorbedId: 'q2',
+		field: 'content',
+		joinOffset: 18,
+	} );
+	// alice rewrites q2's citation at the same time: bob's edit of it is
+	// set aside, and the merge was made on a block that held that edit.
+	alice.author( IntentTypes.REPLACE_ATTR_CONTENT, {
+		syncId: 'q2',
+		field: 'citation',
+		newText: 'Anon.',
+		observedVersion: 0,
+	} );
+	flushClient( server, alice.client );
+
+	const report = flushClient( server, bob.client );
+	for ( const row of report ) {
+		assert.deepEqual( row.predicted, row.actual, row.intentId );
+	}
+	assert.deepEqual( report[ 0 ].actual, {
+		status: 'escalated',
+		reason: 'content-replaced',
+	} );
+	assert.deepEqual( report[ 1 ].actual, {
+		status: 'escalated',
+		reason: 'dependent-on-escalated',
+	} );
+	// Nothing of bob's is in the document: q2 is still there.
+	assert.equal(
+		getBlock( headDoc( server ), 'q2' ).fields.citation.text,
+		'Anon.'
+	);
+	assert.equal(
+		canonicalJson( bob.client.doc ),
+		canonicalJson( headDoc( server ) )
+	);
+} );
+
 test( 'client prediction stays exact through offline multi-field divergence', () => {
 	const server = createServer( baseDoc() );
 	const alice = makeActorClient( 'alice' );
@@ -440,33 +524,28 @@ test( 'client prediction stays exact through offline multi-field divergence', ()
 		newText: 'New content.',
 		observedVersion: 0,
 	} );
-	alice.author( IntentTypes.INSERT_TEXT, {
+	alice.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q2',
 		field: 'citation',
-		offset: 0,
-		text: 'Lord ',
+		ops: textOps( 0, 0, 'Lord ' ),
 	} );
 	flushClient( server, alice.client );
 
 	// bob, offline: touches every field of both quotes.
-	bob.author( IntentTypes.INSERT_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'content',
-		offset: 0,
-		text: 'x',
+		ops: textOps( 0, 0, 'x' ),
 	} ); // hits the rewrite → escalates
-	bob.author( IntentTypes.INSERT_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q1',
 		field: 'citation',
-		offset: 0,
-		text: 'by ',
+		ops: textOps( 0, 0, 'by ' ),
 	} ); // different field → applies
-	bob.author( IntentTypes.DELETE_TEXT, {
+	bob.author( IntentTypes.EDIT_TEXT, {
 		syncId: 'q2',
 		field: 'citation',
-		start: 0,
-		end: 3,
-		removedText: 'Pol',
+		ops: textOps( 0, 3, '' ),
 	} ); // same field as alice's insert, disjoint after shift → applies
 	const report = flushClient( server, bob.client );
 	for ( const row of report ) {

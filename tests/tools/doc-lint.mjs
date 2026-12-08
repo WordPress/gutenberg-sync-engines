@@ -52,7 +52,13 @@ const SKIP_DIRS = new Set( [
 ] );
 
 /** Prose directories that are third-party code. */
-const SKIP_PROSE = [ 'gutenberg/', 'includes/lib/' ];
+const SKIP_PROSE = [
+	'gutenberg/',
+	'includes/lib/',
+	// The two plans for creating this plugin name paths that are gone.
+	'plan-move-intent-log.md',
+	'plan-rewrite-intent-log.md',
+];
 
 /** Where a documented name must appear. */
 const CODE_DIRS = [
@@ -83,11 +89,9 @@ const PATH_PATTERN =
 const ROOT_FILE_PATTERN =
 	/^\.?[A-Za-z0-9_.-]+\.(?:md|json|php|js|mjs|ts|yml|sh|dist|lock)$/;
 const NAME_PATTERNS = [
-	/^gutenberg_sync_engines_[a-z0-9_]+$/,
-	/^wp_sync_[a-z0-9_]+$/,
-	/^WP_SYNC_[A-Z0-9_]+$/,
+	/^wp_rtc_[a-z0-9_]+$/,
+	/^\/?wp-rtc\/v1(?:\/[a-z0-9\/-]+)?$/,
 	/^WP_[A-Z][A-Za-z0-9_]+$/,
-	/^Gutenberg_Sync_Engines_[A-Za-z0-9_]+$/,
 	/^sync\.[A-Za-z.]+$/,
 ];
 const RETIRED_CONTEXT =

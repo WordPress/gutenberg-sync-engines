@@ -32,7 +32,7 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 	}
 
 	private static function engine(): WP_Intent_Log_Engine {
-		return new WP_Intent_Log_Engine( new WP_Sync_Table_Storage() );
+		return new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
 	}
 
 	/**
@@ -57,12 +57,11 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 				array(
 					'intentId' => $intent_id,
 					'baseSeq'  => 0,
-					'type'     => 'insert_text',
+					'type'     => 'edit_text',
 					'payload'  => array(
 						'syncId' => $sync_id,
 						'field'  => 'content',
-						'offset' => 11,
-						'text'   => ' EDIT',
+						'ops'    => WP_Intent_Log_Text_Ops::change_ops( 11, 0, ' EDIT' ),
 					),
 				)
 			),

@@ -1,4 +1,4 @@
-import { Spinner } from '@wordpress/components';
+import { Spinner as WCSpinner } from '@wordpress/components';
 import { privateApis as blockEditorPrivateApis } from '@wordpress/block-editor';
 import { useSelect } from '@wordpress/data';
 import { useEffect } from '@wordpress/element';
@@ -12,7 +12,7 @@ import {
 import { useDiffMarkers } from './diff-markers';
 // The diff CSS, the removed-block SVG filter, the accessible descriptions,
 // and the BlockListBlock filter that stamps diff classes live in
-// block-diff-view.jsx, shared with hosts outside the revisions screen.
+// block-diff-view.tsx, shared with hosts outside the revisions screen.
 import {
 	DiffDescriptions,
 	REVISION_DIFF_STYLES,
@@ -65,11 +65,11 @@ export default function RevisionsCanvas() {
 	}, [] );
 
 	const { revision, showDiff } = useSelect( ( select ) => {
-		const { getCurrentRevision, isShowingRevisionDiff } = unlock(
+		const { getShownVersion, isShowingRevisionDiff } = unlock(
 			select( editorStore )
 		);
 		return {
-			revision: getCurrentRevision(),
+			revision: getShownVersion(),
 			showDiff: isShowingRevisionDiff(),
 		};
 	}, [] );
@@ -83,7 +83,7 @@ export default function RevisionsCanvas() {
 		</>
 	) : (
 		<div className="editor-revisions-canvas__loading">
-			<Spinner />
+			<WCSpinner />
 		</div>
 	);
 }

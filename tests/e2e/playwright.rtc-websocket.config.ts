@@ -10,10 +10,6 @@
  * transport at teardown. The default config ignores `websocket-only/` so
  * these specs run only here.
  *
- * (The old y-websocket PEER-relay fixture lane — the test WS provider
- * plugin plus `rtc-test-ws-sync-server.mjs` — only demonstrated
- * client-merging engines and none remains; both live engines are
- * server-authoritative, which is exactly what the real daemon exercises.)
  *
  * External dependencies
  */
@@ -37,7 +33,7 @@ import baseConfig from './playwright.config';
  */
 if ( ! process.env.TEST_WORKER_INDEX ) {
 	for ( const holder of [
-		'wp-sync-ws-daemon',
+		'wp-rtc-ws-daemon',
 		'rtc-fuzz-ws-daemon',
 		'rtc-e2e-ws-daemon',
 	] ) {
@@ -60,18 +56,6 @@ if ( Array.isArray( baseConfig.webServer ) ) {
 // The plugin-local fixtures switch their sync waits to the websocket
 // manager's observability global under this flag.
 process.env.GUTENBERG_RTC_REAL_WS = '1';
-
-/*
- * The example bring-your-own relay (examples/advisory-relay/relay.mjs),
- * for the advisory-relay spec: it runs on port 8790 beside the daemon
- * with a fixed test secret, and the spec activates the
- * tests/e2e/plugins/advisory-relay-access-token.php fixture, which
- * configures the same secret on the site, and sets the WebSocket URL
- * option to the relay's address.
- */
-const RELAY_PORT = 8790;
-const RELAY_ACCESS_TOKEN_SECRET =
-	'e2e-advisory-relay-access-token-secret-not-for-production-0123456789';
 
 const config = defineConfig( {
 	...baseConfig,
@@ -96,20 +80,6 @@ const config = defineConfig( {
 			url: 'http://localhost:8787/health',
 			// Compose pull/spin-up plus the option flip can be slow.
 			timeout: 90_000,
-		},
-		{
-			command: `exec node ../../examples/advisory-relay/relay.mjs`,
-			cwd: __dirname,
-			env: {
-				WP_SYNC_WEBSOCKET_ACCESS_TOKEN_SECRET:
-					RELAY_ACCESS_TOKEN_SECRET,
-				PORT: String( RELAY_PORT ),
-			},
-			reuseExistingServer: false,
-			stderr: 'pipe',
-			stdout: 'pipe',
-			url: `http://localhost:${ RELAY_PORT }/health`,
-			timeout: 30_000,
 		},
 	],
 } );

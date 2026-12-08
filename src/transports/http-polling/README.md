@@ -1,0 +1,28 @@
+# HTTP polling transport
+
+The default sync transport: a periodic `POST /wp-rtc/v1/updates` that
+carries typed updates and presence for every open post in one request.
+The transport is engine-neutral: it moves `{ type, data }` updates
+without reading them and leaves their meaning to the active engine.
+
+What it does, and why, is documented once:
+
+- The room envelope, its fields, the limits, and the permission checks:
+  `docs/protocol.md`.
+- The polling cadence (quiet when alone, the interval when a peer is
+  out of reach, on demand when every peer is reachable), the advisory
+  channel, and the failure cases: `docs/transports.md`.
+- What happens to a room when the last editor leaves:
+  `docs/transports.md`.
+
+## Files
+
+- Server: `includes/transports/class-wp-rtc-http-polling-sync-server.php`
+  registers the route, checks limits and permissions, and passes each
+  post's data to the active engine.
+- Client: `http-polling-provider.ts` (per-room provider lifecycle),
+  `polling-manager.ts` (the single polling loop and presence; it keeps
+  no queue and asks each room's session what to send), `config.ts`
+  (intervals, limits, retry schedules), `types.ts` (wire types),
+  `utils.ts` (API helpers). The advisory channel is in
+  `../advisory/`.

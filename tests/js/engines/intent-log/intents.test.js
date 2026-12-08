@@ -5,6 +5,7 @@ import {
 	createIntent,
 	withPayload,
 } from '../../../../src/engines/intent-log/intents.js';
+import { textOps } from './simulator.js';
 
 const ENVELOPE = { actorId: 'dana', baseSeq: 0 };
 
@@ -46,12 +47,9 @@ const VALID_PAYLOADS = {
 		syncId: 'b1',
 		newBlockType: 'core/heading',
 	},
-	[ IntentTypes.INSERT_TEXT ]: { syncId: 'b1', offset: 2, text: 'hi' },
-	[ IntentTypes.DELETE_TEXT ]: {
+	[ IntentTypes.EDIT_TEXT ]: {
 		syncId: 'b1',
-		start: 2,
-		end: 4,
-		removedText: 'll',
+		ops: [ { retain: 2 }, { insert: 'LL' }, { delete: 2 } ],
 	},
 	[ IntentTypes.FORMAT_TEXT ]: {
 		syncId: 'b1',
@@ -59,13 +57,6 @@ const VALID_PAYLOADS = {
 		end: 5,
 		format: 'bold',
 		on: true,
-	},
-	[ IntentTypes.REPLACE_TEXT ]: {
-		syncId: 'b1',
-		start: 2,
-		end: 4,
-		removedText: 'll',
-		text: 'LL',
 	},
 	[ IntentTypes.REPLACE_ATTR_CONTENT ]: {
 		syncId: 'b1',
@@ -91,15 +82,14 @@ test( 'unknown type and malformed payloads are rejected', () => {
 		/Unknown intent type/
 	);
 	assert.throws(
-		() =>
-			createIntent( IntentTypes.INSERT_TEXT, { syncId: 'b1' }, ENVELOPE ),
+		() => createIntent( IntentTypes.EDIT_TEXT, { syncId: 'b1' }, ENVELOPE ),
 		/Invalid payload field/
 	);
 	assert.throws(
 		() =>
 			createIntent(
-				IntentTypes.INSERT_TEXT,
-				{ syncId: 'b1', offset: -1, text: 'x' },
+				IntentTypes.SPLIT_BLOCK,
+				{ syncId: 'b1', offset: -1, newSyncId: 'b9' },
 				ENVELOPE
 			),
 		/Invalid payload field/
@@ -107,8 +97,8 @@ test( 'unknown type and malformed payloads are rejected', () => {
 	assert.throws(
 		() =>
 			createIntent(
-				IntentTypes.INSERT_TEXT,
-				{ syncId: 'b1', offset: 0, text: 'x', extra: true },
+				IntentTypes.EDIT_TEXT,
+				{ syncId: 'b1', ops: textOps( 0, 0, 'x' ), extra: true },
 				ENVELOPE
 			),
 		/Extraneous payload/
@@ -116,8 +106,8 @@ test( 'unknown type and malformed payloads are rejected', () => {
 	assert.throws(
 		() =>
 			createIntent(
-				IntentTypes.DELETE_TEXT,
-				{ syncId: 'b1', start: 4, end: 2, removedText: 'xx' },
+				IntentTypes.FORMAT_TEXT,
+				{ syncId: 'b1', start: 4, end: 2, format: 'bold', on: true },
 				ENVELOPE
 			),
 		/Range end before start/
@@ -125,12 +115,70 @@ test( 'unknown type and malformed payloads are rejected', () => {
 	assert.throws(
 		() =>
 			createIntent(
-				IntentTypes.DELETE_TEXT,
-				{ syncId: 'b1', start: 4, end: 4, removedText: '' },
+				IntentTypes.FORMAT_TEXT,
+				{ syncId: 'b1', start: 4, end: 4, format: 'bold', on: true },
 				ENVELOPE
 			),
 		/Empty range/
 	);
+} );
+
+test( 'the removed text edits are no longer part of the vocabulary', () => {
+	for ( const type of [ 'insert_text', 'delete_text', 'replace_text' ] ) {
+		assert.throws(
+			() =>
+				createIntent(
+					type,
+					{ syncId: 'b1', offset: 0, text: 'x' },
+					ENVELOPE
+				),
+			/Unknown intent type/
+		);
+	}
+} );
+
+test( 'edit_text takes only well-formed steps', () => {
+	const make = ( ops ) =>
+		createIntent( IntentTypes.EDIT_TEXT, { syncId: 'b1', ops }, ENVELOPE );
+	// An insert, a delete, a rewrite, and several changes in one edit.
+	for ( const ops of [
+		[ { insert: 'a' } ],
+		[ { retain: 3 }, { delete: 2 } ],
+		[ { retain: 3 }, { insert: 'é你🎉' }, { delete: 2 } ],
+		[ { insert: 'a' }, { delete: 1 }, { retain: 2 }, { delete: 1 } ],
+	] ) {
+		assert.deepEqual( make( ops ).payload.ops, ops );
+	}
+	for ( const ops of [
+		// Not a list of steps at all.
+		undefined,
+		null,
+		'insert',
+		[],
+		// A position or a length that is not a whole number above zero.
+		[ { retain: -1 }, { insert: 'x' } ],
+		[ { retain: 0 }, { insert: 'x' } ],
+		[ { retain: 1.5 }, { insert: 'x' } ],
+		[ { delete: 0 } ],
+		// An empty insert, and an insert that is not text.
+		[ { insert: '' } ],
+		[ { insert: 5 } ],
+		// Half an emoji.
+		[ { insert: '\ud83c' } ],
+		// Not the one form the library writes.
+		[ { retain: 3 } ],
+		[ { insert: 'a' }, { retain: 3 } ],
+		[ { insert: 'a' }, { insert: 'b' } ],
+		[ { delete: 1 }, { insert: 'a' } ],
+		// A step with formatting, which this engine keeps elsewhere.
+		[ { insert: 'a', attributes: { bold: true } } ],
+	] ) {
+		assert.throws(
+			() => make( ops ),
+			/Invalid payload field "ops"/,
+			JSON.stringify( ops )
+		);
+	}
 } );
 
 test( 'nested block payloads are validated recursively', () => {
@@ -181,17 +229,21 @@ test( 'envelope requires actorId and baseSeq; txnId and intentId pass through', 
 
 test( 'intents are frozen; withPayload preserves envelope (attribution)', () => {
 	const intent = createIntent(
-		IntentTypes.INSERT_TEXT,
-		{ syncId: 'b1', offset: 2, text: 'hi' },
+		IntentTypes.EDIT_TEXT,
+		{ syncId: 'b1', ops: textOps( 2, 0, 'hi' ) },
 		{ actorId: 'dana', baseSeq: 3, intentId: 'i1' }
 	);
 	assert.throws( () => {
-		intent.payload.offset = 99;
+		intent.payload.ops = textOps( 99, 0, 'hi' );
 	}, TypeError );
-	const shifted = withPayload( intent, { offset: 9 } );
-	assert.equal( shifted.payload.offset, 9 );
-	assert.equal( shifted.payload.text, 'hi' );
+	const shifted = withPayload( intent, { ops: textOps( 9, 0, 'hi' ) } );
+	assert.deepEqual( shifted.payload.ops, [
+		{ retain: 9 },
+		{ insert: 'hi' },
+	] );
+	assert.equal( shifted.payload.syncId, 'b1' );
+	assert.equal( shifted.payload.field, 'content' );
 	assert.equal( shifted.actorId, 'dana' );
 	assert.equal( shifted.intentId, 'i1' );
-	assert.equal( intent.payload.offset, 2 );
+	assert.deepEqual( intent.payload.ops, [ { retain: 2 }, { insert: 'hi' } ] );
 } );

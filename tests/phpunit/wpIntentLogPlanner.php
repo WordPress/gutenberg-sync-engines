@@ -29,8 +29,8 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 
 	/**
 	 * The simulator's genesis document, ported from makeGenesisDoc() in
-	 * prototypes/sync/src/simulator.js. Must stay in sync with it — the
-	 * planner vectors are generated against this document.
+	 * tests/js/engines/intent-log/simulator.js. It must stay the same as
+	 * that one: the planner vectors are generated against this document.
 	 *
 	 * @param int $post_id     Post ID.
 	 * @param int $revision_id Revision ID.
@@ -213,12 +213,12 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 
 	/**
 	 * PHP silently casts numeric-string array keys to integers. The frozen
-	 * vectors never contain purely numeric syncIds, so the frame-state maps
-	 * (`broken`, keyed by bare block id) are only exercised here with
-	 * adversarial ids. The lookups must behave identically to the JS engine's
-	 * string-keyed Maps.
+	 * vectors never contain purely numeric syncIds, so the ids a set-aside
+	 * edit created are only exercised here with adversarial ids. An edit of
+	 * a block that exists only in its author's view must follow the edit
+	 * that created it into review, as in the JS engine.
 	 */
-	public function test_frame_rules_survive_purely_numeric_sync_ids_in_broken_map() {
+	public function test_an_edit_of_a_block_a_set_aside_edit_created_goes_to_review_with_purely_numeric_sync_ids() {
 		$server = WP_Intent_Log_Planner::create_server(
 			WP_Intent_Log_Document::create_document(
 				array(
@@ -246,8 +246,8 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		);
 
 		// bob, offline from seq 0: inserts a numeric-id block INTO the
-		// deleted group (escalates target-deleted, poisoning created id
-		// '333' in the broken map), then edits the phantom block.
+		// deleted group (escalates target-deleted, so block '333' exists
+		// only in his view), then types into that block.
 		$dispositions = WP_Intent_Log_Planner::server_ingest_batch(
 			$server,
 			array(
@@ -269,12 +269,11 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 					'bob',
 					'b-2',
 					0,
-					'insert_text',
+					'edit_text',
 					array(
 						'syncId' => '333',
 						'field'  => 'content',
-						'offset' => 0,
-						'text'   => 'lost',
+						'ops'    => array( array( 'insert' => 'lost' ) ),
 					)
 				),
 			)
@@ -288,11 +287,10 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 
 	/**
 	 * A merge writes a bare block-level frame key for the absorbed block.
-	 * With a purely numeric absorbed id that key int-casts in `ownWrites`;
-	 * the overlap check must still match the string field key
-	 * `222::content` of a later intent.
+	 * With a purely numeric absorbed id, the overlap check must still match
+	 * the string field key `222::content` of a later intent.
 	 */
-	public function test_frame_rules_survive_purely_numeric_sync_ids_in_own_writes_map() {
+	public function test_an_edit_of_a_block_a_set_aside_merge_absorbed_goes_to_review_with_purely_numeric_sync_ids() {
 		$server = WP_Intent_Log_Planner::create_server(
 			WP_Intent_Log_Document::create_document(
 				array(
@@ -319,9 +317,9 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		);
 
 		// bob, offline from seq 0: merges 222 into 111 (escalates
-		// target-deleted; ownWrites gains phantom keys including the bare
-		// numeric '222'), then edits 222's content — authored on a frame
-		// containing the phantom merge, so it must follow it into review.
+		// target-deleted; the merge wrote the whole of block '222'), then
+		// edits 222's content. That edit was made on a document that held
+		// the merge, so it must follow it into review.
 		$dispositions = WP_Intent_Log_Planner::server_ingest_batch(
 			$server,
 			array(
@@ -341,12 +339,11 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 					'bob',
 					'b-2',
 					0,
-					'insert_text',
+					'edit_text',
 					array(
 						'syncId' => '222',
 						'field'  => 'content',
-						'offset' => 0,
-						'text'   => 'x',
+						'ops'    => array( array( 'insert' => 'x' ) ),
 					)
 				),
 			)

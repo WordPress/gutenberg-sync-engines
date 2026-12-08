@@ -21,11 +21,10 @@ export let BASE = process.env.WP_BASE_URL ?? 'http://localhost:8889';
 export const USER = process.env.WP_USERNAME ?? 'admin';
 export const PASS = process.env.WP_PASSWORD ?? 'password';
 
-export const SETTINGS_PAGE =
-	'/wp-admin/options-general.php?page=gutenberg-sync-engines';
+export const SETTINGS_PAGE = '/wp-admin/options-general.php?page=wp-rtc';
 
-// The Gutenberg experiment that turns real-time collaboration on.
-export const COLLABORATION_EXPERIMENT = 'gutenberg-real-time-collaboration';
+// The plugin's own setting that turns real-time collaboration on.
+export const COLLABORATION_SETTING = 'wp_rtc_enabled';
 
 /**
  * Parses bare `key=value` CLI tokens (the engine benchmark's convention).
@@ -50,7 +49,7 @@ export function parseCliOptions( argv = process.argv.slice( 2 ) ) {
 }
 
 /**
- * Attaches wire-traffic counters for `/wp-sync/v1/` requests and WebSocket
+ * Attaches wire-traffic counters for `/wp-rtc/v1/` requests and WebSocket
  * frames to a page. Counters are cumulative; phases diff snapshots.
  *
  * @param {import('@playwright/test').Page} page Target page.
@@ -61,16 +60,9 @@ export function attachCounters( page ) {
 		requests: 0,
 		requestBytes: 0,
 		responseBytes: 0,
-		// Data-plane requests only (/updates, /sse) — `requests` also
-		// counts auxiliary routes like /ws-token, whose retry loop must
-		// not read as a live session.
+		// Only /updates requests show that the sync session is active.
+		// Other REST requests do not.
 		dataRequests: 0,
-		sseRequests: 0,
-		sseStreams: 0,
-		sseBytesReceived: 0,
-		// What the last stream slept on, from the X-WP-Sync-SSE-Wait
-		// response header: redis | version-cache | version-table | reads.
-		sseWait: null,
 		wsSyncFramesSent: 0,
 		wsSyncFramesReceived: 0,
 		wsFramesSent: 0,
@@ -79,7 +71,7 @@ export function attachCounters( page ) {
 		wsBytesReceived: 0,
 	};
 	// Decode before matching: on plain-permalink sites REST routes travel
-	// URL-encoded (`index.php?rest_route=%2Fwp-sync%2Fv1%2Fupdates`).
+	// URL-encoded (`index.php?rest_route=%2Fwp-rtc%2Fv1%2Fupdates`).
 	const decoded = ( url ) => {
 		try {
 			return decodeURIComponent( url );
@@ -87,8 +79,8 @@ export function attachCounters( page ) {
 			return url;
 		}
 	};
-	const isSync = ( url ) => decoded( url ).includes( 'wp-sync/v1' );
-	// De-rtc commits ride the autosave endpoint — count
+	const isSync = ( url ) => decoded( url ).includes( 'wp-rtc/v1' );
+	// An engine's commits can ride the autosave endpoint — count
 	// them as sync traffic (they replaced transport proposal rows). The
 	// commit shape is identified by its body, so editor-native autosaves
 	// stay out of the tally.
@@ -97,14 +89,11 @@ export function attachCounters( page ) {
 		( request.postDataBuffer()?.includes( 'proposal_id' ) ?? false );
 	page.on( 'request', ( request ) => {
 		const url = decoded( request.url() );
-		if ( ! url.includes( 'wp-sync/v1' ) && ! isCommit( request ) ) {
+		if ( ! url.includes( 'wp-rtc/v1' ) && ! isCommit( request ) ) {
 			return;
 		}
 		c.requests += 1;
 		c.requestBytes += request.postDataBuffer()?.length ?? 0;
-		if ( url.includes( '/sse' ) ) {
-			c.sseRequests += 1;
-		}
 		if ( url.includes( '/updates' ) ) {
 			c.dataRequests += 1;
 		}
@@ -112,9 +101,6 @@ export function attachCounters( page ) {
 	page.on( 'response', async ( response ) => {
 		if ( ! isSync( response.url() ) && ! isCommit( response.request() ) ) {
 			return;
-		}
-		if ( decoded( response.url() ).includes( '/sse' ) ) {
-			return; // Count streamed bytes through CDP as they arrive.
 		}
 		try {
 			c.responseBytes += ( await response.body() ).length;
@@ -145,53 +131,7 @@ export function attachCounters( page ) {
 			c.wsBytesReceived += frameBytes( frame );
 		} );
 	} );
-	// Fetch-based SSE responses do not finish until the stream closes.
-	// Chromium reports received bytes while the response is still open.
-	const ready = page
-		.context()
-		.newCDPSession( page )
-		.then( async ( session ) => {
-			const streams = new Set();
-			session.on(
-				'Network.responseReceived',
-				( { requestId, response } ) => {
-					if (
-						decoded( response.url ).includes( '/wp-sync/v1/sse' ) &&
-						response.status === 200 &&
-						response.mimeType === 'text/event-stream'
-					) {
-						streams.add( requestId );
-						c.sseStreams++;
-						for ( const [ name, value ] of Object.entries(
-							response.headers ?? {}
-						) ) {
-							if ( 'x-wp-sync-sse-wait' === name.toLowerCase() ) {
-								c.sseWait = value;
-							}
-						}
-					}
-				}
-			);
-			session.on(
-				'Network.dataReceived',
-				( { requestId, dataLength } ) => {
-					if ( streams.has( requestId ) ) {
-						c.sseBytesReceived += dataLength;
-						c.responseBytes += dataLength;
-					}
-				}
-			);
-			for ( const event of [
-				'Network.loadingFinished',
-				'Network.loadingFailed',
-			] ) {
-				session.on( event, ( { requestId } ) =>
-					streams.delete( requestId )
-				);
-			}
-			await session.send( 'Network.enable' );
-		} );
-	return { ready, snapshot: () => ( { ...c } ) };
+	return { snapshot: () => ( { ...c } ) };
 }
 
 /**
@@ -272,7 +212,7 @@ export async function dismissWelcomeGuide( page ) {
  * @return {string} Transport slug.
  */
 export function deliveryTransport( delivery ) {
-	if ( delivery === 'sse' || delivery === 'websocket' ) {
+	if ( delivery === 'websocket' ) {
 		return delivery;
 	}
 	return 'http-polling';
@@ -288,15 +228,15 @@ function transportDelivery( transport ) {
 	if ( transport === 'http-polling' ) {
 		return 'polling';
 	}
-	if ( transport === 'sse' || transport === 'websocket' ) {
+	if ( transport === 'websocket' ) {
 		return transport;
 	}
 	throw new Error( `Unknown transport: ${ transport }` );
 }
 
 /**
- * Reads current engine/transport from the settings screen and switches
- * either when requested. Returns previous and active values.
+ * Reads the transport from the settings screen and changes it when requested.
+ * The engine is always intent-log. Returns previous and active values.
  *
  * @param {import('@playwright/test').Page} page      Logged-in admin page.
  * @param {string}                          engine    Requested engine slug or 'current'.
@@ -304,20 +244,22 @@ function transportDelivery( transport ) {
  * @return {Promise<Object>} { previous, active } engine/transport values.
  */
 export async function configureSettings( page, engine, transport ) {
+	if ( ! [ 'current', 'intent-log' ].includes( engine ) ) {
+		throw new Error( 'Only the intent-log engine is supported.' );
+	}
 	await page.goto( `${ BASE }${ SETTINGS_PAGE }` );
-	const engineSelect = page.locator( '#wp_sync_engine' );
 	const transportSelect = page.locator(
-		'input[name="gutenberg_sync_engines_delivery"]:checked'
+		'input[name="wp_rtc_delivery"]:checked'
 	);
-	if ( ! ( await engineSelect.count() ) ) {
+	if ( ! ( await transportSelect.count() ) ) {
 		throw new Error(
 			'Settings → Collaboration screen not found. Are the gutenberg ' +
-				'and gutenberg-sync-engines plugins active on ' +
+				'and wp-real-time-collaboration plugins active on ' +
 				`${ BASE }?`
 		);
 	}
 	const previous = {
-		engine: await engineSelect.inputValue(),
+		engine: 'intent-log',
 		delivery: await transportSelect.inputValue(),
 		transport: deliveryTransport( await transportSelect.inputValue() ),
 	};
@@ -325,19 +267,13 @@ export async function configureSettings( page, engine, transport ) {
 		engine: engine === 'current' ? previous.engine : engine,
 		transport: transport === 'current' ? previous.transport : transport,
 	};
-	if (
-		wanted.engine !== previous.engine ||
-		wanted.transport !== previous.transport
-	) {
-		await engineSelect.selectOption( wanted.engine );
+	if ( wanted.transport !== previous.transport ) {
 		const delivery =
 			wanted.transport === previous.transport
 				? previous.delivery
 				: transportDelivery( wanted.transport );
 		await page
-			.locator(
-				`input[name="gutenberg_sync_engines_delivery"][value="${ delivery }"]`
-			)
+			.locator( `input[name="wp_rtc_delivery"][value="${ delivery }"]` )
 			.check();
 		await page.click( '#submit' );
 		await page.waitForURL( /settings-updated=true/ );
@@ -347,26 +283,23 @@ export async function configureSettings( page, engine, transport ) {
 		active: {
 			...wanted,
 			delivery: await page
-				.locator(
-					'input[name="gutenberg_sync_engines_delivery"]:checked'
-				)
+				.locator( 'input[name="wp_rtc_delivery"]:checked' )
 				.inputValue(),
 		},
 	};
 }
 
 /**
- * Restores previously stored engine/transport settings.
+ * Restores the previous transport setting.
  *
  * @param {import('@playwright/test').Page} page     Logged-in admin page.
  * @param {Object}                          previous { engine, transport } to restore.
  */
 export async function restoreSettings( page, previous ) {
 	await page.goto( `${ BASE }${ SETTINGS_PAGE }` );
-	await page.locator( '#wp_sync_engine' ).selectOption( previous.engine );
 	await page
 		.locator(
-			`input[name="gutenberg_sync_engines_delivery"][value="${
+			`input[name="wp_rtc_delivery"][value="${
 				previous.delivery ?? transportDelivery( previous.transport )
 			}"]`
 		)
@@ -376,11 +309,8 @@ export async function restoreSettings( page, previous ) {
 }
 
 /**
- * Ensures real-time collaboration is on, as the e2e fixtures do. Since
- * WordPress/gutenberg#80658 the framework gates RTC on the
- * `gutenberg-real-time-collaboration` experiment rather than a Settings →
- * Writing checkbox, so this flips that experiment through the REST
- * settings endpoint and leaves the other experiments alone.
+ * Ensures real-time collaboration is on, as the e2e fixtures do: through
+ * the plugin's own setting, over the REST settings endpoint.
  *
  * @param {import('@playwright/test').Page} page Logged-in admin page.
  */
@@ -388,28 +318,26 @@ export async function ensureCollaborationEnabled( page ) {
 	const rest = await makeRestClient( page );
 	if ( ! rest ) {
 		throw new Error(
-			'Could not obtain a REST nonce for the admin session, so the ' +
-				'collaboration experiment cannot be enabled.'
+			'Could not obtain a REST nonce for the admin session, so ' +
+				'collaboration cannot be switched on.'
 		);
 	}
 	const { status, data } = await rest.get( '/wp/v2/settings' );
 	if ( 200 !== status || ! data ) {
 		throw new Error(
-			`GET /wp/v2/settings returned ${ status }. Are the gutenberg and ` +
-				`gutenberg-sync-engines plugins active on ${ BASE }?`
+			`GET /wp/v2/settings returned ${ status }. Is the ` +
+				`wp-real-time-collaboration plugin active on ${ BASE }?`
 		);
 	}
-	const experiments = { ...( data[ 'gutenberg-experiments' ] || {} ) };
-	if ( experiments[ COLLABORATION_EXPERIMENT ] ) {
+	if ( data[ COLLABORATION_SETTING ] ) {
 		return;
 	}
-	experiments[ COLLABORATION_EXPERIMENT ] = true;
 	const updated = await rest.post( '/wp/v2/settings', {
-		body: { 'gutenberg-experiments': experiments },
+		body: { [ COLLABORATION_SETTING ]: true },
 	} );
 	if ( 200 !== updated.status ) {
 		throw new Error(
-			`Enabling the ${ COLLABORATION_EXPERIMENT } experiment failed ` +
+			`Switching ${ COLLABORATION_SETTING } on failed ` +
 				`(POST /wp/v2/settings returned ${ updated.status }).`
 		);
 	}
@@ -468,14 +396,14 @@ export const kb = ( bytes ) => ( bytes / 1024 ).toFixed( 1 );
 /**
  * A REST path as a rest_route URL (works under every permalink structure).
  *
- * @param {string} path REST route path (e.g. /wp-sync/v1/updates).
+ * @param {string} path REST route path (e.g. /wp-rtc/v1/updates).
  * @return {string} Absolute URL.
  */
 export const restUrl = ( path ) =>
 	`${ BASE }/index.php?rest_route=${ encodeURIComponent( path ) }`;
 
 /**
- * Tags every /wp-sync/ request from the context with the community RTC
+ * Tags every /wp-rtc/ request from the context with the community RTC
  * performance harness's headers (X-RTC-Test, X-RTC-Scenario), so the
  * plugin's diagnostics request log attributes rows to the current phase.
  *
@@ -485,9 +413,9 @@ export const restUrl = ( path ) =>
 export async function installScenarioTagging( context, phase ) {
 	const isSync = ( url ) => {
 		try {
-			return decodeURIComponent( url ).includes( 'wp-sync/v1' );
+			return decodeURIComponent( url ).includes( 'wp-rtc/v1' );
 		} catch {
-			return url.includes( 'wp-sync/v1' );
+			return url.includes( 'wp-rtc/v1' );
 		}
 	};
 	await context.route(
@@ -575,7 +503,7 @@ export async function runBaseline( rest, room, polls ) {
 	}
 	if ( rest ) {
 		for ( let i = 0; i < polls; i++ ) {
-			await rest.post( '/wp-sync/v1/updates', {
+			await rest.post( '/wp-rtc/v1/updates', {
 				body: {
 					rooms: [
 						{
@@ -675,9 +603,8 @@ export async function collectServerSide( rest ) {
 
 /**
  * Waits until a window's sync session is live — gated on DATA-PLANE
- * traffic only (/updates POSTs, stream bytes, or socket frames). Auxiliary
- * requests must not count: a dead websocket setup retries /ws-token
- * forever, which would read as "live".
+ * traffic only (/updates POSTs or socket frames). Other REST
+ * requests do not show that a sync session is active.
  *
  * @param {import('@playwright/test').Page} page     Editor page.
  * @param {Object}                          counters Counter handle for the page.
@@ -689,7 +616,6 @@ export async function waitForSyncTraffic( page, counters, label ) {
 		const c = counters.snapshot();
 		return (
 			c.dataRequests >= 2 ||
-			( c.sseStreams > 0 && c.sseBytesReceived > 0 ) ||
 			c.wsSyncFramesSent + c.wsSyncFramesReceived >= 2
 		);
 	};
@@ -697,7 +623,7 @@ export async function waitForSyncTraffic( page, counters, label ) {
 		if ( Date.now() > deadline ) {
 			throw new Error(
 				`Window ${ label } never started syncing (no ` +
-					'/wp-sync/v1/ data traffic in 30s). Is ' +
+					'/wp-rtc/v1/ data traffic in 30s). Is ' +
 					'collaboration enabled, are both plugins ' +
 					'active, and — for websocket — is the daemon ' +
 					'reachable?'
@@ -707,23 +633,10 @@ export async function waitForSyncTraffic( page, counters, label ) {
 	}
 }
 
-/**
- * What the SSE streams a counter set saw slept on, from the response
- * header the transport sends: redis, version-cache, version-table, reads,
- * or 'none' when no stream was seen.
- *
- * @param {Object} counters Counter handle.
- * @return {string} Observed wait kind.
- */
-export function observeSseWait( counters ) {
-	return counters.snapshot().sseWait ?? 'none';
-}
-
 const REPO_ROOT = nodePath.resolve(
 	nodePath.dirname( fileURLToPath( import.meta.url ) ),
 	'../../..'
 );
-const SSE_WAKE_OPTION = 'gutenberg_sync_engines_bench_sse_wake';
 
 /**
  * The wp-env work directory of one of this checkout's configs, mirroring
@@ -914,59 +827,35 @@ function currentHostCache( config ) {
  * Puts the site into the requested host-cache arrangement for a run and
  * returns what to restore. `cache` is the persistent object cache: none,
  * redis (the Redis Object Cache drop-in, on the env's Redis), or current
- * (leave alone). `wake` pins what an SSE stream sleeps on: auto (whatever
- * the site has: Redis when detectable), redis, cache (the version counter
- * in the object cache; needs cache=redis), or table (the counter in the
- * room-meta table; needs cache=none). Only a wp-env site of this checkout
- * can be switched (the drop-in goes in through wp-cli); on any other site
- * both must stay at their defaults.
+ * (leave alone). Only a wp-env site of this checkout can be switched (the
+ * drop-in goes in through wp-cli); on any other site it must stay at its
+ * default.
  *
  * @param {Object} wanted       Arrangement.
  * @param {string} wanted.cache none | redis | current.
- * @param {string} wanted.wake  auto | redis | cache | table.
  * @return {Object|null} State for restoreHostCache(), or null when nothing changed.
  */
-export function configureHostCache( { cache = 'current', wake = 'auto' } ) {
+export function configureHostCache( { cache = 'current' } ) {
 	if ( ! [ 'none', 'redis', 'current' ].includes( cache ) ) {
 		throw new Error(
 			`cache= must be none, redis, or current (got ${ cache })`
 		);
 	}
-	if ( ! [ 'auto', 'redis', 'cache', 'table' ].includes( wake ) ) {
-		throw new Error(
-			`wake= must be auto, redis, cache, or table (got ${ wake })`
-		);
-	}
-	if ( 'cache' === wake && 'redis' !== cache ) {
-		throw new Error(
-			'wake=cache measures the version counter in the object cache: it needs cache=redis'
-		);
-	}
-	if ( 'table' === wake && 'none' !== cache ) {
-		throw new Error(
-			'wake=table measures the version counter in the room-meta table: it needs cache=none'
-		);
-	}
-	if ( 'current' === cache && 'auto' === wake ) {
+	if ( 'current' === cache ) {
 		return null;
 	}
 	const config = wpEnvConfigForBase();
 	if ( ! config ) {
 		throw new Error(
-			`cache=/wake= switch the site through wp-cli, which works only for this checkout's wp-env sites; ${ BASE } is not one`
+			`cache= switches the site through wp-cli, which works only for this checkout's wp-env sites; ${ BASE } is not one`
 		);
 	}
 	const previous = {
 		cache: currentHostCache( config ),
-		wake:
-			wpCli( config, [ 'option', 'get', SSE_WAKE_OPTION ], {
-				allowFailure: true,
-			} ) || 'auto',
 	};
-	if ( 'current' !== cache && cache !== previous.cache ) {
+	if ( cache !== previous.cache ) {
 		setHostCache( config, cache );
 	}
-	setSseWake( config, wake );
 	return { config, previous };
 }
 
@@ -979,7 +868,6 @@ export function restoreHostCache( state ) {
 	if ( ! state ) {
 		return;
 	}
-	setSseWake( state.config, state.previous.wake );
 	if ( currentHostCache( state.config ) !== state.previous.cache ) {
 		setHostCache( state.config, state.previous.cache );
 	}
@@ -1003,16 +891,6 @@ function setHostCache( config, cache ) {
 	}
 }
 
-function setSseWake( config, wake ) {
-	if ( 'auto' === wake ) {
-		wpCli( config, [ 'option', 'delete', SSE_WAKE_OPTION ], {
-			allowFailure: true,
-		} );
-		return;
-	}
-	wpCli( config, [ 'option', 'update', SSE_WAKE_OPTION, wake ] );
-}
-
 /**
  * Identifies the transport a counter set has actually used.
  *
@@ -1021,9 +899,6 @@ function setSseWake( config, wake ) {
  */
 export function observeTransport( counters ) {
 	const c = counters.snapshot();
-	if ( c.sseStreams > 0 && c.sseBytesReceived > 0 ) {
-		return 'sse';
-	}
 	if ( c.wsSyncFramesSent + c.wsSyncFramesReceived > 0 ) {
 		return 'websocket';
 	}

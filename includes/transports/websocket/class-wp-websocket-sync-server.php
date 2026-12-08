@@ -8,13 +8,9 @@
 if ( ! class_exists( 'WP_WebSocket_Connection' ) ) {
 	require_once __DIR__ . '/class-wp-websocket-connection.php';
 }
-if ( ! class_exists( 'WP_WebSocket_Token_Controller' ) ) {
-	require_once __DIR__ . '/class-wp-websocket-token-controller.php';
+if ( ! class_exists( 'WP_RTC_Metrics' ) ) {
+	require_once __DIR__ . '/class-wp-rtc-metrics.php';
 }
-if ( ! class_exists( 'WP_WebSocket_Access_Token' ) ) {
-	require_once __DIR__ . '/class-wp-websocket-access-token.php';
-}
-
 if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 	/**
@@ -25,23 +21,15 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 	 * protocol is JSON text frames sharing the HTTP polling semantics: the
 	 * client sends `{type: 'sync', rooms: [...]}` room requests and the
 	 * server replies with the same room-response shape as the REST endpoint.
-	 * Updates are persisted through WP_Sync_Storage so late joiners and
+	 * Updates are persisted through WP_RTC_Storage so late joiners and
 	 * reconnecting clients catch up via their cursor, and new updates are
 	 * pushed immediately to other connected sockets subscribed to the room.
 	 *
-	 * The same socket also serves the ADVISORY channel of tabs on the short
-	 * polling transport (`{type: 'advisory', ...}` frames, see
-	 * handle_advisory_message()): the daemon relays presence and "go and
-	 * poll" notices between the tabs in a room and carries no rows for them.
 	 *
 	 * Auth: the handshake requires a valid WordPress logged_in cookie, an
-	 * allowed Origin, and a one-time short-lived token minted via the
-	 * `wp-sync/v1/ws-token` REST endpoint whose user must match the cookie
-	 * user. In access-token mode (WP_WebSocket_Access_Token) the offered credential is
-	 * instead a signed access token, verified here with the shared secret and no
-	 * database read, and the cookie is optional: the same credential a
-	 * host's own relay accepts. Per-room permission checks identical to
-	 * the REST server run when a socket first references a room.
+	 * allowed Origin, and permission to edit posts. Per-room permission
+	 * checks identical to the REST server run
+	 * when a socket first references a room.
 	 *
 	 * @since 7.4.0
 	 * @access private
@@ -89,9 +77,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 		/**
 		 * Interval (in seconds) between out-of-band room scans. Rows can land
-		 * in a room WITHOUT a socket message touching it — de-rtc sessions
-		 * commit through the ordinary autosave endpoint (a web request), and
-		 * healing/unaware-writer lanes append rows from web requests too. A
+		 * in a room WITHOUT a socket message touching it: a tab that fell
+		 * back to polling, a script save, or a room reset all write through
+		 * ordinary web requests. A
 		 * push-only-on-message daemon never delivers those rows to its
 		 * subscribers, so the scan re-reads each subscribed room on the
 		 * polling transports' cadence and broadcasts when new rows exist.
@@ -105,7 +93,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 		/**
 		 * Default maximum number of concurrent connections. Filterable via
-		 * 'wp_sync_websocket_max_connections'.
+		 * 'wp_rtc_websocket_max_connections'.
 		 *
 		 * @since 7.4.0
 		 * @var int
@@ -114,12 +102,57 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 		/**
 		 * Default maximum number of concurrent connections per client IP.
-		 * Filterable via 'wp_sync_websocket_max_connections_per_ip'.
+		 * Filterable via 'wp_rtc_websocket_max_connections_per_ip'.
 		 *
 		 * @since 7.4.0
 		 * @var int
 		 */
 		const DEFAULT_MAX_CONNECTIONS_PER_IP = 20;
+
+		/**
+		 * Additional sockets reserved for HTTP probes and pending handshakes.
+		 *
+		 * @since 0.0.3
+		 */
+		const HANDSHAKE_RESERVE = 16;
+
+		/**
+		 * Maximum seconds of uninterrupted work before the watchdog exits.
+		 *
+		 * @since 0.0.3
+		 */
+		const WORK_TIMEOUT_S = 5;
+
+		/**
+		 * Seconds between database readiness checks.
+		 *
+		 * @since 0.0.3
+		 */
+		const DATABASE_CHECK_INTERVAL_S = 5;
+
+		/**
+		 * Whether the last database check succeeded.
+		 *
+		 * @since 0.0.3
+		 * @var bool
+		 */
+		private bool $database_ready = false;
+
+		/**
+		 * Time of the last completed database readiness check.
+		 *
+		 * @since 0.0.3
+		 * @var float
+		 */
+		private float $database_checked_at = 0.0;
+
+		/**
+		 * Whether the process has installed its wall-clock watchdog.
+		 *
+		 * @since 0.0.3
+		 * @var bool
+		 */
+		private bool $watchdog = false;
 
 		/**
 		 * Deadline (in seconds) for a socket to complete the WebSocket
@@ -135,14 +168,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * The base WebSocket subprotocol the client offers and the server
 		 * echoes on accept.
 		 */
-		const SUBPROTOCOL = 'wp-sync';
-
-		/**
-		 * Prefix of the subprotocol offer that carries the one-time auth
-		 * token (the only handshake header a browser page can set — see
-		 * authenticate_handshake()).
-		 */
-		const TOKEN_PROTOCOL_PREFIX = 'wp-sync-token.';
+		const SUBPROTOCOL = 'wp-rtc';
 
 		/**
 		 * Maximum number of sync messages allowed per socket within the
@@ -167,29 +193,12 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		const MESSAGE_RATE_WINDOW_S = 5;
 
 		/**
-		 * Maximum encoded size of one advisory presence state (who is here:
-		 * user info, name, activity — never cursors or content).
-		 *
-		 * @since 0.0.1
-		 * @var int
-		 */
-		const MAX_ADVISORY_PRESENCE_BYTES = 16384;
-
-		/**
-		 * Maximum length of the room name an advisory notice carries.
-		 *
-		 * @since 0.0.1
-		 * @var int
-		 */
-		const MAX_ADVISORY_ROOM_LENGTH = 200;
-
-		/**
 		 * Transport-agnostic sync server core.
 		 *
 		 * @since 7.4.0
-		 * @var WP_HTTP_Polling_Sync_Server
+		 * @var WP_RTC_HTTP_Polling_Sync_Server
 		 */
-		private WP_HTTP_Polling_Sync_Server $sync;
+		private WP_RTC_HTTP_Polling_Sync_Server $sync;
 
 		/**
 		 * Host to bind.
@@ -223,21 +232,15 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * - user_id:       int WordPress user authenticated during the handshake.
 		 * - cookie:        string Raw logged_in cookie value captured at the
 		 *                  handshake, re-validated during the periodic sweep.
-		 * - access token:        bool Whether a signed access token authenticated the
-		 *                  handshake (the cookie may then be absent: the
-		 *                  sweep still re-checks the user's capability but
-		 *                  cannot see a logout before the socket closes).
-		 * - access_token_rooms: string[]|null The access token's `rooms`
-		 *                  claim, checked before the socket first follows an
-		 *                  advisory room; null for a cookie socket.
 		 * - ip:            string Peer IP address, used for per-IP caps.
 		 * - rooms:         array<string, array{client_id: int, cursor: int}>
 		 *                  The rooms this socket syncs (the websocket TRANSPORT).
-		 * - advisory:      array<string, array{client_id: int, presence_token: string, presence: ?array, cursor: int}>
-		 *                  The rooms this socket follows as an ADVISORY channel
-		 *                  (see handle_advisory_message()): in memory only,
-		 *                  never written to storage.
 		 * - connected_at:  float Time the socket was accepted (handshake deadline).
+		 * - opened_at:     float Time the WebSocket handshake completed; 0 for
+		 *                  a socket that never became a WebSocket (a probe, a
+		 *                  scrape, a refused handshake).
+		 * - peak_rooms:    int Most rooms the socket synced at one time.
+		 * - metrics:       bool Whether the socket arrived on the metrics port.
 		 * - last_seen:     float Last time bytes arrived from the peer.
 		 * - message_times: float[] Recent sync-message timestamps (rate budget).
 		 * - closing:       bool Whether to close once the write buffer drains.
@@ -254,6 +257,22 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * @var bool
 		 */
 		private bool $running = false;
+
+		/**
+		 * When run() started, as a Unix timestamp with microseconds.
+		 *
+		 * @since 0.0.3
+		 * @var float
+		 */
+		private float $started_at = 0.0;
+
+		/**
+		 * Seconds the daemon runs before it stops by itself; 0 for no limit.
+		 *
+		 * @since 0.0.3
+		 * @var int
+		 */
+		private int $max_lifetime = 0;
 
 		/**
 		 * Last time keepalive pings were sent.
@@ -289,6 +308,56 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		private float $last_room_scan_at = 0;
 
 		/**
+		 * Port of the metrics listener; 0 for none.
+		 *
+		 * @since 0.0.3
+		 * @var int
+		 */
+		private int $metrics_port = 0;
+
+		/**
+		 * Listening socket for metrics scrapes.
+		 *
+		 * @since 0.0.3
+		 * @var resource|null
+		 */
+		private $metrics_listener = null;
+
+		/**
+		 * The daemon's metrics, created on first use.
+		 *
+		 * @since 0.0.3
+		 * @var WP_RTC_Metrics|null
+		 */
+		private ?WP_RTC_Metrics $metrics = null;
+
+		/**
+		 * The tasks the loop is inside, outermost first. Work time goes to
+		 * the innermost one, and to `other` when there is none.
+		 *
+		 * @since 0.0.3
+		 * @var string[]
+		 */
+		private array $task_stack = array();
+
+		/**
+		 * The hrtime() value up to which work time has been counted; 0
+		 * while the loop waits for socket activity.
+		 *
+		 * @since 0.0.3
+		 * @var int
+		 */
+		private int $work_mark = 0;
+
+		/**
+		 * Nanoseconds of work in the current pass of the loop.
+		 *
+		 * @since 0.0.3
+		 * @var int
+		 */
+		private int $tick_work_ns = 0;
+
+		/**
 		 * Unique identity for benchmark snapshots from this server instance.
 		 *
 		 * @var string
@@ -301,7 +370,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * @return array|null Counters, or null when measurement is disabled.
 		 */
 		public function benchmark_snapshot(): ?array {
-			if ( '1' !== getenv( 'GSE_BENCH_METRICS' ) ) {
+			if ( '1' !== getenv( 'WP_RTC_BENCH_METRICS' ) ) {
 				return null;
 			}
 			global $wpdb;
@@ -324,18 +393,17 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			);
 		}
 
-
 		/**
 		 * Constructor.
 		 *
 		 * @since 7.4.0
 		 *
-		 * @param WP_HTTP_Polling_Sync_Server $sync Transport seam driving rooms
+		 * @param WP_RTC_HTTP_Polling_Sync_Server $sync Transport seam driving rooms
 		 *                                          through the engine registry.
-		 * @param string                      $host Host to bind.
-		 * @param int                         $port Port to bind.
+		 * @param string                          $host Host to bind.
+		 * @param int                             $port Port to bind.
 		 */
-		public function __construct( WP_HTTP_Polling_Sync_Server $sync, string $host = '127.0.0.1', int $port = 8787 ) {
+		public function __construct( WP_RTC_HTTP_Polling_Sync_Server $sync, string $host = '127.0.0.1', int $port = 8787 ) {
 			$this->sync = $sync;
 			$this->host = $host;
 			$this->port = $port;
@@ -371,23 +439,72 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$this->log( sprintf( 'Listening on ws://%s:%d', $this->host, $this->port ) );
 
+			if ( $this->metrics_port > 0 ) {
+				$this->metrics_listener = stream_socket_server(
+					sprintf( 'tcp://%s:%d', $this->host, $this->metrics_port ),
+					$errno,
+					$errstr
+				);
+
+				if ( ! $this->metrics_listener ) {
+					fclose( $this->listener );
+					$this->listener         = null;
+					$this->metrics_listener = null;
+
+					return new WP_Error(
+						'websocket_listen_failed',
+						sprintf( 'Could not listen for metrics on %s:%d: [%d] %s', $this->host, $this->metrics_port, $errno, $errstr )
+					);
+				}
+
+				stream_set_blocking( $this->metrics_listener, false );
+
+				$this->log( sprintf( 'Metrics on http://%s:%d/metrics', $this->host, $this->metrics_port ) );
+			}
+
 			$this->install_signal_handlers();
 
 			$this->running           = true;
+			$this->started_at        = microtime( true );
 			$this->last_ping_at      = microtime( true );
 			$this->last_sweep_at     = microtime( true );
 			$this->last_room_scan_at = microtime( true );
 
-			while ( $this->running ) {
-				$this->poll_once();
+			// Never wait for another request's room lock in the socket loop.
+			add_filter( 'wp_rtc_room_lock_wait_seconds', '__return_zero', PHP_INT_MAX );
+			try {
+				$this->arm_watchdog();
+				/**
+				 * Configures host-specific database timeouts before serving sockets.
+				 *
+				 * @since 0.0.3
+				 */
+				do_action( 'wp_rtc_daemon_starting' );
+				if ( ! $this->refresh_object_cache() ) {
+					return new WP_Error( 'websocket_cache_refresh_failed', 'The daemon requires a process-local cache refresh.' );
+				}
+				$this->check_database();
+				$this->disarm_watchdog();
+				while ( $this->running ) {
+					$this->poll_once();
+				}
+			} finally {
+				$this->disarm_watchdog();
+				remove_filter( 'wp_rtc_room_lock_wait_seconds', '__return_zero', PHP_INT_MAX );
+				// Shutdown must not wait on storage. Presence expires normally;
+				// clients reconnect or poll with their existing room cursor.
+				foreach ( $this->clients as $client ) {
+					$client['conn']->send_close( 1001, 'Server restarting' );
+					$client['conn']->close();
+				}
+				$this->clients = array();
+				fclose( $this->listener );
+				$this->listener = null;
+				if ( $this->metrics_listener ) {
+					fclose( $this->metrics_listener );
+					$this->metrics_listener = null;
+				}
 			}
-
-			foreach ( array_keys( $this->clients ) as $key ) {
-				$this->disconnect( $key );
-			}
-
-			fclose( $this->listener );
-			$this->listener = null;
 
 			return true;
 		}
@@ -396,27 +513,23 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * Runs one pass of the event loop: waits up to a second for socket
 		 * activity, serves it, then runs the periodic work.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function poll_once(): void {
+			$this->arm_watchdog();
+			$this->begin_work();
 			$this->reap_closed_clients();
 
 			$read  = array( $this->listener );
 			$write = array();
 
+			if ( $this->metrics_listener ) {
+				$read[] = $this->metrics_listener;
+			}
+
 			foreach ( $this->clients as $client ) {
 				$stream = $client['conn']->get_stream();
 
-				/*
-				 * Every socket is watched, including a receive stream
-				 * that will never send another byte. A readable event on
-				 * one of those is the browser closing the stream, which
-				 * is the only way the daemon can learn that the
-				 * connection is finished and release its slot; without
-				 * it the slot is held until the idle sweep, and a
-				 * browser that reopens a stream per event exhausts the
-				 * per-IP cap within a minute.
-				 */
 				$read[] = $stream;
 
 				if ( $client['conn']->has_pending_writes() ) {
@@ -426,15 +539,27 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$except = null;
 
+			// Building the lists is work too, and it grows with the number
+			// of sockets. Only the wait below is not work.
+			$this->end_work();
+			$this->disarm_watchdog();
+
 			// Intentional silencing: stream_select() raises a warning when
 			// interrupted by a signal; a false return is handled below.
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			$changed = @stream_select( $read, $write, $except, 1 );
 
+			$this->arm_watchdog();
+			$this->begin_work();
 			if ( false !== $changed ) {
 				foreach ( $read as $stream ) {
 					if ( $stream === $this->listener ) {
 						$this->accept_connection();
+						continue;
+					}
+
+					if ( $stream === $this->metrics_listener ) {
+						$this->accept_connection( true );
 						continue;
 					}
 
@@ -447,15 +572,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 						continue;
 					}
 
-					/*
-					 * A failed write means the peer is gone, and takes
-					 * the connection's place in the client table with
-					 * it. Nothing else can reap a receive stream whose
-					 * peer vanished without closing it — the idle sweep
-					 * passes over a framing that never sends anything —
-					 * so the entry would otherwise hold its slot for
-					 * the life of the daemon.
-					 */
+					// A failed write means the peer is gone: drop the client
+					// now instead of holding its slot until the idle sweep.
 					if ( ! $this->clients[ $key ]['conn']->flush_writes() ) {
 						$this->disconnect( $key );
 					}
@@ -463,13 +581,16 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			}
 
 			$this->tick();
+			$this->end_work();
+			$this->record_loop_tick();
+			$this->disarm_watchdog();
 		}
 
 		/**
 		 * Disconnects every client whose stream is already closed.
 		 *
 		 * A write that fails closes its stream on the spot, and writes
-		 * happen everywhere: a broadcast, a roster, a keepalive. None of
+		 * happen everywhere: a broadcast or a keepalive. None of
 		 * those callers can drop the client then, because they are often
 		 * looping over the client table. So the entry stays until here,
 		 * and stream_select() must never see it: a closed stream makes it
@@ -479,7 +600,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * write to one of them can fail too. So this repeats until a pass
 		 * finds nothing to remove.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		private function reap_closed_clients(): void {
 			do {
@@ -492,6 +613,132 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					}
 				}
 			} while ( $reaped );
+		}
+
+		/**
+		 * Sets how long the daemon runs before it stops by itself, so the
+		 * host's process manager starts a fresh one. A long-lived process
+		 * keeps the code and constants it started with; no cache refresh
+		 * reaches those. Tabs poll while it restarts and
+		 * return to the socket from the last row they received.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param int $seconds Maximum seconds; runs for 90–100% of this, or forever at 0.
+		 */
+		public function set_max_lifetime( int $seconds ): void {
+			$seconds            = max( 0, $seconds );
+			$this->max_lifetime = $seconds > 0 ? wp_rand( max( 1, (int) ceil( $seconds * 0.9 ) ), $seconds ) : 0;
+		}
+
+		/**
+		 * Sets the port that answers `GET /metrics` with the daemon's
+		 * metrics in the Prometheus text format. It is a second listener on
+		 * the same host, so the port the proxy forwards never serves them.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param int $port TCP port, or 0 for no metrics listener.
+		 */
+		public function set_metrics_port( int $port ): void {
+			$this->metrics_port = max( 0, $port );
+		}
+
+		/**
+		 * Drops this process's own copy of the object cache, and nothing
+		 * else. With a shared cache (Memcached, Redis) every PHP process
+		 * keeps a private copy in front of it; web requests keep the shared
+		 * cache right, so only the private copy goes stale here.
+		 *
+		 * `wp_cache_flush()` must never run in this process: on a shared
+		 * cache it empties the cache for the whole site.
+		 *
+		 * @since 0.0.3
+		 */
+		private function refresh_object_cache(): bool {
+			/**
+			 * Replaces the process-local cache refresh for a host's cache drop-in.
+			 * Return true on success, false on failure, or null for the default.
+			 * A replacement must never flush the shared cache.
+			 *
+			 * @since 0.0.3
+			 * @param bool|null $refreshed Host result, or null to use flush_runtime.
+			 */
+			$refreshed = apply_filters( 'wp_rtc_daemon_refresh_runtime_cache', null );
+			if ( null === $refreshed ) {
+				$refreshed = wp_cache_supports( 'flush_runtime' ) && wp_cache_flush_runtime();
+			}
+			if ( true !== $refreshed ) {
+				return false;
+			}
+			// WP_User and role definitions are outside the object cache.
+			wp_set_current_user( 0 );
+			wp_roles()->for_site();
+			return true;
+		}
+
+		/**
+		 * Checks storage without making probes themselves wait for a query.
+		 *
+		 * @since 0.0.3
+		 */
+		private function check_database(): void {
+			global $wpdb;
+
+			/**
+			 * Replaces the daemon's database readiness check for a host's drop-in.
+			 * Return a boolean after checking the connection used for sync writes.
+			 * Null runs the default query. Do not print credentials or query errors.
+			 *
+			 * @since 0.0.3
+			 *
+			 * @param bool|null $ready Host result, or null for the default check.
+			 */
+			$ready = apply_filters( 'wp_rtc_daemon_database_ready', null );
+			if ( null === $ready ) {
+				$previous = $wpdb->suppress_errors();
+				try {
+					// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Probe the connection, never cache the answer in the object cache.
+					$ready = false !== $wpdb->query( 'SELECT 1' );
+				} finally {
+					$wpdb->suppress_errors( $previous );
+				}
+			}
+			$this->database_ready      = true === $ready;
+			$this->database_checked_at = microtime( true );
+		}
+
+		/**
+		 * Whether the daemon can accept editing traffic.
+		 *
+		 * @since 0.0.3
+		 * @return bool Readiness state.
+		 */
+		private function is_ready(): bool {
+			return $this->running && $this->database_ready
+				&& microtime( true ) - $this->database_checked_at < 2 * self::DATABASE_CHECK_INTERVAL_S;
+		}
+
+		/**
+		 * Arms the wall-clock work deadline, including database waits.
+		 *
+		 * @since 0.0.3
+		 */
+		private function arm_watchdog(): void {
+			if ( $this->watchdog ) {
+				pcntl_alarm( self::WORK_TIMEOUT_S );
+			}
+		}
+
+		/**
+		 * Disarms the deadline while the loop waits for socket traffic.
+		 *
+		 * @since 0.0.3
+		 */
+		private function disarm_watchdog(): void {
+			if ( $this->watchdog ) {
+				pcntl_alarm( 0 );
+			}
 		}
 
 		/**
@@ -517,6 +764,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 */
 		private function install_signal_handlers(): void {
 			if ( ! function_exists( 'pcntl_signal' ) || ! function_exists( 'pcntl_async_signals' ) ) {
+				$this->log( 'pcntl is unavailable: the host must enforce database and process timeouts' );
 				return;
 			}
 
@@ -531,6 +779,18 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			pcntl_signal( SIGINT, $handler );
 			pcntl_signal( SIGTERM, $handler );
+			// PHP container images can use SIGQUIT as their stop signal.
+			pcntl_signal( SIGQUIT, $handler );
+			if ( function_exists( 'pcntl_alarm' ) && 1 !== getmypid() ) {
+				// A PHP callback can be delayed by a blocking database call.
+				// The default signal action terminates the process immediately,
+				// without PHP shutdown hooks or more database work. Linux ignores
+				// default actions for PID 1: run PHP under an init or supervisor.
+				pcntl_signal( SIGALRM, SIG_DFL );
+				$this->watchdog = true;
+			} else {
+				$this->log( 'Work deadline unavailable: run PHP with pcntl under an init or supervisor' );
+			}
 		}
 
 		/**
@@ -538,10 +798,12 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * total and per-IP connection caps.
 		 *
 		 * @since 7.4.0
+		 *
+		 * @param bool $metrics Whether to accept from the metrics listener.
 		 */
-		private function accept_connection(): void {
+		private function accept_connection( bool $metrics = false ): void {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			$stream = @stream_socket_accept( $this->listener, 0 );
+			$stream = @stream_socket_accept( $metrics ? $this->metrics_listener : $this->listener, 0 );
 
 			if ( ! $stream ) {
 				return;
@@ -554,9 +816,12 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 *
 			 * @param int $max_connections Maximum concurrent connections.
 			 */
-			$max_connections = (int) apply_filters( 'wp_sync_websocket_max_connections', self::DEFAULT_MAX_CONNECTIONS );
+			$max_connections = (int) apply_filters( 'wp_rtc_websocket_max_connections', self::DEFAULT_MAX_CONNECTIONS );
 
-			if ( count( $this->clients ) >= $max_connections ) {
+			if ( count( $this->clients ) >= $max_connections + self::HANDSHAKE_RESERVE ) {
+				// Not counted as a refused WebSocket: the request is unread,
+				// so this can be a health check. socket_refusal() counts the
+				// requests known to ask for a WebSocket.
 				$this->log( 'Connection refused: total connection cap reached' );
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				@fclose( $stream );
@@ -565,34 +830,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$ip = $this->get_peer_ip( $stream );
 
-			/**
-			 * Filters the maximum number of concurrent WebSocket connections
-			 * per client IP address.
-			 *
-			 * @since 7.4.0
-			 *
-			 * @param int $max_connections_per_ip Maximum concurrent connections per IP.
-			 */
-			$max_connections_per_ip = (int) apply_filters( 'wp_sync_websocket_max_connections_per_ip', self::DEFAULT_MAX_CONNECTIONS_PER_IP );
-
-			if ( '' !== $ip ) {
-				$ip_connections = 0;
-				foreach ( $this->clients as $client ) {
-					if ( $client['ip'] === $ip ) {
-						++$ip_connections;
-					}
-				}
-
-				if ( $ip_connections >= $max_connections_per_ip ) {
-					$this->log( 'Connection refused: per-IP connection cap reached for ' . $ip );
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-					@fclose( $stream );
-					return;
-				}
-			}
-
 			$this->clients[ (int) $stream ] = array(
-				'advisory'      => array(),
 				'closing'       => false,
 				'conn'          => new WP_WebSocket_Connection( $stream ),
 				'connected_at'  => microtime( true ),
@@ -600,34 +838,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				'ip'            => $ip,
 				'last_seen'     => microtime( true ),
 				'message_times' => array(),
+				'metrics'       => $metrics,
+				'opened_at'     => 0.0,
+				'peak_rooms'    => 0,
 				'request'       => null,
 				'rooms'         => array(),
 				'user_id'       => 0,
 			);
-		}
-
-		/**
-		 * Re-frames an accepted socket as a receive stream.
-		 *
-		 * The listener cannot know which framing a connection wants until the
-		 * request head is read, so every socket starts as a WebSocket
-		 * candidate and this swaps in the stream framing for a request that
-		 * did not ask to upgrade. Whatever the first framing read past the
-		 * head — the request body — is handed over, and the socket is closed
-		 * only if the new framing cannot take it.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param WP_Sync_Connection $conn The connection that read the head.
-		 * @return WP_Sync_SSE_Connection The stream framing.
-		 */
-		private function stream_on( WP_Sync_Connection $conn ) {
-			$stream = $conn->get_stream();
-
-			$framing = new WP_Sync_SSE_Connection( $stream );
-			$framing->adopt_buffered_bytes( $conn->buffered_bytes() );
-
-			return $framing;
 		}
 
 		/**
@@ -675,17 +892,14 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$this->clients[ $key ]['last_seen'] = microtime( true );
 
 			if ( ! $conn->is_open() ) {
-				$this->handle_handshake( $key );
-
-				if ( ! isset( $this->clients[ $key ] ) ) {
-					return;
+				$this->enter_task( 'handshake' );
+				try {
+					$this->handle_handshake( $key );
+				} finally {
+					$this->leave_task();
 				}
 
-				// The handshake may have re-framed this socket, so take the
-				// connection the client entry holds now.
-				$conn = $this->clients[ $key ]['conn'];
-
-				if ( ! $conn->is_open() ) {
+				if ( ! isset( $this->clients[ $key ] ) || ! $conn->is_open() ) {
 					return;
 				}
 			}
@@ -695,14 +909,21 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			if ( is_wp_error( $frames ) ) {
 				$this->log( 'Protocol error: ' . $frames->get_error_message() );
 				$conn->send_close( 1002, 'Protocol error' );
-				$this->disconnect( $key );
+				$this->disconnect( $key, 1002 );
 				return;
 			}
 
 			foreach ( $frames as $frame ) {
 				switch ( $frame['opcode'] ) {
 					case WP_WebSocket_Connection::OPCODE_TEXT:
-						$this->handle_message( $key, $frame['payload'] );
+						$this->metrics()->inc( 'messages_total' );
+						$this->metrics()->inc( 'message_bytes_total', array(), strlen( $frame['payload'] ) );
+						$this->enter_task( 'message' );
+						try {
+							$this->handle_message( $key, $frame['payload'] );
+						} finally {
+							$this->leave_task();
+						}
 						break;
 
 					case WP_WebSocket_Connection::OPCODE_PING:
@@ -715,12 +936,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 					case WP_WebSocket_Connection::OPCODE_CLOSE:
 						$conn->send_close();
-						$this->disconnect( $key );
+						// The peer's code; 1005 is the code for a close frame without one.
+						$this->disconnect( $key, strlen( $frame['payload'] ) >= 2 ? unpack( 'n', $frame['payload'] )[1] : 1005 );
 						return;
 
 					default:
 						$conn->send_close( 1003, 'Unsupported frame type' );
-						$this->disconnect( $key );
+						$this->disconnect( $key, 1003 );
 						return;
 				}
 
@@ -741,9 +963,10 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$conn = $this->clients[ $key ]['conn'];
 
 			/*
-			 * The head is parsed once and kept on the client entry, because
-			 * a receive stream is re-framed after the head is read and must
-			 * not try to parse it a second time.
+			 * The head is parsed once and kept on the client entry. A
+			 * connection that was answered and is waiting to close can
+			 * become readable again, and the bytes after its head are not
+			 * a new request.
 			 */
 			$request = $this->clients[ $key ]['request'];
 
@@ -764,6 +987,18 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$this->clients[ $key ]['request'] = $request;
 
+			// The metrics port answers scrapes and nothing else: no socket
+			// that arrives on it can become a WebSocket.
+			if ( ! empty( $this->clients[ $key ]['metrics'] ) ) {
+				if ( 'GET' === $request['method'] && '/metrics' === $request['path'] ) {
+					$conn->send_http_response( 200, 'OK', $this->render_metrics(), WP_RTC_Metrics::CONTENT_TYPE );
+				} else {
+					$conn->send_http_response( 404, 'Not Found', 'Not Found' );
+				}
+				$this->finish_or_mark_closing( $key );
+				return;
+			}
+
 			$headers    = $request['headers'];
 			$is_upgrade = isset( $headers['sec-websocket-key'] )
 				&& isset( $headers['upgrade'] )
@@ -776,150 +1011,106 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				return;
 			}
 
-			// Plain HTTP health check used by test harnesses and monitoring.
-			if ( ! $is_upgrade && '/health' === $request['path'] && 'GET' === $request['method'] ) {
-				$conn->send_http_response( 200, 'OK', 'OK' );
+			// Plain HTTP health checks used by test harnesses and monitoring.
+			// Readiness depends on storage; liveness only proves the loop runs.
+			if ( ! $is_upgrade && in_array( $request['path'], array( '/health', '/ready' ), true ) && 'GET' === $request['method'] ) {
+				$ready = '/health' === $request['path'] || $this->is_ready();
+				$conn->send_http_response( $ready ? 200 : 503, $ready ? 'OK' : 'Service Unavailable', $ready ? 'OK' : 'Not ready' );
+				$this->finish_or_mark_closing( $key );
+				return;
+			}
+
+			// Everything else must ask to upgrade to a WebSocket.
+			if ( ! $is_upgrade ) {
+				$conn->send_http_response( 400, 'Bad Request' );
+				$this->finish_or_mark_closing( $key );
+				return;
+			}
+
+			$refusal = $this->is_ready() ? $this->socket_refusal( $key ) : 'not_ready';
+			if ( '' !== $refusal ) {
+				$this->metrics()->inc( 'connection_failures_total', array( 'reason' => $refusal ) );
+				$conn->send_http_response( 503, 'Service Unavailable' );
 				$this->finish_or_mark_closing( $key );
 				return;
 			}
 
 			/*
-			 * Not an upgrade: the request wants a receive stream over this
-			 * same listener, so the connection is re-framed before anything
-			 * else. The framing writes its 200 only once authentication
-			 * below has passed, so a refused request never opens a stream.
+			 * Sessions, users, and permissions change in other processes
+			 * (web requests) without reaching this process's own copy of
+			 * the object cache, so drop that copy before authenticating.
 			 */
-			if ( ! $is_upgrade ) {
-				/*
-				 * A receive stream carries an Authorization header, so the
-				 * browser preflights it. The preflight is answered here
-				 * rather than falling into the framing, which would wait for
-				 * a body an OPTIONS request does not have.
-				 */
-				if ( 'OPTIONS' === $request['method'] ) {
-					$origin = $this->allowed_origin( $request );
-					$conn->queue_cors_response( '' !== $origin ? $this->cors_headers( $origin ) : '' );
-					$this->finish_or_mark_closing( $key );
-					return;
-				}
-
-				$this->clients[ $key ]['conn'] = $this->stream_on( $conn );
-				$conn                          = $this->clients[ $key ]['conn'];
+			if ( ! $this->refresh_object_cache() ) {
+				$this->stop();
+				$this->metrics()->inc( 'connection_failures_total', array( 'reason' => 'cache_refresh_failed' ) );
+				$conn->send_http_response( 503, 'Service Unavailable' );
+				$this->finish_or_mark_closing( $key );
+				return;
 			}
 
-			/*
-			 * Authenticated once per connection, not once per read. A receive
-			 * stream's POST body can arrive across several reads and this runs
-			 * once per read, and the one-time token it carries is spent the
-			 * first time it is seen: authenticating again would refuse a stream
-			 * that was already accepted. The cookie kept with the result is
-			 * what the periodic re-validation checks.
-			 */
-			$auth = $this->clients[ $key ]['auth'] ?? null;
+			// Keep the cookie for periodic session revalidation.
+			$auth = $this->authenticate_handshake( $request );
 
-			if ( null === $auth ) {
-				/*
-				 * This is a long-running process with an in-memory object cache.
-				 * Sessions, users, and permissions change in other processes
-				 * (web requests) without invalidating this process's cache, so
-				 * flush before authenticating to validate against fresh data.
-				 */
-				wp_cache_flush();
-
-				$auth = $this->authenticate_handshake( $request );
-
-				if ( is_wp_error( $auth ) ) {
-					$this->log( 'Handshake rejected: ' . $auth->get_error_message() );
-					$conn->send_http_response( 403, 'Forbidden', 'Forbidden' );
-					$this->finish_or_mark_closing( $key );
-					return;
-				}
-
-				$this->clients[ $key ]['auth'] = $auth;
+			if ( is_wp_error( $auth ) ) {
+				$this->log( 'Handshake rejected: ' . $auth->get_error_message() );
+				$this->metrics()->inc( 'connection_failures_total', array( 'reason' => self::handshake_failure_reason( $auth ) ) );
+				$conn->send_http_response( 403, 'Forbidden', 'Forbidden' );
+				$this->finish_or_mark_closing( $key );
+				return;
 			}
 
-			$this->clients[ $key ]['user_id']      = $auth['user_id'];
-			$this->clients[ $key ]['cookie']       = $auth['cookie'];
-			$this->clients[ $key ]['access_token'] = ! empty( $auth['access_token'] );
-			// The access token's `rooms` claim, enforced on every advisory
-			// follow; null for a cookie socket.
-			$this->clients[ $key ]['access_token_rooms'] = $auth['rooms'];
-			// Echo the base subprotocol the client offered alongside its
-			// token entry (browsers enforce the echo matches an offer).
+			$this->clients[ $key ]['user_id'] = $auth['user_id'];
+			$this->clients[ $key ]['cookie']  = $auth['cookie'];
+			// Echo the protocol only when the client offered it.
 			$offered_protocols = (string) ( $headers['sec-websocket-protocol'] ?? '' );
-			$echoed_protocol   = false !== strpos( $offered_protocols, self::SUBPROTOCOL ) ? self::SUBPROTOCOL : '';
+			$echoed_protocol   = in_array( self::SUBPROTOCOL, array_map( 'trim', explode( ',', $offered_protocols ) ), true ) ? self::SUBPROTOCOL : '';
 
-			$stream_origin = $this->allowed_origin( $request );
-			$accepted      = $conn->accept_request(
-				$request,
-				array(
-					'cors'        => '' !== $stream_origin ? $this->cors_headers( $stream_origin ) : '',
-					'origin'      => $stream_origin,
-					'subprotocol' => $echoed_protocol,
-				)
-			);
+			$conn->accept_request( $request, array( 'subprotocol' => $echoed_protocol ) );
 
-			/*
-			 * A receive stream's request body may still be arriving. The
-			 * connection is not open yet, so the socket stays in the read
-			 * set and this runs again when more bytes land.
-			 */
-			if ( null === $accepted ) {
-				return;
-			}
+			$this->clients[ $key ]['opened_at'] = microtime( true );
+			$this->metrics()->inc( 'connections_opened_total' );
+		}
 
-			if ( is_wp_error( $accepted ) ) {
-				$conn->send_http_response( 400, 'Bad Request', $accepted->get_error_message() );
-				$this->finish_or_mark_closing( $key );
-				return;
-			}
-
-			/*
-			 * A receive stream carries its room envelope in the request
-			 * BODY, where a socket carries it in a frame — and the stream
-			 * never writes again, so this is the only chance to subscribe
-			 * it. Running it through the ordinary message path is what
-			 * gives the stream the same rooms, permissions, cursors and
-			 * first response a socket gets.
-			 *
-			 * Without this the connection is accepted and held but belongs
-			 * to no room, and broadcast_room() skips it: the browser sees
-			 * a live stream that only ever carries keepalives.
-			 */
-			if ( ! $is_upgrade ) {
-				$body = $conn->request_body();
-
-				if ( '' !== $body ) {
-					/*
-					 * A stream carries the room envelope a socket carries in
-					 * a `sync` frame, and carries it in the request body
-					 * instead. The body is therefore the frame's payload with
-					 * the tag left off, and the message path reads the tag
-					 * first: without it the request is refused as malformed
-					 * and the stream, though accepted, belongs to no room and
-					 * can only ever be sent keepalives.
-					 */
-					$envelope = json_decode( $body, true );
-
-					if ( is_array( $envelope ) ) {
-						$envelope['type'] = 'sync';
-						$body             = (string) wp_json_encode( $envelope );
+		/**
+		 * Checks editing limits after HTTP health checks have been served.
+		 *
+		 * @since 0.0.3
+		 * @param int $key Pending connection.
+		 * @return string '' when another socket may open, otherwise the
+		 *                limit that refuses it, as a metric label:
+		 *                `connection_limit_exceeded` or `ip_limit_exceeded`.
+		 */
+		private function socket_refusal( int $key ): string {
+			$total  = 0;
+			$per_ip = 0;
+			foreach ( $this->clients as $client ) {
+				if ( $client['conn']->is_open() ) {
+					++$total;
+					if ( $client['ip'] === $this->clients[ $key ]['ip'] ) {
+						++$per_ip;
 					}
-
-					$this->handle_message( $key, $body );
 				}
 			}
+			/**
+			 * Filters the maximum concurrent WebSocket connections per peer IP.
+			 *
+			 * @since 7.4.0
+			 * @param int $limit Maximum connections from one peer address.
+			 */
+			$ip_limit = (int) apply_filters( 'wp_rtc_websocket_max_connections_per_ip', self::DEFAULT_MAX_CONNECTIONS_PER_IP );
+			if ( $total >= (int) apply_filters( 'wp_rtc_websocket_max_connections', self::DEFAULT_MAX_CONNECTIONS ) ) {
+				return 'connection_limit_exceeded';
+			}
+			if ( '' !== $this->clients[ $key ]['ip'] && $per_ip >= $ip_limit ) {
+				return 'ip_limit_exceeded';
+			}
+			return '';
 		}
 
 		/**
 		 * The request's Origin, when it is one this daemon serves.
 		 *
-		 * Shared by the handshake check and by the receive stream's CORS
-		 * answer, so both refuse and permit exactly the same origins: a
-		 * stream that passed the allowlist here must not then be rejected
-		 * by the browser, and one that failed must not be echoed back.
-		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $request Parsed request head.
 		 * @return string The allowed origin, or '' when it is not allowed.
@@ -949,7 +1140,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			 *
 			 * @param string[] $origins Allowed origins (scheme://host[:port]).
 			 */
-			$allowed_origins = apply_filters( 'wp_sync_websocket_allowed_origins', $default_origins );
+			$allowed_origins = apply_filters( 'wp_rtc_websocket_allowed_origins', $default_origins );
 
 			if ( ! is_array( $allowed_origins ) || ! in_array( $origin, $allowed_origins, true ) ) {
 				return '';
@@ -959,49 +1150,18 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		}
 
 		/**
-		 * The CORS headers a receive stream answers with.
-		 *
-		 * A WebSocket handshake is not a CORS request, so the socket path
-		 * never needs these and the daemon checks Origin by hand instead. A
-		 * receive stream IS an ordinary cross-origin request when the daemon
-		 * is on its own port, and the browser enforces that on its own — the
-		 * Authorization header makes it preflight, and the session cookie
-		 * the token is checked against only rides along with
-		 * `credentials: include`, which the browser will not do without
-		 * `Allow-Credentials`. So the stream grants exactly one origin, the
-		 * same one the allowlist approved.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $origin The allowed origin.
-		 * @return string The header block, with a trailing blank line.
-		 */
-		private function cors_headers( string $origin ): string {
-			return 'Access-Control-Allow-Origin: ' . $origin . "\r\n"
-				. "Access-Control-Allow-Credentials: true\r\n"
-				. "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
-				. "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
-				. "Access-Control-Max-Age: 600\r\n"
-				. "Vary: Origin\r\n\r\n";
-		}
-
-		/**
 		 * Authenticates a WebSocket handshake request.
 		 *
 		 * Requires all of:
 		 * 1. A valid logged_in auth cookie.
 		 * 2. An allowed Origin header.
-		 * 3. A valid one-time token whose user matches the cookie user.
+		 * 3. Permission to edit posts.
 		 *
 		 * @since 7.4.0
 		 *
 		 * @param array{headers: array<string, string>, query: array<string, mixed>} $request Parsed handshake request.
-		 * @return array{user_id: int, cookie: string, access_token: bool, rooms: string[]|null}|WP_Error
-		 *         Authenticated user ID, the raw logged_in cookie value
-		 *         (retained for periodic re-validation; '' when an access token
-		 *         stood alone), whether an access token authenticated it and
-		 *         the rooms it allows (null for a cookie), or WP_Error on
-		 *         failure.
+		 * @return array{user_id: int, cookie: string}|WP_Error
+		 *         Authenticated user and cookie retained for session checks, or an error.
 		 */
 		private function authenticate_handshake( array $request ) {
 			$headers = $request['headers'];
@@ -1012,63 +1172,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				return new WP_Error( 'websocket_bad_origin', 'Origin not allowed: ' . ( $headers['origin'] ?? '' ) );
 			}
 
-			/*
-			 * The credential minted via the ws-token REST endpoint rides the
-			 * Sec-WebSocket-Protocol offer list (the one handshake header
-			 * browsers let a page set), NOT the URL — a query-string token
-			 * leaks into server/proxy access logs and referrer-adjacent
-			 * tooling. The offer is `<SUBPROTOCOL>, <TOKEN_PROTOCOL_PREFIX><token>`;
-			 * the server echoes only the base subprotocol.
-			 */
-			$token = '';
-			foreach ( explode( ',', (string) ( $headers['sec-websocket-protocol'] ?? '' ) ) as $offer ) {
-				$offer = trim( $offer );
-				if ( 0 === strpos( $offer, self::TOKEN_PROTOCOL_PREFIX ) ) {
-					$token = substr( $offer, strlen( self::TOKEN_PROTOCOL_PREFIX ) );
-					break;
-				}
-			}
-
-			/*
-			 * A receive stream is an ordinary request and can set an
-			 * Authorization header, which a WebSocket handshake cannot, so
-			 * that is the second place the credential may arrive from. The
-			 * token is still short-lived and single-purpose; only the
-			 * envelope differs between the two framings.
-			 */
-			if ( '' === $token ) {
-				$authorization = (string) ( $headers['authorization'] ?? '' );
-				if ( 0 === stripos( $authorization, 'bearer ' ) ) {
-					$token = trim( substr( $authorization, 7 ) );
-				}
-			}
-
 			$cookie_header = $headers['cookie'] ?? '';
 			$cookie_value  = $this->get_cookie_value( $cookie_header, LOGGED_IN_COOKIE );
-
-			/*
-			 * 2a. Access-token mode: a signed access token proves the user by itself,
-			 * the way it does to a relay without WordPress. The cookie is
-			 * kept for the periodic re-validation when the browser sent one
-			 * for the same user (a same-site daemon), and simply absent
-			 * otherwise.
-			 */
-			if ( WP_WebSocket_Access_Token::is_enabled() && WP_WebSocket_Access_Token::looks_like_access_token( $token ) ) {
-				$claims = WP_WebSocket_Access_Token::verify( $token );
-				if ( is_wp_error( $claims ) ) {
-					return $claims;
-				}
-				if ( ! get_userdata( $claims['user_id'] ) ) {
-					return new WP_Error( 'websocket_invalid_access_token', 'Access token for an unknown user.' );
-				}
-				$cookie_user = '' !== $cookie_value ? wp_validate_auth_cookie( $cookie_value, 'logged_in' ) : false;
-				return array(
-					'cookie'       => $cookie_user && (int) $cookie_user === $claims['user_id'] ? $cookie_value : '',
-					'access_token' => true,
-					'rooms'        => $claims['rooms'],
-					'user_id'      => $claims['user_id'],
-				);
-			}
 
 			// 2. WordPress logged_in auth cookie.
 			if ( '' === $cookie_value ) {
@@ -1076,7 +1181,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					'websocket_invalid_cookie',
 					'' === $cookie_header
 						? 'Missing Cookie header.'
-						: 'Auth cookie not present in Cookie header.'
+						: 'Auth cookie not present in Cookie header.',
+					// A proxy that does not forward cookies shows up as this.
+					array( 'reason' => 'missing_cookie' )
 				);
 			}
 
@@ -1086,18 +1193,16 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				return new WP_Error( 'websocket_invalid_cookie', 'Invalid auth cookie.' );
 			}
 
-			// 3. One-time token whose user must match the cookie user.
-			$token_user = WP_WebSocket_Token_Controller::consume_token( $token );
-
-			if ( null === $token_user || $token_user !== (int) $cookie_user ) {
-				return new WP_Error( 'websocket_invalid_token', 'Missing, expired, or mismatched token.' );
+			// 3. Check permission before admitting the connection.
+			wp_set_current_user( 0 );
+			wp_set_current_user( (int) $cookie_user );
+			if ( ! current_user_can( 'edit_posts' ) ) {
+				return new WP_Error( 'rest_cannot_edit', 'You do not have permission to edit posts.' );
 			}
 
 			return array(
-				'cookie'       => $cookie_value,
-				'access_token' => false,
-				'rooms'        => null,
-				'user_id'      => (int) $cookie_user,
+				'cookie'  => $cookie_value,
+				'user_id' => (int) $cookie_user,
 			);
 		}
 
@@ -1128,19 +1233,14 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			if ( count( $recent_times ) > self::MESSAGE_RATE_LIMIT ) {
 				$this->log( 'Closing connection: message rate budget exceeded' );
 				$this->clients[ $key ]['conn']->send_close( 1008, 'Message rate exceeded' );
-				$this->disconnect( $key );
+				$this->disconnect( $key, 1008 );
 				return;
 			}
 
 			$message = json_decode( $payload, true );
 
-			if ( is_array( $message ) && 'advisory' === ( $message['type'] ?? '' ) ) {
-				$this->handle_advisory_message( $key, $message );
-				return;
-			}
-
 			if ( ! is_array( $message ) || 'sync' !== ( $message['type'] ?? '' ) || ! isset( $message['rooms'] ) || ! is_array( $message['rooms'] ) ) {
-				$this->send_error( $key, new WP_Error( 'websocket_invalid_message', 'Expected a sync or advisory message.' ) );
+				$this->send_error( $key, new WP_Error( 'websocket_invalid_message', 'Expected a sync message.' ) );
 				return;
 			}
 
@@ -1151,85 +1251,126 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$responses     = array();
 			$touched_rooms = array();
-			$landed_rooms  = array();
+			// The timing of the first stored request for each touched room.
+			$unpushed = array();
 
 			foreach ( $rooms as $room_request ) {
-				$validated = $this->validate_room_request( $room_request );
+				$started = hrtime( true );
+				$type    = 'other';
+				$labels  = self::UNKNOWN_ROOM_LABELS;
+				$touched = null;
+				try {
+					$validated = $this->validate_room_request( $room_request );
 
-				if ( is_wp_error( $validated ) ) {
-					$this->send_error( $key, $validated );
-					continue;
-				}
-
-				$room = $validated['room'];
-
-				// Per-room permission checks when the socket first references
-				// the room, mirroring the REST permission callback.
-				if ( ! isset( $this->clients[ $key ]['rooms'][ $room ] ) ) {
-					$refused = $this->check_subscription( $key, $room, $validated['client_id'] );
-					if ( is_wp_error( $refused ) ) {
-						$this->send_error( $key, $refused );
+					if ( is_wp_error( $validated ) ) {
+						$this->send_error( $key, $validated );
 						continue;
 					}
 
-					$this->clients[ $key ]['rooms'][ $room ] = array(
-						'client_id'      => $validated['client_id'],
-						'cursor'         => 0,
-						// Remembered so a closed socket can leave the room
-						// the way a closing tab's beacon does.
-						'presence_token' => $validated['presence_token'] ?? '',
-					);
-				} elseif ( $this->clients[ $key ]['rooms'][ $room ]['client_id'] !== $validated['client_id'] ) {
+					$room = $validated['room'];
+
+					// What the request is, for the timing: the socket's first
+					// request for a room also reads the room from its start.
+					if ( null === $validated['awareness'] ) {
+						$type = 'unsubscribe';
+					} elseif ( ! isset( $this->clients[ $key ]['rooms'][ $room ] ) ) {
+						$type = 'subscribe';
+					} else {
+						$type = array() === $validated['updates'] ? 'awareness' : 'update';
+					}
+
+					// Per-room permission checks when the socket first references
+					// the room, mirroring the REST permission callback.
+					if ( ! isset( $this->clients[ $key ]['rooms'][ $room ] ) ) {
+						$refused = $this->check_subscription( $key, $room, $validated['client_id'] );
+						if ( is_wp_error( $refused ) ) {
+							$this->metrics()->inc( 'room_connections_closed_total', array( 'reason' => 'authorization_rejected' ) );
+							$this->send_error( $key, $refused );
+							continue;
+						}
+
+						$this->clients[ $key ]['rooms'][ $room ] = array(
+							'client_id'      => $validated['client_id'],
+							'cursor'         => 0,
+							// Remembered so a closed socket can leave the room
+							// the way a closing tab's beacon does.
+							'presence_token' => $validated['presence_token'] ?? '',
+						);
+						$this->clients[ $key ]['peak_rooms']     = max(
+							(int) ( $this->clients[ $key ]['peak_rooms'] ?? 0 ),
+							count( $this->clients[ $key ]['rooms'] )
+						);
+					} elseif ( $this->clients[ $key ]['rooms'][ $room ]['client_id'] !== $validated['client_id'] ) {
+						/*
+						 * The client_id is bound to this (socket, room) pair at
+						 * first subscribe. A different client_id afterwards is a
+						 * protocol/policy violation: it could hijack or evict
+						 * another user's awareness entry. Close the socket.
+						 */
+						$this->log( 'Closing connection: client_id changed for a subscribed room' );
+						$this->clients[ $key ]['conn']->send_close( 1008, 'client_id mismatch' );
+						$this->disconnect( $key, 1008 );
+						// The earlier requests of this message are finished,
+						// and no push follows them.
+						foreach ( $unpushed as $timing ) {
+							$this->metrics()->observe( 'message_duration_seconds', $timing['ns'] / 1e9, $timing['labels'] );
+						}
+						return;
+					}
+
+					// Only a room the socket may sync is a real room of its kind.
+					$labels = self::room_metric_labels( $room );
+
 					/*
-					 * The client_id is bound to this (socket, room) pair at
-					 * first subscribe. A different client_id afterwards is a
-					 * protocol/policy violation: it could hijack or evict
-					 * another user's awareness entry. Close the socket.
+					 * Deliver monotonically per socket. A broadcast triggered by
+					 * ANOTHER socket's message advances this socket's server-side
+					 * cursor while the client's own frame — stamped with the older
+					 * cursor it knew when it sent — is still in flight. Honoring
+					 * that stale `after` would redeliver rows the broadcast
+					 * already pushed. Log-based engines (intent-log) count every
+					 * delivered row as a new log entry, so a duplicate permanently
+					 * desyncs the replica: its local head passes the server's and
+					 * all its later intents void as invalid-payload. max() keeps
+					 * client-driven resync working (a reconnect is a new socket,
+					 * which subscribes fresh at cursor 0) while making each
+					 * socket's delivery window monotonic.
 					 */
-					$this->log( 'Closing connection: client_id changed for a subscribed room' );
-					$this->clients[ $key ]['conn']->send_close( 1008, 'client_id mismatch' );
-					$this->disconnect( $key );
-					return;
-				}
+					$validated['after'] = max(
+						$validated['after'],
+						(int) $this->clients[ $key ]['rooms'][ $room ]['cursor']
+					);
 
-				/*
-				 * Deliver monotonically per socket. A broadcast triggered by
-				 * ANOTHER socket's message advances this socket's server-side
-				 * cursor while the client's own frame — stamped with the older
-				 * cursor it knew when it sent — is still in flight. Honoring
-				 * that stale `after` would redeliver rows the broadcast
-				 * already pushed. Log-based engines (intent-log) count every
-				 * delivered row as a new log entry, so a duplicate permanently
-				 * desyncs the replica: its local head passes the server's and
-				 * all its later intents void as invalid-payload. max() keeps
-				 * client-driven resync working (a reconnect is a new socket,
-				 * which subscribes fresh at cursor 0) while making each
-				 * socket's delivery window monotonic.
-				 */
-				$validated['after'] = max(
-					$validated['after'],
-					(int) $this->clients[ $key ]['rooms'][ $room ]['cursor']
-				);
+					$this->refresh_engine_state( $room );
+					$room_response = $this->sync->process_room_request( $validated );
 
-				$this->refresh_engine_state( $room );
-				$room_response = $this->sync->process_room_request( $validated );
+					if ( is_wp_error( $room_response ) ) {
+						$this->send_error( $key, $room_response );
+						continue;
+					}
 
-				if ( is_wp_error( $room_response ) ) {
-					$this->send_error( $key, $room_response );
-					continue;
-				}
+					$this->clients[ $key ]['rooms'][ $room ]['cursor'] = $room_response['end_cursor'];
 
-				$this->clients[ $key ]['rooms'][ $room ]['cursor'] = $room_response['end_cursor'];
+					// A null awareness state is a disconnect signal for the room.
+					if ( null === $validated['awareness'] ) {
+						unset( $this->clients[ $key ]['rooms'][ $room ] );
+						$this->metrics()->inc( 'room_connections_closed_total', array( 'reason' => 'client_unsubscribe' ) );
+					}
 
-				// A null awareness state is a disconnect signal for the room.
-				if ( null === $validated['awareness'] ) {
-					unset( $this->clients[ $key ]['rooms'][ $room ] );
-				}
-
-				$responses[]     = $room_response;
-				$touched_rooms[] = $room;
-				if ( count( $validated['updates'] ) > 0 ) {
-					$landed_rooms[] = $room;
+					$responses[]     = $room_response;
+					$touched_rooms[] = $room;
+					$touched         = $room;
+				} finally {
+					$timing = array(
+						'labels' => array_merge( $labels, array( 'type' => $type ) ),
+						'ns'     => hrtime( true ) - $started,
+					);
+					// A stored request is finished when its room's other sockets
+					// have the rows, so its time is recorded after that push.
+					if ( null !== $touched && ! isset( $unpushed[ $touched ] ) ) {
+						$unpushed[ $touched ] = $timing;
+					} else {
+						$this->metrics()->observe( 'message_duration_seconds', $timing['ns'] / 1e9, $timing['labels'] );
+					}
 				}
 			}
 
@@ -1246,102 +1387,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			// Push new updates and awareness to the other sockets in the room.
 			foreach ( array_unique( $touched_rooms ) as $room ) {
+				$started = hrtime( true );
 				$this->broadcast_room( $room, $key );
-			}
-			// Tell the room's advisory followers (short-polling tabs) to
-			// poll for the rows this socket landed, and note the head so
-			// the scan does not announce the same rows again.
-			foreach ( array_unique( $landed_rooms ) as $room ) {
-				$this->notify_advisory_followers( $room );
-			}
-		}
-
-		/**
-		 * Handles an advisory frame: `{type: 'advisory', room, client_id,
-		 * presence_token?, presence?, announce?}`. The first frame for a room
-		 * subscribes the socket to it (permission-checked like a sync
-		 * subscription, and bound to one client id); `presence` replaces
-		 * this tab's presence in the room's roster; `announce` names a room
-		 * (or `*`) the tab just landed rows in. The daemon answers roster
-		 * changes with the room's full roster to every follower and relays
-		 * notices to the other followers. Nothing here touches storage.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param int   $key     Client key.
-		 * @param array $message Decoded frame.
-		 */
-		private function handle_advisory_message( int $key, array $message ): void {
-			$validated = $this->validate_advisory_message( $message );
-
-			if ( is_wp_error( $validated ) ) {
-				$this->send_error( $key, $validated );
-				return;
-			}
-
-			$room = $validated['room'];
-			wp_set_current_user( (int) $this->clients[ $key ]['user_id'] );
-
-			$roster_changed = false;
-			if ( ! isset( $this->clients[ $key ]['advisory'][ $room ] ) ) {
-				/*
-				 * An access token names the rooms its tab may follow, and
-				 * every relay refuses the rest (WP_WebSocket_Access_Token::allows()),
-				 * so the daemon does too: capabilities alone would let a
-				 * token minted for one post follow another. Sync rooms are
-				 * not held to the claim: the websocket transport's token
-				 * names no post (one socket syncs every room the editor
-				 * opens, some after it connects), so its sync rooms rest
-				 * on the capability checks below.
-				 */
-				$granted = $this->clients[ $key ]['access_token_rooms'] ?? null;
-				$refused = is_array( $granted ) && ! WP_WebSocket_Access_Token::allows( $granted, $room )
-					? new WP_Error( 'rest_cannot_edit', 'The access token does not allow this room.', array( 'rooms' => array( $room ) ) )
-					: $this->check_subscription( $key, $room, $validated['client_id'] );
-				if ( is_wp_error( $refused ) ) {
-					$this->send_error( $key, $refused );
-					return;
-				}
-
-				$this->clients[ $key ]['advisory'][ $room ] = array(
-					'client_id'      => $validated['client_id'],
-					'presence_token' => $validated['presence_token'] ?? '',
-					'presence'       => null,
-					// Rows already in the room are the poll's business; the
-					// scan announces only what lands from here on.
-					'cursor'         => $this->room_head_cursor( $room ),
+				$this->metrics()->observe(
+					'message_duration_seconds',
+					( $unpushed[ $room ]['ns'] + hrtime( true ) - $started ) / 1e9,
+					$unpushed[ $room ]['labels']
 				);
-				$roster_changed                             = true;
-			} elseif ( $this->clients[ $key ]['advisory'][ $room ]['client_id'] !== $validated['client_id'] ) {
-				// One client id per socket and room, as for sync (a different
-				// id could impersonate another tab in the roster).
-				$this->log( 'Closing connection: client_id changed for a followed room' );
-				$this->clients[ $key ]['conn']->send_close( 1008, 'client_id mismatch' );
-				$this->disconnect( $key );
-				return;
-			}
-
-			if ( isset( $validated['presence_token'] ) && $validated['presence_token'] !== $this->clients[ $key ]['advisory'][ $room ]['presence_token'] ) {
-				$this->clients[ $key ]['advisory'][ $room ]['presence_token'] = $validated['presence_token'];
-				$roster_changed = true;
-			}
-
-			if ( array_key_exists( 'presence', $validated ) ) {
-				$this->clients[ $key ]['advisory'][ $room ]['presence'] = $validated['presence'];
-				$roster_changed = true;
-			}
-
-			if ( $roster_changed ) {
-				$this->send_advisory_roster( $room );
-			}
-
-			if ( isset( $validated['announce'] ) ) {
-				$this->send_advisory_announce( $room, $validated['announce'], $key );
-				// A websocket-transport tab in the announced room gets the
-				// rows now instead of on the next scan.
-				if ( '*' !== $validated['announce'] && $this->has_sync_subscribers( $validated['announce'] ) ) {
-					$this->broadcast_room( $validated['announce'] );
-				}
 			}
 		}
 
@@ -1352,7 +1404,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * already holds the client id. Expects the socket's user to be the
 		 * current user.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int    $key       Client key.
 		 * @param string $room      Room identifier.
@@ -1378,60 +1430,6 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		}
 
 		/**
-		 * Validates an advisory frame.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param array $message Decoded frame.
-		 * @return array|WP_Error Normalized fields, or WP_Error if invalid.
-		 */
-		private function validate_advisory_message( array $message ) {
-			$room = $message['room'] ?? null;
-			if ( ! is_string( $room ) || ! preg_match( '#^[^/]+/[^/:]+(?::\S+)?$#', $room ) ) {
-				return new WP_Error( 'websocket_invalid_advisory', 'Invalid room identifier.' );
-			}
-
-			$client_id = $message['client_id'] ?? null;
-			if ( ! is_int( $client_id ) || $client_id < 1 ) {
-				return new WP_Error( 'websocket_invalid_advisory', 'Invalid client_id.', array( 'rooms' => array( $room ) ) );
-			}
-
-			$validated = array(
-				'client_id' => $client_id,
-				'room'      => $room,
-			);
-
-			$presence_token = $message['presence_token'] ?? null;
-			if ( null !== $presence_token ) {
-				if ( ! is_string( $presence_token ) || '' === $presence_token || strlen( $presence_token ) > 64 ) {
-					return new WP_Error( 'websocket_invalid_advisory', 'Invalid presence token.', array( 'rooms' => array( $room ) ) );
-				}
-				$validated['presence_token'] = $presence_token;
-			}
-
-			if ( array_key_exists( 'presence', $message ) ) {
-				$presence = $message['presence'];
-				if ( null !== $presence && ! is_array( $presence ) ) {
-					return new WP_Error( 'websocket_invalid_advisory', 'Invalid presence state.', array( 'rooms' => array( $room ) ) );
-				}
-				if ( null !== $presence && strlen( (string) wp_json_encode( $presence ) ) > self::MAX_ADVISORY_PRESENCE_BYTES ) {
-					return new WP_Error( 'websocket_invalid_advisory', 'Presence state too large.', array( 'rooms' => array( $room ) ) );
-				}
-				$validated['presence'] = $presence;
-			}
-
-			$announce = $message['announce'] ?? null;
-			if ( null !== $announce ) {
-				if ( ! is_string( $announce ) || '' === $announce || strlen( $announce ) > self::MAX_ADVISORY_ROOM_LENGTH ) {
-					return new WP_Error( 'websocket_invalid_advisory', 'Invalid announce.', array( 'rooms' => array( $room ) ) );
-				}
-				$validated['announce'] = $announce;
-			}
-
-			return $validated;
-		}
-
-		/**
 		 * The room's head cursor (its newest row id), read through the
 		 * storage API: a read past every row returns nothing but refreshes
 		 * the storage's cursor cache, the API's only refresh path.
@@ -1445,115 +1443,6 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$storage = $this->sync->get_storage();
 			$storage->get_updates_after_cursor( $room, PHP_INT_MAX );
 			return (int) $storage->get_cursor( $room );
-		}
-
-		/**
-		 * Whether any open socket syncs the room (the websocket transport).
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param string $room Room identifier.
-		 * @return bool Whether the room has sync subscribers.
-		 */
-		private function has_sync_subscribers( string $room ): bool {
-			foreach ( $this->clients as $client ) {
-				if ( isset( $client['rooms'][ $room ] ) && $client['conn']->is_open() ) {
-					return true;
-				}
-			}
-			return false;
-		}
-
-		/**
-		 * Sends a room's roster — every follower's client id, presence
-		 * token, and latest presence — to each of its followers.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param string $room Room identifier.
-		 */
-		private function send_advisory_roster( string $room ): void {
-			$peers     = array();
-			$followers = array();
-			foreach ( $this->clients as $key => $client ) {
-				if ( ! isset( $client['advisory'][ $room ] ) || ! $client['conn']->is_open() ) {
-					continue;
-				}
-				$subscription = $client['advisory'][ $room ];
-				$peers[]      = array(
-					'client_id' => (int) $subscription['client_id'],
-					'presence'  => $subscription['presence'],
-					'token'     => (string) $subscription['presence_token'],
-				);
-				$followers[]  = $key;
-			}
-
-			$frame = wp_json_encode(
-				array(
-					'event' => 'roster',
-					'peers' => $peers,
-					'room'  => $room,
-					'type'  => 'advisory',
-				)
-			);
-			foreach ( $followers as $key ) {
-				$this->clients[ $key ]['conn']->send_text( $frame );
-			}
-		}
-
-		/**
-		 * Relays a "rows landed, go and poll" notice to a room's followers.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param string   $room        The room whose followers are told.
-		 * @param string   $announced   The room the notice names (or `*`).
-		 * @param int|null $exclude_key Client key to skip (the sender), or null.
-		 */
-		private function send_advisory_announce( string $room, string $announced, ?int $exclude_key = null ): void {
-			$frame = wp_json_encode(
-				array(
-					'event' => 'announce',
-					'room'  => $announced,
-					'type'  => 'advisory',
-				)
-			);
-			foreach ( $this->clients as $key => $client ) {
-				if ( $key === $exclude_key || ! isset( $client['advisory'][ $room ] ) || ! $client['conn']->is_open() ) {
-					continue;
-				}
-				$client['conn']->send_text( $frame );
-			}
-		}
-
-		/**
-		 * Rows landed in a room through this daemon or a web request: tell
-		 * the room's followers to poll and move their scan cursors to the
-		 * head, so the scan announces each row once.
-		 *
-		 * @since 0.0.1
-		 *
-		 * @param string   $room Room identifier.
-		 * @param int|null $head The room's head cursor when the caller read
-		 *                       it, else null to read it here.
-		 */
-		private function notify_advisory_followers( string $room, ?int $head = null ): void {
-			$followers = array();
-			foreach ( $this->clients as $key => $client ) {
-				if ( isset( $client['advisory'][ $room ] ) && $client['conn']->is_open() ) {
-					$followers[] = $key;
-				}
-			}
-			if ( empty( $followers ) ) {
-				return;
-			}
-			if ( null === $head ) {
-				$head = $this->room_head_cursor( $room );
-			}
-			foreach ( $followers as $key ) {
-				$this->clients[ $key ]['advisory'][ $room ]['cursor'] = max( (int) $this->clients[ $key ]['advisory'][ $room ]['cursor'], $head );
-			}
-			$this->send_advisory_announce( $room, $room );
 		}
 
 		/**
@@ -1671,15 +1560,33 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * @param int|null $exclude_key Client key to skip (the sender), or null.
 		 */
 		private function broadcast_room( string $room, ?int $exclude_key = null ): void {
+			$this->enter_task( 'broadcast' );
+			try {
+				$this->push_room( $room, $exclude_key );
+			} finally {
+				$this->leave_task();
+			}
+		}
+
+		/**
+		 * Does the work of broadcast_room().
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string   $room        Room identifier.
+		 * @param int|null $exclude_key Client key to skip (the sender), or null.
+		 */
+		private function push_room( string $room, ?int $exclude_key = null ): void {
 			$this->refresh_engine_state( $room );
 
 			// Convert the raw storage entries to the client_id => state map
 			// clients expect (the shape process_awareness_update() responds
 			// with on the REST transports); the raw entry list crashes the
 			// editor's collaborator UI.
-			$entries         = $this->awareness()->entries( $room, WP_HTTP_Polling_Sync_Server::AWARENESS_TIMEOUT );
-			$awareness_map   = WP_HTTP_Polling_Sync_Server::awareness_map( $entries );
-			$awareness_users = WP_HTTP_Polling_Sync_Server::awareness_users( $entries );
+			$awareness_map = array();
+			foreach ( $this->awareness()->entries( $room, WP_RTC_HTTP_Polling_Sync_Server::AWARENESS_TIMEOUT ) as $entry ) {
+				$awareness_map[ $entry['client_id'] ] = $entry['state'];
+			}
 
 			foreach ( $this->clients as $other_key => $other ) {
 				if ( $other_key === $exclude_key || ! isset( $other['rooms'][ $room ] ) || ! $other['conn']->is_open() ) {
@@ -1689,9 +1596,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				$client_id = $other['rooms'][ $room ]['client_id'];
 				$cursor    = $other['rooms'][ $room ]['cursor'];
 
-				$room_response                    = $this->sync->get_engine_registry()->get_engine_for_room( $room )->get_updates_since( $room, $client_id, $cursor, array() );
-				$room_response['awareness']       = $awareness_map;
-				$room_response['awareness_users'] = $awareness_users;
+				$room_response              = $this->sync->get_engine_registry()->get_engine_for_room( $room )->get_updates_since( $room, $client_id, $cursor, array() );
+				$room_response['awareness'] = $awareness_map;
 
 				// The room generation rides pushed frames too, so a socket
 				// client notices a room restart between its own requests.
@@ -1718,9 +1624,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * room's engine. The registry holds ONE engine instance for this
 		 * process's lifetime, and engines cache room state per "request";
 		 * in this long-lived process that cache goes stale the moment
-		 * another process (a web request — e.g. a de-rtc autosave commit)
+		 * another process (a web request, for example a tab on polling)
 		 * advances the room. Called before every message-driven
 		 * process_room_request and every broadcast read.
+		 *
+		 * An engine opts in by offering `flush_room_state_cache()`. The
+		 * intent-log engine does not need it: it checks its kept copy of
+		 * a room against the storage before every use.
 		 *
 		 * @since 0.3.0
 		 *
@@ -1767,9 +1677,27 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * @since 7.4.0
 		 */
 		private function tick(): void {
-			global $wpdb;
-
 			$now = microtime( true );
+
+			if ( $this->max_lifetime > 0 && $now - $this->started_at >= $this->max_lifetime ) {
+				$this->log( 'Stopping: reached the maximum lifetime' );
+				$this->stop();
+				return;
+			}
+
+			if ( $now - $this->database_checked_at >= self::DATABASE_CHECK_INTERVAL_S ) {
+				$this->check_database();
+			}
+			if ( ! $this->database_ready ) {
+				foreach ( $this->clients as $key => $client ) {
+					if ( $client['conn']->is_open() ) {
+						$client['conn']->send_close( 1013, 'Storage unavailable' );
+						$client['conn']->close();
+						unset( $this->clients[ $key ] );
+						$this->record_connection_closed( $client, 1013 );
+					}
+				}
+			}
 
 			// Close connections whose write buffer has drained after a
 			// deferred close (e.g. health checks and rejected handshakes).
@@ -1791,6 +1719,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					&& $now - $client['connected_at'] > self::HANDSHAKE_TIMEOUT_S
 				) {
 					$this->log( 'Closing connection: handshake deadline exceeded' );
+					if ( empty( $client['metrics'] ) ) {
+						$this->metrics()->inc( 'connection_failures_total', array( 'reason' => 'handshake_timeout' ) );
+					}
 					$this->disconnect( $key );
 				}
 			}
@@ -1798,18 +1729,15 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			/*
 			 * Out-of-band room scan (see ROOM_SCAN_INTERVAL_S): deliver rows
 			 * that landed through web requests rather than socket messages.
-			 * Without this, a de-rtc session's accepted commit (which rides
-			 * the autosave endpoint) stores its announce row but no peer on
-			 * this transport ever hears about it — the whole lane silently
-			 * fails to converge (found by the post-inversion websocket fuzz).
+			 * Without this, an edit stored by a tab on polling reaches no
+			 * peer on a socket, and the two never show the same document.
 			 */
 			if ( $now - $this->last_room_scan_at >= self::ROOM_SCAN_INTERVAL_S ) {
 				$this->last_room_scan_at = $now;
+				$this->enter_task( 'room_scan' );
 
-				// The lowest cursor per room, for the sockets syncing it and
-				// for the advisory followers separately.
-				$sync_floors     = array();
-				$advisory_floors = array();
+				// The lowest received cursor among each room's subscribers.
+				$sync_floors = array();
 				foreach ( $this->clients as $client ) {
 					if ( ! $client['conn']->is_open() ) {
 						continue;
@@ -1820,25 +1748,17 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 							$sync_floors[ $room ] = $cursor;
 						}
 					}
-					foreach ( $client['advisory'] ?? array() as $room => $subscription ) {
-						$cursor = (int) $subscription['cursor'];
-						if ( ! isset( $advisory_floors[ $room ] ) || $cursor < $advisory_floors[ $room ] ) {
-							$advisory_floors[ $room ] = $cursor;
-						}
-					}
 				}
 
-				foreach ( array_unique( array_merge( array_keys( $sync_floors ), array_keys( $advisory_floors ) ) ) as $room ) {
+				foreach ( array_keys( $sync_floors ) as $room ) {
 					// One aggregate storage read per room (the head, no
 					// rows); deliver only when something landed past a floor.
 					$head = $this->room_head_cursor( (string) $room );
 					if ( isset( $sync_floors[ $room ] ) && $head > $sync_floors[ $room ] ) {
 						$this->broadcast_room( (string) $room );
 					}
-					if ( isset( $advisory_floors[ $room ] ) && $head > $advisory_floors[ $room ] ) {
-						$this->notify_advisory_followers( (string) $room, $head );
-					}
 				}
+				$this->leave_task();
 			}
 
 			// Keepalive pings and idle timeouts.
@@ -1846,18 +1766,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				$this->last_ping_at = $now;
 
 				foreach ( $this->clients as $key => $client ) {
-					/*
-					 * Silence only means "gone" when the client was going to
-					 * say something. A receive stream writes its one request
-					 * and then nothing, so last_seen never advances on it
-					 * and timing it out would end a live stream every
-					 * IDLE_TIMEOUT_S, which the browser experiences as a
-					 * stream that dies and reconnects forever. Such a stream
-					 * is ended by its socket instead: it stays in the read
-					 * set, so the browser closing it is noticed at once.
-					 */
-					if ( $client['conn']->sends_messages()
-						&& $now - $client['last_seen'] > self::IDLE_TIMEOUT_S ) {
+					if ( $now - $client['last_seen'] > self::IDLE_TIMEOUT_S ) {
 						$this->log( 'Closing idle connection' );
 						$this->disconnect( $key );
 						continue;
@@ -1873,17 +1782,23 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			if ( $now - $this->last_sweep_at >= self::AWARENESS_SWEEP_INTERVAL_S ) {
 				$this->last_sweep_at = $now;
 
-				// Keep the database connection alive across idle periods.
-				if ( isset( $wpdb ) && method_exists( $wpdb, 'check_connection' ) ) {
-					$wpdb->check_connection( false );
+				// Bound staleness of this process's own copy of the object
+				// cache against changes made by web requests.
+				if ( ! $this->database_ready ) {
+					return;
 				}
+				$this->enter_task( 'sweep' );
+				try {
+					if ( ! $this->refresh_object_cache() ) {
+						$this->stop();
+						return;
+					}
 
-				// Bound staleness of this process's in-memory object cache
-				// against changes made by web requests (users, posts, terms).
-				wp_cache_flush();
-
-				$this->revalidate_clients();
-				$this->sweep_awareness();
+					$this->revalidate_clients();
+					$this->sweep_awareness();
+				} finally {
+					$this->leave_task();
+				}
 			}
 		}
 
@@ -1904,28 +1819,31 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					continue;
 				}
 
-				// An access token-authenticated socket may carry no cookie at all
-				// (a browser on another origin never sends one): its
-				// session is not re-checked, only the capability below.
-				if ( '' !== $client['cookie'] || empty( $client['access_token'] ) ) {
-					$cookie_user = '' !== $client['cookie']
-						? wp_validate_auth_cookie( $client['cookie'], 'logged_in' )
-						: false;
+				$cookie_user = '' !== $client['cookie']
+					? wp_validate_auth_cookie( $client['cookie'], 'logged_in' )
+					: false;
 
-					if ( ! $cookie_user || (int) $cookie_user !== (int) $client['user_id'] ) {
-						$this->log( 'Closing connection: session no longer valid' );
-						$client['conn']->send_close( 1008, 'Session expired' );
-						$this->disconnect( $key );
-						continue;
+				if ( ! $cookie_user || (int) $cookie_user !== (int) $client['user_id'] ) {
+					$this->log( 'Closing connection: session no longer valid' );
+					$client['conn']->send_close( 1008, 'Session expired' );
+					$this->disconnect( $key, 1008 );
+					continue;
+				}
+
+				wp_set_current_user( 0 );
+				wp_set_current_user( (int) $client['user_id'] );
+				$allowed = current_user_can( 'edit_posts' );
+				foreach ( array_keys( $client['rooms'] ) as $room ) {
+					if ( ! $this->sync->can_user_sync_room( $room ) ) {
+						$allowed = false;
+						break;
 					}
 				}
 
-				wp_set_current_user( (int) $client['user_id'] );
-
-				if ( ! current_user_can( 'edit_posts' ) ) {
+				if ( ! $allowed ) {
 					$this->log( 'Closing connection: user lost required capability' );
 					$client['conn']->send_close( 1008, 'Insufficient permissions' );
-					$this->disconnect( $key );
+					$this->disconnect( $key, 1008 );
 				}
 			}
 		}
@@ -1935,10 +1853,10 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 *
 		 * @since 0.0.2
 		 *
-		 * @return WP_Sync_Awareness The awareness reader and writer.
+		 * @return WP_RTC_Awareness The awareness reader and writer.
 		 */
-		private function awareness(): WP_Sync_Awareness {
-			return new WP_Sync_Awareness( $this->sync->get_storage() );
+		private function awareness(): WP_RTC_Awareness {
+			return new WP_RTC_Awareness( $this->sync->get_storage() );
 		}
 
 		/**
@@ -1966,7 +1884,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			}
 
 			$awareness = $this->awareness();
-			$timeout   = WP_HTTP_Polling_Sync_Server::AWARENESS_TIMEOUT;
+			$timeout   = WP_RTC_HTTP_Polling_Sync_Server::AWARENESS_TIMEOUT;
 
 			foreach ( $connected_clients_by_room as $room => $connected_client_ids ) {
 				$entries = $awareness->entries( $room, $timeout );
@@ -2004,28 +1922,41 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 *
 		 * @since 7.4.0
 		 *
-		 * @param int $key Client key.
+		 * @param int $key  Client key.
+		 * @param int $code The WebSocket close code, for the metrics: the
+		 *                  one the daemon sent or the peer sent. The default
+		 *                  1006 is the code for a socket that ended without
+		 *                  a close frame.
 		 */
-		private function disconnect( int $key ): void {
+		private function disconnect( int $key, int $code = 1006 ): void {
 			if ( ! isset( $this->clients[ $key ] ) ) {
 				return;
 			}
 
-			$client         = $this->clients[ $key ];
-			$rooms          = array_keys( $client['rooms'] );
-			$advisory_rooms = array_keys( $client['advisory'] ?? array() );
+			$client = $this->clients[ $key ];
 
 			$client['conn']->close();
 			unset( $this->clients[ $key ] );
+			$this->record_connection_closed( $client, $code );
 
-			// An advisory follower leaves its rooms' rosters and nothing
-			// else: its presence lives in memory here, and its tab's
-			// server-side presence (awareness, the leave beacon) is the
-			// polling transport's business — a dropped socket is not a
-			// closed tab.
-			foreach ( $advisory_rooms as $room ) {
-				$this->send_advisory_roster( $room );
+			$this->enter_task( 'disconnect' );
+			try {
+				$this->leave_rooms( $client );
+			} finally {
+				$this->leave_task();
 			}
+		}
+
+		/**
+		 * Removes a closed socket's awareness and presence from its rooms
+		 * and tells each room's other sockets.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $client The closed socket's client entry.
+		 */
+		private function leave_rooms( array $client ): void {
+			$rooms = array_keys( $client['rooms'] );
 
 			foreach ( $rooms as $room ) {
 				// Removing the client's awareness entry immediately mirrors
@@ -2034,8 +1965,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					wp_set_current_user( (int) $client['user_id'] );
 				}
 				$this->sync->update_awareness( $room, $client['rooms'][ $room ]['client_id'], null );
-				// A socket close is the tab leaving: the presence lane may
-				// reset a room nobody else is in.
+				// Remove presence without changing the stored working copy.
 				$presence = $this->sync->get_presence();
 				$token    = $client['rooms'][ $room ]['presence_token'] ?? '';
 				if ( null !== $presence && '' !== $token ) {
@@ -2064,6 +1994,291 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			}
 
 			$this->clients[ $key ]['closing'] = true;
+		}
+
+		/**
+		 * The daemon's metrics, registered on first use.
+		 *
+		 * Names and labels follow WPVIP's Node.js collaboration server
+		 * where the two servers do the same thing, so one dashboard reads
+		 * both. Label values come from fixed lists: a value taken from a
+		 * request would let a client create series without limit.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @return WP_RTC_Metrics The metrics.
+		 */
+		private function metrics(): WP_RTC_Metrics {
+			if ( null !== $this->metrics ) {
+				return $this->metrics;
+			}
+
+			/**
+			 * Filters the prefix of the sync daemon's metric names. Read
+			 * once, when the daemon records its first metric.
+			 *
+			 * @since 0.0.3
+			 *
+			 * @param string $prefix Prefix without the joining underscore:
+			 *                       `wp_rtc` gives `wp_rtc_messages_total`.
+			 */
+			$metrics = new WP_RTC_Metrics(
+				(string) apply_filters( 'wp_rtc_metrics_prefix', WP_RTC_Metrics::DEFAULT_PREFIX ),
+				array( 'server' => self::METRICS_SERVER )
+			);
+
+			$metrics->gauge( 'active_connections', 'Number of currently active WebSocket connections' );
+			$metrics->gauge( 'active_collaborators', 'Number of active collaborators (unique WordPress users by user_id)' );
+			$metrics->gauge( 'active_room_connections', 'Number of rooms synced, counted once per connection' );
+			$metrics->histogram(
+				'peak_rooms_per_connection',
+				'Peak number of rooms synced at one time per connection',
+				array( 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20, 40 )
+			);
+			$metrics->counter( 'messages_total', 'Total number of WebSocket messages received' );
+			$metrics->counter( 'message_bytes_total', 'Total bytes of WebSocket messages received' );
+			$metrics->counter( 'connections_opened_total', 'Total number of WebSocket connections opened' );
+			$metrics->counter( 'connections_closed_total', 'Total number of WebSocket connections closed', array( 'code' ) );
+			$metrics->counter( 'room_connections_closed_total', 'Total number of room connections closed or refused', array( 'reason' ) );
+			$metrics->counter( 'connection_failures_total', 'Total number of WebSocket connection failures', array( 'reason' ) );
+			$metrics->histogram(
+				'connection_duration_seconds',
+				'Duration of WebSocket connections in seconds',
+				array( 1, 5, 15, 30, 60, 300, 900, 1800, 3600, 14400 )
+			);
+			$metrics->histogram(
+				'message_duration_seconds',
+				'Time to handle one room request of an inbound message, by request type and room kind. Includes the push to the room\'s other connections.',
+				array( 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 3, 10 ),
+				array( 'type', 'room_kind', 'is_collection' )
+			);
+			$metrics->counter( 'loop_busy_seconds_total', 'Total seconds the event loop spent working instead of waiting for socket activity' );
+			$metrics->histogram(
+				'loop_tick_duration_seconds',
+				'Seconds of work in one pass of the event loop. Every connection waits for the pass to end.',
+				array( 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5 )
+			);
+			$metrics->counter( 'work_seconds_total', 'Total seconds the event loop spent working, by task. The tasks add up to the busy seconds.', array( 'task' ) );
+			$metrics->counter( 'db_queries_total', 'Total number of database queries the process has run' );
+
+			$this->metrics = $metrics;
+			return $metrics;
+		}
+
+		/**
+		 * The scrape body: the numbers the daemon counts as it works, plus
+		 * the ones it reads at this moment.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @global wpdb $wpdb WordPress database abstraction object.
+		 *
+		 * @return string Metrics in the Prometheus text format.
+		 */
+		public function render_metrics(): string {
+			global $wpdb;
+
+			$connections = 0;
+			$rooms       = 0;
+			$users       = array();
+			foreach ( $this->clients as $client ) {
+				if ( ! $client['conn']->is_open() ) {
+					continue;
+				}
+				++$connections;
+				$rooms += count( $client['rooms'] );
+				if ( $client['user_id'] > 0 ) {
+					$users[ (int) $client['user_id'] ] = true;
+				}
+			}
+
+			$metrics = $this->metrics();
+			$metrics->set( 'active_connections', $connections );
+			$metrics->set( 'active_collaborators', count( $users ) );
+			$metrics->set( 'active_room_connections', $rooms );
+			$metrics->set( 'db_queries_total', (int) $wpdb->num_queries );
+
+			return $metrics->render();
+		}
+
+		/**
+		 * The value of the `server` label on every metric. A host that
+		 * gives the metrics the names of another server's metrics uses the
+		 * label to tell the two servers apart: the other server's series
+		 * have no `server` label.
+		 *
+		 * @since 0.0.3
+		 * @var string
+		 */
+		const METRICS_SERVER = 'wp-wss';
+
+		/**
+		 * Metric labels of a room that is not one a socket may sync.
+		 *
+		 * @since 0.0.3
+		 * @var array<string, string>
+		 */
+		const UNKNOWN_ROOM_LABELS = array(
+			'is_collection' => 'false',
+			'room_kind'     => 'other',
+		);
+
+		/**
+		 * The metric labels for a room: its kind from a fixed list, and
+		 * whether it is a list of items instead of one item. The text of
+		 * a room name never becomes a label value, because a client
+		 * chooses that text.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room Room identifier, `kind/name` or `kind/name:id`.
+		 * @return array{room_kind: string, is_collection: string} The labels.
+		 */
+		public static function room_metric_labels( string $room ): array {
+			if ( ! preg_match( '#^([^/]+)/([^/:]+)(:\S+)?$#', $room, $match ) ) {
+				return self::UNKNOWN_ROOM_LABELS;
+			}
+
+			$entity = $match[1] . '/' . $match[2];
+			if ( in_array( $entity, array( 'postType/post', 'taxonomy/category', 'taxonomy/post_tag', 'root/comment' ), true ) ) {
+				$room_kind = $entity;
+			} elseif ( in_array( $match[1], array( 'postType', 'taxonomy', 'root' ), true ) ) {
+				$room_kind = $match[1] . '/other';
+			} else {
+				return self::UNKNOWN_ROOM_LABELS;
+			}
+
+			return array(
+				'is_collection' => isset( $match[3] ) ? 'false' : 'true',
+				'room_kind'     => $room_kind,
+			);
+		}
+
+		/**
+		 * The metric label for a refused handshake.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param WP_Error $error What authenticate_handshake() returned.
+		 * @return string The reason.
+		 */
+		private static function handshake_failure_reason( WP_Error $error ): string {
+			$data = $error->get_error_data();
+			if ( is_array( $data ) && isset( $data['reason'] ) ) {
+				return (string) $data['reason'];
+			}
+
+			$reasons = array(
+				'rest_cannot_edit'         => 'cannot_edit',
+				'websocket_bad_origin'     => 'origin_not_allowed',
+				'websocket_invalid_cookie' => 'invalid_cookie',
+			);
+
+			return $reasons[ $error->get_error_code() ] ?? 'other';
+		}
+
+		/**
+		 * Counts the end of a socket that had become a WebSocket. A socket
+		 * that never did (a probe, a scrape, a refused handshake) is not a
+		 * closed connection.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $client The socket's client entry.
+		 * @param int   $code   The WebSocket close code.
+		 */
+		private function record_connection_closed( array $client, int $code ): void {
+			$opened_at = (float) ( $client['opened_at'] ?? 0 );
+			if ( $opened_at <= 0 ) {
+				return;
+			}
+
+			$metrics = $this->metrics();
+			// A peer can send any code, so only the standard ones are labels.
+			$metrics->inc( 'connections_closed_total', array( 'code' => $code >= 1000 && $code <= 1015 ? (string) $code : 'other' ) );
+			$metrics->observe( 'connection_duration_seconds', microtime( true ) - $opened_at );
+			$metrics->observe( 'peak_rooms_per_connection', (int) ( $client['peak_rooms'] ?? 0 ) );
+			if ( ! empty( $client['rooms'] ) ) {
+				$metrics->inc( 'room_connections_closed_total', array( 'reason' => 'physical_connection_close' ), count( $client['rooms'] ) );
+			}
+		}
+
+		/**
+		 * Starts counting work time: the loop has stopped waiting.
+		 *
+		 * @since 0.0.3
+		 */
+		private function begin_work(): void {
+			$this->task_stack = array();
+			$this->work_mark  = hrtime( true );
+		}
+
+		/**
+		 * Stops counting work time: the loop is about to wait.
+		 *
+		 * @since 0.0.3
+		 */
+		private function end_work(): void {
+			$this->count_work();
+			$this->work_mark = 0;
+		}
+
+		/**
+		 * Adds the work time since the last count to the task the loop is
+		 * inside. Does nothing while the loop is not counting, which is
+		 * also the case when a test calls one of the loop's steps directly.
+		 *
+		 * @since 0.0.3
+		 */
+		private function count_work(): void {
+			if ( 0 === $this->work_mark ) {
+				return;
+			}
+
+			$now                 = hrtime( true );
+			$elapsed             = $now - $this->work_mark;
+			$this->work_mark     = $now;
+			$this->tick_work_ns += $elapsed;
+
+			$task = array() === $this->task_stack ? 'other' : $this->task_stack[ count( $this->task_stack ) - 1 ];
+			$this->metrics()->inc( 'work_seconds_total', array( 'task' => $task ), $elapsed / 1e9 );
+		}
+
+		/**
+		 * Enters a task. Work time from here to the matching leave_task()
+		 * goes to this task, except the time inside a task entered later.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $task One of `handshake`, `message`, `broadcast`,
+		 *                     `room_scan`, `sweep`, `disconnect`.
+		 */
+		private function enter_task( string $task ): void {
+			$this->count_work();
+			$this->task_stack[] = $task;
+		}
+
+		/**
+		 * Leaves the task entered last.
+		 *
+		 * @since 0.0.3
+		 */
+		private function leave_task(): void {
+			$this->count_work();
+			array_pop( $this->task_stack );
+		}
+
+		/**
+		 * Records the work of one finished pass of the loop.
+		 *
+		 * @since 0.0.3
+		 */
+		private function record_loop_tick(): void {
+			$seconds            = $this->tick_work_ns / 1e9;
+			$this->tick_work_ns = 0;
+
+			$this->metrics()->inc( 'loop_busy_seconds_total', array(), $seconds );
+			$this->metrics()->observe( 'loop_tick_duration_seconds', $seconds );
 		}
 
 		/**
@@ -2120,12 +2335,12 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 */
 		private function log( string $message ): void {
 			if ( defined( 'WP_CLI' ) && WP_CLI && class_exists( 'WP_CLI' ) ) {
-				WP_CLI::log( '[wp-sync-ws] ' . $message );
+				WP_CLI::log( '[wp-rtc-ws] ' . $message );
 				return;
 			}
 
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			error_log( '[wp-sync-ws] ' . $message );
+			error_log( '[wp-rtc-ws] ' . $message );
 		}
 	}
 }

@@ -17,12 +17,12 @@ if ( ! class_exists( 'WP_WebSocket_Connection' ) ) {
 	 * close, which is acceptable for this experimental transport.
 	 *
 	 * The socket itself, and the HTTP request head every framing parses the
-	 * same way, live in WP_Sync_Connection.
+	 * same way, live in WP_RTC_Connection.
 	 *
 	 * @since 7.4.0
 	 * @access private
 	 */
-	class WP_WebSocket_Connection extends WP_Sync_Connection {
+	class WP_WebSocket_Connection extends WP_RTC_Connection {
 		/**
 		 * WebSocket handshake GUID from RFC 6455.
 		 *
@@ -56,12 +56,12 @@ if ( ! class_exists( 'WP_WebSocket_Connection' ) ) {
 		 * Completes the upgrade: answers 101 and echoes the subprotocol the
 		 * daemon chose from the offer.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $request Parsed request head.
 		 * @param array $context Framing context; `subprotocol` is the
 		 *                       protocol to echo, or '' for none.
-		 * @return true|WP_Error True once upgraded, WP_Error to reject.
+		 * @return true True once upgraded.
 		 */
 		public function accept_request( array $request, array $context = array() ) {
 			$this->accept_handshake(
@@ -116,7 +116,7 @@ if ( ! class_exists( 'WP_WebSocket_Connection' ) ) {
 		/**
 		 * Every complete frame the client has sent.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return array<int, array<string, mixed>>|WP_Error Frames, or WP_Error on a protocol violation.
 		 */

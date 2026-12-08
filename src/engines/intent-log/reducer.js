@@ -8,8 +8,9 @@
  *
  * The reducer is deliberately forgiving: the server only appends intents
  * that passed rebase, but the reducer still voids (never throws) on missing
- * targets and clamps out-of-range offsets, so a replayed log can never crash
- * a replica. Every application returns a disposition.
+ * targets and on text steps that do not fit the text, and clamps
+ * out-of-range split and format positions, so a replayed log can never
+ * crash a replica. Every application returns a disposition.
  */
 
 import {
@@ -22,6 +23,7 @@ import {
 	subtreeContains,
 } from './document.js';
 import { IntentTypes } from './intents.js';
+import { apply as applyTextOps } from './text-ops.js';
 import { textSliceIntents } from './text-slices.js';
 
 /** @typedef {import('./engine-types').EngineBlock} EngineBlock */
@@ -78,74 +80,6 @@ function insertIntoSiblings( siblings, block, afterSiblingId ) {
 	} else {
 		siblings.splice( index + 1, 0, block );
 	}
-}
-
-/**
- * Shifts format spans to account for `length` characters inserted at
- * `offset` (spans are mutated in place).
- *
- * @param {FormatSpan[]} formats Spans (mutated).
- * @param {number}       offset  Insert position.
- * @param {number}       length  Inserted length.
- */
-function shiftFormatsForInsert( formats, offset, length ) {
-	for ( const span of formats ) {
-		if ( offset <= span.start ) {
-			span.start += length;
-			span.end += length;
-		} else if ( offset < span.end ) {
-			span.end += length;
-		}
-	}
-}
-
-/**
- * Shifts format spans to account for [start, end) deleted; spans collapsed
- * to nothing are dropped.
- *
- * @param {FormatSpan[]} formats Spans (mutated, then filtered).
- * @param {number}       start   Deleted range start.
- * @param {number}       end     Deleted range end (exclusive).
- * @return {FormatSpan[]} Surviving spans.
- */
-function shiftFormatsForDelete( formats, start, end ) {
-	const removed = end - start;
-	/** @param {number} position Span boundary. */
-	const adjust = ( position ) => {
-		if ( position <= start ) {
-			return position;
-		}
-		if ( position >= end ) {
-			return position - removed;
-		}
-		return start;
-	};
-	for ( const span of formats ) {
-		span.start = adjust( span.start );
-		span.end = adjust( span.end );
-	}
-	return formats.filter( ( span ) => span.end > span.start );
-}
-
-/**
- * @param {EngineField} field Field (mutated).
- * @param {number}      start Range start.
- * @param {number}      end   Range end (exclusive).
- */
-function applyTextDelete( field, start, end ) {
-	field.text = field.text.slice( 0, start ) + field.text.slice( end );
-	field.formats = shiftFormatsForDelete( field.formats, start, end );
-}
-
-/**
- * @param {EngineField} field  Field (mutated).
- * @param {number}      offset Insert position.
- * @param {string}      text   Inserted text.
- */
-function applyTextInsert( field, offset, text ) {
-	field.text =
-		field.text.slice( 0, offset ) + text + field.text.slice( offset );
-	shiftFormatsForInsert( field.formats, offset, text.length );
 }
 
 /**
@@ -360,29 +294,22 @@ export function applyIntent( doc, intent ) {
 			return applied( next );
 		}
 
-		case IntentTypes.INSERT_TEXT: {
+		case IntentTypes.EDIT_TEXT: {
 			const block = getBlock( next, payload.syncId );
 			if ( ! block ) {
 				return voided( next, 'missing-target' );
 			}
-			const field = ensureField( block, payload.field );
-			const offset = Math.min( payload.offset, field.text.length );
-			applyTextInsert( field, offset, payload.text );
-			return applied( next );
-		}
-
-		case IntentTypes.DELETE_TEXT: {
-			const block = getBlock( next, payload.syncId );
-			if ( ! block ) {
-				return voided( next, 'missing-target' );
+			// Steps that do not fit the text change nothing, not even
+			// the list of fields.
+			const field = block.fields[ payload.field ] ?? {
+				text: '',
+				formats: [],
+			};
+			const problem = applyTextOps( field, payload.ops );
+			if ( problem ) {
+				return voided( next, problem );
 			}
-			const field = ensureField( block, payload.field );
-			const start = Math.min( payload.start, field.text.length );
-			const end = Math.min( payload.end, field.text.length );
-			if ( end <= start ) {
-				return voided( next, 'empty-after-clamp' );
-			}
-			applyTextDelete( field, start, end );
+			block.fields[ payload.field ] = field;
 			return applied( next );
 		}
 
@@ -420,21 +347,6 @@ export function applyIntent( doc, intent ) {
 				}
 			}
 			field.formats = nextFormats;
-			return applied( next );
-		}
-
-		case IntentTypes.REPLACE_TEXT: {
-			const block = getBlock( next, payload.syncId );
-			if ( ! block ) {
-				return voided( next, 'missing-target' );
-			}
-			const field = ensureField( block, payload.field );
-			const start = Math.min( payload.start, field.text.length );
-			const end = Math.min( payload.end, field.text.length );
-			if ( end > start ) {
-				applyTextDelete( field, start, end );
-			}
-			applyTextInsert( field, start, payload.text );
 			return applied( next );
 		}
 

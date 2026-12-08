@@ -34,7 +34,7 @@
 /**
  * External dependencies
  */
-import type { Locator, Page } from '@playwright/test';
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 
 /**
  * WordPress dependencies
@@ -49,8 +49,8 @@ import {
 	expect,
 	waitForSyncQuiet,
 } from '../../e2e/config/collaboration-fixtures';
-import type CollaborationUtils from '../../../gutenberg/test/e2e/specs/editor/collaboration/fixtures/collaboration-utils';
-import { SECOND_USER } from '../../../gutenberg/test/e2e/specs/editor/collaboration/fixtures/collaboration-utils';
+import type CollaborationUtils from '../../e2e/config/collaboration-utils';
+import { SECOND_USER } from '../../e2e/config/collaboration-utils';
 
 type Random = () => number;
 
@@ -102,9 +102,68 @@ const DISCOVERY_TIMEOUT_MS = getEnvInt(
 	'RTC_FUZZ_DISCOVERY_TIMEOUT_MS',
 	30000
 );
+// A mixed run: the site is on websocket, and every second tab that joins
+// is kept off the socket, so it falls back to polling. One room then has
+// tabs on both transports, which is the default setup of a real site.
+const MIXED = TRANSPORT === 'mixed';
+const USES_SOCKET = MIXED || TRANSPORT === 'websocket';
 const DISABLE_SYNC_FAULTS =
-	process.env.RTC_FUZZ_DISABLE_SYNC_FAULTS === '1' ||
-	TRANSPORT === 'websocket';
+	process.env.RTC_FUZZ_DISABLE_SYNC_FAULTS === '1' || USES_SOCKET;
+
+// The browser contexts a mixed run keeps off the socket.
+const pollingContexts = new WeakSet< BrowserContext >();
+
+/**
+ * In a mixed run, makes every second browser context the test opens fall
+ * back to polling, starting with the first: WebSocket connections
+ * are blocked, so its socket never opens. The test's own first tab is not
+ * opened through here and stays on the socket.
+ *
+ * @param browser The test's browser.
+ * @return A function that puts the browser back as it was.
+ */
+function mixTransports( browser: Browser ): () => void {
+	if ( ! MIXED ) {
+		return () => {};
+	}
+	const newContext = browser.newContext.bind( browser );
+	let opened = 0;
+	browser.newContext = ( async (
+		...args: Parameters< Browser[ 'newContext' ] >
+	) => {
+		const created = await newContext( ...args );
+		if ( opened % 2 === 0 ) {
+			await created.routeWebSocket( '**/*', ( socket ) =>
+				socket.close()
+			);
+			pollingContexts.add( created );
+		}
+		opened += 1;
+		return created;
+	} ) as Browser[ 'newContext' ];
+
+	return () => {
+		browser.newContext = newContext;
+	};
+}
+
+/**
+ * Which transport each tab is on right now, read from the page.
+ *
+ * @param pages The tabs.
+ * @return One of `websocket` or `http-polling` per tab.
+ */
+async function transportsInUse( pages: Page[] ): Promise< string[] > {
+	return Promise.all(
+		pages.map( async ( pg ) =>
+			( await pg.evaluate(
+				() => !! ( window as any ).__wpSyncWsState?.open
+			) )
+				? 'websocket'
+				: 'http-polling'
+		)
+	);
+}
 const DISABLE_RELOAD = process.env.RTC_FUZZ_DISABLE_RELOAD === '1';
 // Engines with a documented no-title-sync gap (the runner sets this from
 // its capability map) skip title actions; untouched titles stay converged,
@@ -640,7 +699,7 @@ async function typeIntoNthParagraph(
 /**
  * Arm a one-shot fault on the acting page's next sync request. Matches both
  * pretty and plain-permalink sync routes (wp-env uses
- * `?rest_route=%2Fwp-sync%2F...`). HTTP transports only.
+ * `?rest_route=%2Fwp-rtc%2F...`). HTTP transports only.
  *
  * @param page          Acting page.
  * @param fault         The fault to inject.
@@ -653,8 +712,8 @@ async function armSyncFault(
 ): Promise< void > {
 	let armed = true;
 	const matcher = ( url: URL ) =>
-		url.href.includes( 'wp-sync' ) ||
-		decodeURIComponent( url.search ).includes( '/wp-sync/' );
+		url.href.includes( 'wp-rtc' ) ||
+		decodeURIComponent( url.search ).includes( '/wp-rtc/' );
 	await page.route( matcher, async ( route ) => {
 		if ( ! armed ) {
 			await route.fallback();
@@ -1190,9 +1249,11 @@ const ACTIONS: Array< {
 				return { skipped: 'single participant' };
 			}
 			// Both users place their caret at the end of the SAME paragraph
-			// and type simultaneously — the tightest same-frame timing the
-			// browser can produce, and the documented intent-log
-			// frame-conflict escalation zone.
+			// and type at the same moment: the tightest timing the browser
+			// can produce on one text. Two runs of typing at one place do
+			// not overlap, so they merge in the order the server took
+			// them, and each tab adjusts its unsent letters around the
+			// other's as they arrive.
 			const paragraphs = ( await getFlatBlocks( pages[ 0 ] ) ).filter(
 				( block ) => block.name === 'core/paragraph'
 			);
@@ -1426,28 +1487,31 @@ async function waitForDiscovery( pages: Page[] ) {
 				.waitFor( { timeout: DISCOVERY_TIMEOUT_MS } )
 		)
 	);
-	if ( [ 'websocket', 'sse', 'sse-daemon' ].includes( TRANSPORT ) ) {
-		// Sync rides WS frames, or one long-lived stream response per tab
-		// that answers only when it ends. Require evidence of the selected
-		// transport: successful polling fallback must not certify SSE.
+	if ( USES_SOCKET ) {
+		// Sync rides WS frames. Require evidence of the selected
+		// transport: successful polling fallback must not certify it.
+		// In a mixed run the tabs kept off the socket are checked the
+		// polling way instead.
+		const onSocket = pages.filter(
+			( pg ) => ! pollingContexts.has( pg.context() )
+		);
+		const onPolling = pages.filter( ( pg ) =>
+			pollingContexts.has( pg.context() )
+		);
+		await Promise.all( onPolling.map( ( pg ) => waitForSyncQuiet( pg ) ) );
 		await Promise.all(
-			pages.map( ( pg ) =>
+			onSocket.map( ( pg ) =>
 				pg.waitForFunction(
-					( transport ) => {
-						const state =
-							transport === 'websocket'
-								? ( window as any ).__wpSyncWsState
-								: ( window as any ).__wpSyncSseState;
+					() => {
+						const state = ( window as any ).__wpSyncWsState;
 						return (
 							state?.open &&
-							( transport === 'websocket'
-								? Object.values( state.rooms ).some(
-										( room: any ) => room.synced
-								  )
-								: state.events > 0 )
+							Object.values( state.rooms ).some(
+								( room: any ) => room.synced
+							)
 						);
 					},
-					TRANSPORT,
+					undefined,
 					{ timeout: DISCOVERY_TIMEOUT_MS }
 				)
 			)
@@ -1516,10 +1580,14 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 
 	for ( const seed of seeds ) {
 		test( `seed ${ seed }`, async ( {
+			browser,
 			collaborationUtils,
 			requestUtils,
 		}, testInfo ) => {
 			test.setTimeout( TEST_TIMEOUT_MS );
+			const restoreBrowser = mixTransports( browser );
+			// The transports the tabs were on after they found each other.
+			let transportsSeen: string[] = [];
 
 			const rng = createRng( seed );
 			const trace: TraceEntry[] = [];
@@ -1574,7 +1642,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 				}
 				pg.on( 'request', ( request ) => {
 					if (
-						request.url().includes( 'wp-sync' ) &&
+						request.url().includes( 'wp-rtc' ) &&
 						request.method() === 'POST'
 					) {
 						const body = request.postData() || '';
@@ -1592,7 +1660,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 				} );
 				pg.on( 'response', ( response ) => {
 					if (
-						response.url().includes( 'wp-sync' ) &&
+						response.url().includes( 'wp-rtc' ) &&
 						response.request().method() === 'POST'
 					) {
 						response
@@ -1620,7 +1688,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 					}
 				} );
 				pg.on( 'requestfailed', ( request ) => {
-					if ( request.url().includes( 'wp-sync' ) ) {
+					if ( request.url().includes( 'wp-rtc' ) ) {
 						consoleLog.push( {
 							kind: 'sync-reqfail',
 							page: index,
@@ -1721,6 +1789,14 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 				const activePages = () =>
 					participants.map( ( entry ) => entry.page );
 				await waitForDiscovery( activePages() );
+				transportsSeen = await transportsInUse( activePages() );
+				if ( MIXED ) {
+					// A mixed run that is not mixed proves nothing.
+					expect(
+						[ ...transportsSeen ].sort(),
+						'one tab on each transport'
+					).toEqual( [ 'http-polling', 'websocket' ] );
+				}
 				await waitForConvergence(
 					activePages(),
 					CONVERGENCE_TIMEOUT_MS
@@ -2125,6 +2201,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 					'saved post content must match the converged editor'
 				).toBe( persisted[ 1 ] );
 			} finally {
+				restoreBrowser();
 				await testInfo.attach( 'fuzz-run.json', {
 					body: JSON.stringify(
 						{
@@ -2144,6 +2221,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 							stepCount: STEP_COUNT,
 							trace,
 							transport: TRANSPORT,
+							transportsSeen,
 							userCount: USER_COUNT,
 						},
 						null,

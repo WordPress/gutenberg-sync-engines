@@ -14,6 +14,9 @@ import { runSimulation } from '../js/engines/intent-log/simulator.js';
 const seedCount = Number( process.argv[ 2 ] ?? 60 );
 const steps = Number( process.argv[ 3 ] ?? 400 );
 const clientCount = Number( process.argv[ 4 ] ?? 3 );
+// `calm` as a fifth argument leaves out late answers, partial deliveries
+// and a behind editor (see runSimulation).
+const calm = process.argv[ 5 ] === 'calm';
 
 let failures = 0;
 let intents = 0;
@@ -29,6 +32,7 @@ for ( let seed = 1; seed <= seedCount; seed++ ) {
 		// Sweeps are not frozen artifacts: run the full vocabulary,
 		// including the entity property family.
 		propertyOps: true,
+		calm,
 	} );
 	intents += authored.size;
 	logEntries += server.log.length;

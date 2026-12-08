@@ -4,7 +4,6 @@
 
 # Build output
 /build
-/tests/e2e/plugins/rtc-websocket-provider/build
 
 # Environment / tooling caches
 /.wp-env.override.json
@@ -19,7 +18,7 @@
 
 # Release packaging output (npm run plugin-zip)
 /dist
-/gutenberg-sync-engines.zip
+/wp-real-time-collaboration.zip
 
 # One-command benchmark runner output (npm run bench)
 /bench-results

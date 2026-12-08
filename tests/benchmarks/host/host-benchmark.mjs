@@ -9,7 +9,7 @@
  * in the json= report as engine.job).
  *
  *   npm run bench                            # this report, defaults
- *   npm run bench -- --engine=de-rtc --windows=3
+ *   npm run bench -- --engine=intent-log --windows=3
  *   npm run bench -- --metrics=requests,cpu --json=host.json
  *
  * Phases, all real browser windows against a live site:
@@ -36,7 +36,7 @@
  * memory, concurrency. Because the mu-plugin works with the plugin
  * DEACTIVATED, the baseline phase gets real server-side numbers too,
  * so CPU, worker share, and memory are true baseline/sync/delta
- * comparisons. Opt-in timelines divide open-stream costs across phases
+ * comparisons. Opt-in timelines divide a request's costs across phases
  * with explicit sample and clock bounds. Missing timelines and WebSocket
  * process costs remain unavailable. Raw rows and samples remain in JSON.
  *
@@ -49,16 +49,12 @@
  *
  * Arguments (bare key=value, like every benchmark here):
  *
- *   engine=     the ONE engine to measure (intent-log | yjs-server |
- *               de-rtc | current; default: the site's current engine —
- *               comparing engines is what --suite=engines is for)
- *   transport=  http-polling | sse | websocket | current
+ *   engine=     the ONE engine to measure (intent-log | current;
+ *               default: the site's current engine)
+ *   transport=  http-polling | websocket | current
  *   cache=      none | redis | current: the persistent object cache the
  *               site runs for the run (redis = the Redis Object Cache
  *               drop-in on the env's Redis; wp-env sites only; restored)
- *   wake=       auto | redis | cache | table: what an SSE stream sleeps
- *               on (auto = whatever the site has; cache needs
- *               cache=redis, table needs cache=none)
  *   peers=      total peers (default 2); windows= remains an alias
  *   p95-ms=     optional maximum p95 delivery delay in milliseconds
  *   max-lag-ms= maximum typing schedule delay (default 1000 ms)
@@ -97,7 +93,7 @@
  * tests env: npm run env:tests start; this repo's wp-env configs mount
  * the mu-plugin), Playwright's chromium,
  * and — for the server-side columns — the diagnostics request log
- * (local/development sites, or GUTENBERG_SYNC_ENGINES_DIAGNOSTICS).
+ * (local/development sites, or WP_RTC_DIAGNOSTICS).
  * Environment: WP_BASE_URL / WP_USERNAME / WP_PASSWORD as usual.
  */
 import fs from 'node:fs';
@@ -107,7 +103,7 @@ import { chromium } from '@playwright/test';
 
 import {
 	BASE,
-	COLLABORATION_EXPERIMENT,
+	COLLABORATION_SETTING,
 	attachCounters,
 	canvasOf,
 	configureHostCache,
@@ -116,7 +112,6 @@ import {
 	ensureCollaborationEnabled,
 	login,
 	makeRestClient,
-	observeSseWait,
 	observeTransport,
 	parseCliOptions,
 	restoreHostCache,
@@ -170,16 +165,13 @@ const opts = parseCliOptions();
 const HELP = `node tests/benchmarks/host/host-benchmark.mjs [key=value …]
 (or: npm run bench -- [--key=value …])
 
-  engine=     the ONE engine to measure (intent-log | yjs-server |
-              de-rtc | current; default: the site's current engine —
-              comparing engines is what --suite=engines is for)
-  transport=  http-polling | sse | websocket
+  engine=     the ONE engine to measure (intent-log | current;
+              default: the site's current engine)
+  transport=  http-polling | websocket
               (default: the site's current transport)
   cache=      none | redis | current: the persistent object cache for the
               run (redis = the Redis Object Cache drop-in on the env's
               Redis; this checkout's wp-env sites only; restored after)
-  wake=       auto | redis | cache | table: what an SSE stream sleeps on
-              (cache needs cache=redis, table needs cache=none)
   peers=      total peers (default 2); windows= remains an alias
   p95-ms=     optional maximum p95 delivery delay in milliseconds
   max-lag-ms= maximum typing schedule delay (default 1000 ms)
@@ -220,7 +212,6 @@ const KNOWN_ARGS = [
 	'engine',
 	'transport',
 	'cache',
-	'wake',
 	'windows',
 	'peers',
 	'p95-ms',
@@ -262,12 +253,23 @@ if ( ENGINE.includes( ',' ) ) {
 	);
 	process.exit( 1 );
 }
+if ( ! [ 'intent-log', 'current' ].includes( ENGINE ) ) {
+	console.error(
+		`unknown engine "${ ENGINE }" — known: intent-log, current`
+	);
+	process.exit( 1 );
+}
 const SOCKET_METRICS = opts[ 'websocket-metrics' ]
 	? String( opts[ 'websocket-metrics' ] ).split( ',' )
 	: [];
 const TRANSPORT = String( opts.transport ?? 'current' );
+if ( ! [ 'http-polling', 'websocket', 'current' ].includes( TRANSPORT ) ) {
+	console.error(
+		`unknown transport "${ TRANSPORT }" — known: http-polling, websocket, current`
+	);
+	process.exit( 1 );
+}
 const CACHE = String( opts.cache ?? 'current' );
-const WAKE = String( opts.wake ?? 'auto' );
 let limits;
 try {
 	limits = deliveryOptions( opts );
@@ -312,7 +314,7 @@ const METRICS = opts.metrics
 			.filter( Boolean )
 	: ALL_METRICS;
 
-const POLLING_INTERVAL_SETTING = 'gutenberg_sync_engines_polling_interval';
+const POLLING_INTERVAL_SETTING = 'wp_rtc_polling_interval';
 
 /**
  * Tags EVERY same-site request from a MEASURED page with the community
@@ -360,17 +362,13 @@ async function installGlobalTagging(
 			const requestPath =
 				url.searchParams.get( 'rest_route' ) || url.pathname;
 			requests.set( id, { path: requestPath, scenario: tag.scenario } );
-			// Streams opened during setup can cross a measured period. Other
-			// setup requests use the MU response header: load-scripts.php and
+			// Setup requests use the MU response header: load-scripts.php and
 			// load-styles.php do not boot plugins and finish before measurement.
 			const phpRoute =
 				url.pathname.endsWith( '.php' ) ||
 				url.pathname.includes( '/wp-json/' ) ||
 				url.searchParams.has( 'rest_route' );
-			if (
-				requestPath.includes( '/wp-sync/v1/sse' ) ||
-				( tag.scenario.startsWith( 'host-' ) && phpRoute )
-			) {
+			if ( tag.scenario.startsWith( 'host-' ) && phpRoute ) {
 				expected.add( id );
 			}
 			await route.continue( {
@@ -521,6 +519,27 @@ async function verifyEditors( wins, expected ) {
 			return;
 		}
 		if ( Date.now() >= deadline ) {
+			// Say what each editor holds, so a wrong document can be
+			// told apart: a block twice, text twice, or text missing.
+			for ( const win of wins ) {
+				const blocks = await win.page
+					.evaluate( () =>
+						window.wp.data
+							.select( 'core/block-editor' )
+							.getBlocks()
+							.map( ( block ) => ( {
+								name: block.name,
+								syncId: block.attributes.metadata?.syncId,
+								text: String( block.attributes.content ?? '' ),
+							} ) )
+					)
+					.catch( () => null );
+				console.error(
+					`  editor ${ win.index } blocks: ${ JSON.stringify(
+						blocks
+					) }`
+				);
+			}
 			throw new Error(
 				'Editors did not reach the expected document; no cost comparison will be reported.'
 			);
@@ -623,7 +642,7 @@ async function listPluginCopies( rest ) {
 	}
 	return data
 		.filter( ( row ) =>
-			String( row.plugin ?? '' ).endsWith( '/gutenberg-sync-engines' )
+			String( row.plugin ?? '' ).endsWith( '/wp-real-time-collaboration' )
 		)
 		.map( ( row ) => ( { plugin: row.plugin, status: row.status } ) );
 }
@@ -674,7 +693,7 @@ async function openEditorWindow( context, measured, postId, index ) {
 	page.on( 'response', ( response ) => {
 		if (
 			response.status() >= 400 &&
-			decodeURIComponent( response.url() ).includes( '/wp-sync/v1/' )
+			decodeURIComponent( response.url() ).includes( '/wp-rtc/v1/' )
 		) {
 			requestErrors++;
 			if ( errors.length < 20 ) {
@@ -686,7 +705,6 @@ async function openEditorWindow( context, measured, postId, index ) {
 	} );
 	const sync = attachCounters( page );
 	const all = attachAllTrafficCounters( page, () => sync.snapshot() );
-	await sync.ready;
 	await page.goto(
 		`${ BASE }/wp-admin/post.php?post=${ postId }&action=edit`
 	);
@@ -1438,14 +1456,14 @@ async function main() {
 	const socketChecks = await sampleSocketProcesses( SOCKET_METRICS );
 	if ( socketChecks.some( ( entry ) => entry.error ) ) {
 		throw new Error(
-			'WebSocket measurement check failed before site changes. Enable GSE_BENCH_METRICS=1 on each selected server.'
+			'WebSocket measurement check failed before site changes. Enable WP_RTC_BENCH_METRICS=1 on each selected server.'
 		);
 	}
 
 	// Playwright's own signal handling would close the browser the
 	// instant Ctrl+C lands, killing the REST transport the site-state
 	// restore below runs through — so signals are handled here instead.
-	// The object cache and the SSE wait are site-wide: set them before
+	// The object cache is site-wide: set it before
 	// any window opens (the baseline phase runs under them too).
 	let hostCache = null;
 	const browser = await chromium.launch( {
@@ -1461,14 +1479,14 @@ async function main() {
 	let originalSettings = null;
 	let lastActive = null;
 	let deactivated = [];
-	let experimentWasOn = null;
+	let collaborationWasOn = null;
 	let originalPoll = 0;
 	let pollChanged = false;
 	let adminPage = null;
 	let rest = null;
 
 	// The run mutates real site state (plugin activation, the polling
-	// interval, engine/transport, the experiment). Restoring it must
+	// interval, engine/transport, the on/off switch). Restoring it must
 	// survive Ctrl+C, or an interrupted run leaves the site quietly
 	// misconfigured — a 25 s polling interval left behind, for example,
 	// makes every later measurement wrong while looking healthy.
@@ -1511,15 +1529,10 @@ async function main() {
 					)
 			);
 		}
-		if ( false === experimentWasOn && rest ) {
-			const current = await rest.get( '/wp/v2/settings' );
-			const experiments = {
-				...( current.data?.[ 'gutenberg-experiments' ] || {} ),
-			};
-			delete experiments[ COLLABORATION_EXPERIMENT ];
+		if ( false === collaborationWasOn && rest ) {
 			await rest
 				.post( '/wp/v2/settings', {
-					body: { 'gutenberg-experiments': experiments },
+					body: { [ COLLABORATION_SETTING ]: false },
 				} )
 				.catch( () => null );
 		}
@@ -1540,7 +1553,7 @@ async function main() {
 	process.once( 'SIGTERM', () => onSignal( 'SIGTERM' ) );
 
 	try {
-		hostCache = configureHostCache( { cache: CACHE, wake: WAKE } );
+		hostCache = configureHostCache( { cache: CACHE } );
 		adminPage = await login( context );
 		rest = await makeRestClient( adminPage );
 		if ( ! rest ) {
@@ -1592,22 +1605,24 @@ async function main() {
 			const preferred =
 				copies.find(
 					( copy ) =>
-						! copy.plugin.startsWith( 'gutenberg-sync-engines/' )
+						! copy.plugin.startsWith(
+							'wp-real-time-collaboration/'
+						)
 				) ?? copies[ 0 ];
 			console.log(
-				`no active gutenberg-sync-engines copy — activating ${ preferred.plugin }…`
+				`no active wp-real-time-collaboration copy — activating ${ preferred.plugin }…`
 			);
 			await setPluginStatus( rest, preferred.plugin, 'active' );
 			activeCopies = [ { ...preferred, status: 'active' } ];
 		}
 		if ( ! activeCopies.length ) {
 			throw new Error(
-				`no gutenberg-sync-engines plugin on ${ BASE } — install and activate it, then rerun`
+				`no wp-real-time-collaboration plugin on ${ BASE } — install and activate it, then rerun`
 			);
 		}
 
 		// Choose the engine/transport up front (recording what to restore
-		// at the end), and whether the collaboration experiment was on.
+		// at the end), and whether collaboration was switched on.
 		originalSettings = await configureSettings(
 			adminPage,
 			ENGINE,
@@ -1616,10 +1631,8 @@ async function main() {
 		lastActive = originalSettings.active;
 		const engine = originalSettings.active.engine;
 		const settingsBefore = await rest.get( '/wp/v2/settings' );
-		experimentWasOn = Boolean(
-			settingsBefore.data?.[ 'gutenberg-experiments' ]?.[
-				COLLABORATION_EXPERIMENT
-			]
+		collaborationWasOn = Boolean(
+			settingsBefore.data?.[ COLLABORATION_SETTING ]
 		);
 		originalPoll = Number(
 			settingsBefore.data?.[ POLLING_INTERVAL_SETTING ] ?? 0
@@ -1645,10 +1658,8 @@ async function main() {
 		console.log( `  engine=${ engine }` );
 		console.log( `  transport=${ originalSettings.active.transport }` );
 		console.log(
-			`  cache=${ CACHE } wake=${ WAKE }${
-				hostCache
-					? ` (was cache=${ hostCache.previous.cache } wake=${ hostCache.previous.wake })`
-					: ''
+			`  cache=${ CACHE }${
+				hostCache ? ` (was cache=${ hostCache.previous.cache })` : ''
 			}`
 		);
 		console.log( `  edit-seconds=${ EDIT_SECONDS }` );
@@ -1711,7 +1722,6 @@ async function main() {
 			transport: originalSettings.active.transport,
 			delivery: originalSettings.active.delivery,
 			cache: CACHE,
-			wake: WAKE,
 			windows: WINDOWS,
 			postSize: POST_SIZE,
 			postBlocks: fixture.blocks,
@@ -1879,36 +1889,23 @@ async function main() {
 			await waitForSyncTraffic( win.page, win.sync, String( index ) );
 			wins.push( win );
 		}
-		// Polling carries the initial join even when SSE is selected. Wait
-		// for the selected receive transport after all peers have joined.
-		// A solo SSE editor may correctly remain quiet without a stream.
-		let observed = observeTransport( wins[ 0 ].sync );
+		// Polling carries the initial join even when WebSocket is selected.
+		// Wait for the selected transport after all peers have joined.
 		const selectedTransport = originalSettings.active.transport;
-		if (
-			! (
-				WINDOWS === 1 &&
-				[ 'sse', 'sse-daemon' ].includes( selectedTransport )
+		const deadline = Date.now() + 45000;
+		while (
+			wins.some(
+				( win ) => observeTransport( win.sync ) !== selectedTransport
 			)
 		) {
-			const deadline = Date.now() + 45000;
-			while (
-				wins.some(
-					( win ) =>
-						observeTransport( win.sync ) !==
-						( selectedTransport === 'sse-daemon'
-							? 'sse'
-							: selectedTransport )
-				)
-			) {
-				if ( Date.now() >= deadline ) {
-					throw new Error(
-						`selected transport "${ selectedTransport }" did not become active in every editor`
-					);
-				}
-				await wins[ 0 ].page.waitForTimeout( 250 );
+			if ( Date.now() >= deadline ) {
+				throw new Error(
+					`selected transport "${ selectedTransport }" did not become active in every editor`
+				);
 			}
-			observed = observeTransport( wins[ 0 ].sync );
+			await wins[ 0 ].page.waitForTimeout( 250 );
 		}
+		let observed = observeTransport( wins[ 0 ].sync );
 
 		let phase;
 		try {
@@ -1948,7 +1945,6 @@ async function main() {
 			const edited = phase.perWindow[ win.index ].editing.sync;
 			if (
 				0 === edited.dataRequests &&
-				0 === edited.sseBytesReceived &&
 				0 === edited.wsSyncFramesSent + edited.wsSyncFramesReceived
 			) {
 				throw new Error(
@@ -1975,8 +1971,7 @@ async function main() {
 			.catch( () => null );
 
 		// ---------------- Collect and report ----------------------------
-		// A closed browser stream can occupy PHP until its next write notices
-		// the disconnect. Wait for every tagged PHP request's shutdown row.
+		// Wait for every tagged PHP request's shutdown row.
 		let serverRows = [];
 		const collectionDeadline = Date.now() + 20000;
 		while ( true ) {
@@ -2039,12 +2034,7 @@ async function main() {
 
 		const coverageLimits = serverCoverageLimits( {
 			muMeasurement: muPresent,
-			timeline: Boolean( timeline ),
-			transport: wins.some(
-				( win ) => win.sync.snapshot().sseStreams > 0
-			)
-				? 'sse'
-				: observed,
+			transport: observed,
 			sockets: wins.some( ( win ) => {
 				const counters = win.sync.snapshot();
 				return counters.wsFramesSent + counters.wsFramesReceived > 0;
@@ -2088,7 +2078,7 @@ async function main() {
 					: null,
 				serverCoverageLimits: coverageLimits,
 				traffic:
-					'HTTP body, SSE, and WebSocket payload bytes; excludes headers, protocol overhead, compression effects, and WebRTC.',
+					'HTTP body and WebSocket payload bytes; excludes headers, protocol overhead, compression effects, and WebRTC.',
 			},
 			environment: {
 				date: new Date().toISOString(),
@@ -2104,7 +2094,6 @@ async function main() {
 				timeline: Boolean( timeline ),
 				server: serverEnv,
 				cache: CACHE,
-				wake: WAKE,
 				delivery: originalSettings.active.delivery,
 				transportRequested: selectedTransport,
 				pollingIntervalSeconds: POLL_OVERRIDE ?? originalPoll,
@@ -2117,7 +2106,6 @@ async function main() {
 			engine: {
 				engine,
 				transport: observed,
-				sseWait: observeSseWait( wins[ 0 ].sync ),
 				postId: post,
 				roomSize,
 				...summarize(

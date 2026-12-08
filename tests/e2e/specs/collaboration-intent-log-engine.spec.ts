@@ -1,9 +1,4 @@
 /**
- * WordPress dependencies
- */
-import type { RequestUtils } from '@wordpress/e2e-test-utils-playwright';
-
-/**
  * Internal dependencies
  */
 import { test, expect } from '../config/collaboration-fixtures';
@@ -11,6 +6,7 @@ import {
 	CONFLICT_CARD,
 	decideConflictCards,
 	findConflictCard,
+	rewriteSameWords,
 	openConflictDialog,
 } from '../config/review-cards';
 // The engine's deterministic genesis id function (vector-pinned against the
@@ -20,12 +16,7 @@ import { genesisSyncId } from '../../js/engines/intent-log/genesis-sync-id.js';
 /**
  * Two-client collaboration through the intent-log sync engine.
  *
- * These specs flip the site's `wp_sync_engine` option to `intent-log` (the
- * server announces it; clients resolve the intent-log adapter) and exercise
- * the full stack: capture bridge → session → polling transport →
- * WP_Intent_Log_Engine → back. The suite restores the default engine when
- * done (intent-log is also the framework's conventional default, so with
- * the option unset the remaining collaboration specs exercise it too).
+ * These specs exercise the intent-log engine through the editor and transport.
  */
 
 /*
@@ -43,44 +34,7 @@ function unescapeCommentDashes( raw: string ): string {
 const WITHOUT_REVISION_COMPARISON_PLUGIN =
 	'gutenberg-test-plugin-editor-without-revision-comparison';
 
-async function setSyncEngine(
-	requestUtils: RequestUtils,
-	engine: string | null
-) {
-	if ( null === engine ) {
-		// Nulling an already-absent option 500s (rest_invalid_stored_value:
-		// the settings controller validates the stored value first, and an
-		// absent row reads as `false`). Restore only when one of THIS
-		// suite's flips is still in effect ('intent-log' from beforeEach,
-		// 'yjs-server' from the engine-flip spec).
-		const settings = await requestUtils.rest( {
-			path: '/wp/v2/settings',
-		} );
-		if (
-			! [ 'intent-log', 'yjs-server' ].includes( settings.wp_sync_engine )
-		) {
-			return;
-		}
-	}
-	await requestUtils.rest( {
-		method: 'POST',
-		path: '/wp/v2/settings',
-		data: { wp_sync_engine: engine },
-	} );
-}
-
 test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
-	// Per TEST, after fixture setup: the collaboration fixture's
-	// writing-form toggle must never be able to wipe the engine selection
-	// between the flip and the pages loading.
-	test.beforeEach( async ( { requestUtils } ) => {
-		await setSyncEngine( requestUtils, 'intent-log' );
-	} );
-
-	test.afterAll( async ( { requestUtils } ) => {
-		await setSyncEngine( requestUtils, null );
-	} );
-
 	test( 'syncs text edits between two users', async ( {
 		collaborationUtils,
 		requestUtils,
@@ -800,7 +754,223 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		}
 	} );
 
-	test( 'concurrent same-paragraph edits surface a review card instead of silently merging', async ( {
+	/*
+	 * Two people each type in their own paragraph at the same moment. The
+	 * edits do not touch each other, so no review card should appear. An
+	 * edit names only what changed, so neither tab writes the paragraphs'
+	 * default attribute values (a paragraph's `dropCap: false`), which the
+	 * server's first copy of the post leaves out. Two tabs writing the
+	 * same default would each be set aside for review.
+	 */
+	test( 'two people typing in their own paragraphs get no review card', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+		page,
+	} ) => {
+		const post = await requestUtils.createPost( {
+			title: 'Own paragraphs',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Alice:</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:paragraph -->\n<p>Bob:</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2, page2 } = collaborationUtils;
+
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.nth( 0 )
+			.click();
+		await editor2.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.nth( 1 )
+			.click();
+		await page.keyboard.press( 'End' );
+		await page2.keyboard.press( 'End' );
+
+		// Both first edits leave before either tab hears of the other.
+		await Promise.all( [
+			page.keyboard.type( ' one' ),
+			page2.keyboard.type( ' two' ),
+		] );
+
+		// Both words reach both editors.
+		for ( const canvas of [ editor.canvas, editor2.canvas ] ) {
+			await expect( canvas.getByText( 'Alice: one' ) ).toBeVisible( {
+				timeout: 15000,
+			} );
+			await expect( canvas.getByText( 'Bob: two' ) ).toBeVisible( {
+				timeout: 15000,
+			} );
+		}
+
+		// Give a set-aside edit time to show its card.
+		await page.waitForTimeout( 3000 );
+		for ( const canvas of [ editor.canvas, editor2.canvas ] ) {
+			await expect( canvas.getByText( CONFLICT_CARD ) ).toHaveCount( 0 );
+		}
+	} );
+
+	/*
+	 * Two people type in ONE paragraph at the same moment, one at its
+	 * start and one at its end. The two edits do not overlap, so they
+	 * merge by themselves: both texts are there, whole, and no review
+	 * card appears. Each tab adjusts the letters it has not sent yet
+	 * around the other person's letters as they arrive.
+	 */
+	test( 'two people typing at different places in one paragraph get no review card', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Same Paragraph Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Shared paragraph</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2, page2 } = collaborationUtils;
+		const page1 = editor.page;
+
+		await editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first()
+			.click();
+		await page1.keyboard.press( 'End' );
+		await editor2.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first()
+			.click();
+		await page2.keyboard.press( 'Home' );
+
+		// Sustained typing on both sides: each tab keeps typing while the
+		// other person's letters arrive.
+		await Promise.all( [
+			page1.keyboard.type( ' one one one one one', { delay: 100 } ),
+			page2.keyboard.type( 'two two two two two ', { delay: 100 } ),
+		] );
+
+		// Both texts reach both editors, whole and in place.
+		for ( const canvas of [ editor.canvas, editor2.canvas ] ) {
+			await expect(
+				canvas.locator( '[data-type="core/paragraph"]' ).first()
+			).toHaveText(
+				'two two two two two Shared paragraph one one one one one',
+				{ timeout: 20000 }
+			);
+		}
+
+		// Give a set-aside edit time to show its card.
+		await page1.waitForTimeout( 3000 );
+		for ( const canvas of [ editor.canvas, editor2.canvas ] ) {
+			await expect( canvas.getByText( CONFLICT_CARD ) ).toHaveCount( 0 );
+		}
+	} );
+
+	/*
+	 * A remote edit in the paragraph the person is in moves their caret
+	 * along with the text around it. Bob adds words in front of Alice's
+	 * caret. Her next letter lands between the same two letters as
+	 * before.
+	 */
+	test( 'the caret keeps its place when someone else types earlier in the paragraph', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Caret Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Shared paragraph</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2, page2 } = collaborationUtils;
+		const page1 = editor.page;
+
+		// Alice's caret sits after "Shared".
+		await editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first()
+			.click();
+		await page1.keyboard.press( 'Home' );
+		for ( let i = 0; i < 'Shared'.length; i++ ) {
+			await page1.keyboard.press( 'ArrowRight' );
+		}
+
+		// Bob types at the start.
+		await editor2.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first()
+			.click();
+		await page2.keyboard.press( 'Home' );
+		await page2.keyboard.type( 'Well, ' );
+
+		await expect(
+			editor.canvas.locator( '[data-type="core/paragraph"]' ).first()
+		).toHaveText( 'Well, Shared paragraph', { timeout: 20000 } );
+
+		// Alice types without touching her caret.
+		await page1.keyboard.type( 'X' );
+
+		for ( const canvas of [ editor.canvas, editor2.canvas ] ) {
+			await expect(
+				canvas.locator( '[data-type="core/paragraph"]' ).first()
+			).toHaveText( 'Well, SharedX paragraph', { timeout: 20000 } );
+		}
+	} );
+
+	/*
+	 * Two people rewrite the same words at the same moment. Nothing can
+	 * tell which text should stay, so one of the two rewrites is set
+	 * aside for review.
+	 */
+	test( 'two rewrites of the same words surface a review card', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Rewrite Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Contested paragraph</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2, page2 } = collaborationUtils;
+		const page1 = editor.page;
+
+		await rewriteSameWords(
+			{ page: page1, editor },
+			{ page: page2, editor: editor2 }
+		);
+
+		await findConflictCard( [
+			{ page: page1, editor },
+			{ page: page2, editor: editor2 },
+		] );
+	} );
+
+	/*
+	 * One person types inside text that the other deletes at the same
+	 * moment. Either the typing has nowhere to go, or the deletion would
+	 * take text its author never saw. So one of the two edits is set
+	 * aside for review, not merged silently.
+	 */
+	test( 'typing inside text the other person deletes surfaces a review card', async ( {
 		collaborationUtils,
 		requestUtils,
 		editor,
@@ -822,24 +992,26 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		const { editor2, page2 } = collaborationUtils;
 		const page1 = editor.page;
 
-		// Both users type into the SAME paragraph simultaneously. Sustained
-		// overlapping writes to one text frame guarantee that at least one
-		// client authors against a stale sequence, which the engine sets
-		// aside for review (frame-conflict) rather than silently merging.
+		// Alice selects the whole text. Bob's caret sits inside it.
 		await editor.canvas
 			.locator( '[data-type="core/paragraph"]' )
 			.first()
 			.click();
-		await page1.keyboard.press( 'End' );
+		await page1.keyboard.press( 'ControlOrMeta+a' );
 		await editor2.canvas
 			.locator( '[data-type="core/paragraph"]' )
 			.first()
 			.click();
 		await page2.keyboard.press( 'Home' );
+		for ( let i = 0; i < 'Contes'.length; i++ ) {
+			await page2.keyboard.press( 'ArrowRight' );
+		}
 
+		// Both act before either tab hears of the other: Alice deletes
+		// the text while Bob types inside it.
 		await Promise.all( [
-			page1.keyboard.type( ' one one one one one', { delay: 100 } ),
-			page2.keyboard.type( 'two two two two two ', { delay: 100 } ),
+			page1.keyboard.press( 'Backspace' ),
+			page2.keyboard.type( 'two two two', { delay: 100 } ),
 		] );
 
 		/*
@@ -946,23 +1118,12 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 				);
 			}
 
-			// The same typing race as the test above: both users write into
-			// one paragraph, so at least one edit is set aside.
-			await editor.canvas
-				.locator( '[data-type="core/paragraph"]' )
-				.first()
-				.click();
-			await page1.keyboard.press( 'End' );
-			await editor2.canvas
-				.locator( '[data-type="core/paragraph"]' )
-				.first()
-				.click();
-			await page2.keyboard.press( 'Home' );
-
-			await Promise.all( [
-				page1.keyboard.type( ' one one one one one', { delay: 100 } ),
-				page2.keyboard.type( 'two two two two two ', { delay: 100 } ),
-			] );
+			// Both users rewrite the same words at the same moment, so
+			// one of the two edits is set aside.
+			await rewriteSameWords(
+				{ page: page1, editor },
+				{ page: page2, editor: editor2 }
+			);
 
 			const { page: cardPage, editor: cardEditor } =
 				await findConflictCard( [
@@ -977,10 +1138,10 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 
 			// Both panes show their version as text. Neither renders blocks,
 			// which is what needs the revision comparison.
-			const panes = dialog.locator( '.gse-review-block-diff' );
+			const panes = dialog.locator( '.wp-rtc-review-block-diff' );
 			await expect( panes ).toHaveCount( 2 );
 			await expect(
-				panes.locator( '.gse-review-plain-diff' )
+				panes.locator( '.wp-rtc-review-plain-diff' )
 			).toHaveCount( 2 );
 			await expect(
 				panes.locator( '.block-editor-block-list__layout' )
@@ -1344,9 +1505,7 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 				record.rows.map( ( row ) => row.summary )
 			);
 			expect(
-				summaries.some( ( summary ) =>
-					summary.includes( 'insert_text' )
-				)
+				summaries.some( ( summary ) => summary.includes( 'edit_text' ) )
 			).toBe( true );
 			// Session state accessors work too.
 			expect( captured.docBlocks ).toBeGreaterThan( 0 );
@@ -1354,7 +1513,7 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 
 		// Cleanup: the flag persists per browser profile.
 		await page1.evaluate( () =>
-			window.localStorage.removeItem( 'wp_sync_debug' )
+			window.localStorage.removeItem( 'wp_rtc_debug' )
 		);
 	} );
 
@@ -1635,10 +1794,12 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			// shows the proposed title first and the current one second.
 			let decided = '';
 			for ( const page of [ page1, page2 ] ) {
-				const item = page.locator( '.gse-review-panel__item' ).first();
+				const item = page
+					.locator( '.wp-rtc-review-panel__item' )
+					.first();
 				if ( await item.count() ) {
 					const [ proposed, current ] = await item
-						.locator( '.gse-review-panel__value' )
+						.locator( '.wp-rtc-review-panel__value' )
 						.allTextContents();
 					decided = current;
 					if ( 'Use proposed' === decision ) {
@@ -1673,40 +1834,6 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			} ).toPass( { timeout: 15000 } );
 		} );
 	}
-
-	test( 'a mid-session engine change drops open tabs into the lock modal instead of retry-hammering', async ( {
-		collaborationUtils,
-		requestUtils,
-		editor,
-	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Intent Log Engine Flip Test',
-			status: 'draft',
-			content:
-				'<!-- wp:paragraph -->\n<p>Before the flip</p>\n<!-- /wp:paragraph -->',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
-		const { page2 } = collaborationUtils;
-		const page1 = editor.page;
-
-		// The site's engine changes to yjs-server while both tabs are
-		// mid-session. (Deleting the option is no longer a flip: intent-log
-		// IS the framework default.) Their polls still stamp intent-log, so
-		// the server fences them with 409 rest_sync_engine_mismatch and the
-		// clients must fall into the unrecoverable-mismatch modal — not an
-		// endless 409 retry loop. The suite's afterAll deletes the option.
-		await setSyncEngine( requestUtils, 'yjs-server' );
-
-		// Tabs connected over the advisory channel poll on demand plus a
-		// 25 s safety poll, so the fence is noticed within that window.
-		for ( const page of [ page1, page2 ] ) {
-			await expect(
-				page.getByText( 'Collaboration settings changed' )
-			).toBeVisible( { timeout: 35000 } );
-		}
-	} );
 
 	test( 'collaborative undo reverts only this user’s edit and redo restores it, on both canvases', async ( {
 		collaborationUtils,

@@ -1,64 +1,52 @@
 /**
  * Internal dependencies
  */
+import { serverDocAt } from './intent-log/rebase.js';
+import type { EngineDocument, IntentEnvelope } from './intent-log/engine-types';
 import {
-	authorIntent,
-	clientReceive,
-	createClient,
-	predictedDisposition,
-	replanClient,
-} from './intent-log/client.js';
-import {
-	ESCALATION_REASONS,
-	groupUnits,
-	planBatch,
-	serverDocAt,
-} from './intent-log/rebase.js';
-import { createIntent } from './intent-log/intents.js';
-import type {
-	EngineDocument,
-	IntentDisposition,
-	IntentEnvelope,
-} from './intent-log/engine-types';
-import { applyServerAwarenessStates } from '../shared/awareness-sync';
+	createReplica,
+	INTENT_LOG_UPDATE_TYPES,
+	type AuthoredEdit,
+	type IntentLogProposal,
+	type ReplicaState,
+	type SettledDisposition,
+	type StaleBaseRecovery,
+} from '../replica/replica';
+import { applyServerAwarenessStates } from '../awareness/awareness-sync';
+import type { PresenceObject } from '../editor/gutenberg-contract';
 import type {
 	AwarenessState,
-	EngineDisposition,
 	EngineSessionCodec,
-	EngineLocalUpdateListener,
 	EngineUpdate,
 	LocalAwarenessState,
-} from '@wordpress/sync';
+} from '../registry/types';
 
 /*
- * The intent-log engine's client half behind the transport-facing
- * EngineSessionCodec seam — the counterpart of WP_Intent_Log_Engine on the
- * server. This file lives OUTSIDE the tsc-excluded engine-core directory so
- * it is fully type-checked; the core's surface is typed by hand-written
- * declaration files (engine-types.d.ts and siblings).
+ * The intent-log engine's session for one room: what a transport and the
+ * editor code talk to. The counterpart of WP_Intent_Log_Engine on the
+ * server.
+ *
+ * The room's state lives in the replica (src/replica/replica.ts): the
+ * documents, the history, and the one list of everything the server has
+ * not answered. This file adds what surrounds it: presence, the listeners,
+ * and the names the transports and the editor code call.
  *
  * Wire protocol (see the server class for authority):
- * - receive `snapshot` → bootstrap the local replica from the genesis doc;
- * - receive `intent`   → append the server's authoritative (transformed)
- *   form to the replica's log copy, replanning pending work over it;
- * - receive `parked`   → record an escalated intent for the review lane;
- * - receive `voided`   → informational marker (the ack path settles ours);
- * - send `intent` rows authored locally, optimistically applied;
- * - `dispositions` in the poll response are the ack, delivered AFTER the
- *   same response's rows (the transport guarantees this ordering): rows
- *   already settle what they supersede — an accepted intent's
- *   authoritative form, an escalation's proposal — so the ack covers the
- *   remainder and the document never regresses mid-response.
- *
- * Sessions surface documents/dispositions/proposals through callbacks; the
- * entity bridge (Phase 2c) subscribes to them. Until then the extended
- * surface doubles as the dev/test API.
+ * - receive `snapshot`: start the replica from a whole copy of the document;
+ * - receive `intent`: an accepted edit, in the form the server stored;
+ * - receive `parked`: an edit set aside for review;
+ * - receive `voided`: a marker for an edit that was thrown away;
+ * - send `intent` rows for local edits, which are applied here at once.
+ *   They go out one group at a time: the next group waits for the answer
+ *   to the one before (see src/replica/replica.ts);
+ * - `dispositions` in the response are the answers, delivered AFTER the
+ *   same response's rows (the transport guarantees this order), so the
+ *   document never goes backwards inside one response.
  */
 
 /**
  * Slug of the intent-log engine. Must match WP_Intent_Log_Engine::SLUG on the
- * PHP side. Defined here (rather than in engines.ts, which re-exports it) so
- * the codec can stamp its own identity without an import cycle.
+ * PHP side.
  */
 export const INTENT_LOG_ENGINE_SLUG = 'intent-log';
 
@@ -66,60 +54,14 @@ export const INTENT_LOG_ENGINE_SLUG = 'intent-log';
  * Protocol version of the intent-log engine. Must match
  * WP_Intent_Log_Engine::PROTOCOL_VERSION on the PHP side.
  */
-export const INTENT_LOG_ENGINE_PROTOCOL = 2;
+export const INTENT_LOG_ENGINE_PROTOCOL = 4;
 
-/**
- * Wire kinds, matching WP_Intent_Log_Engine::UPDATE_TYPE_*.
- */
-export const INTENT_LOG_UPDATE_TYPES = {
-	INTENT: 'intent',
-	PARKED: 'parked',
-	RESOLVED: 'resolved',
-	SNAPSHOT: 'snapshot',
-	VOIDED: 'voided',
-	// Client-sent only, never stored: cancels still-queued intents
-	// (the pre-settle undo lane).
-	CANCEL: 'cancel',
-} as const;
-
-/**
- * An escalated intent parked in the proposal lane, as received. The engine
- * enriches rows with the settlement seq, a server timestamp, and a short
- * excerpt of the target field at escalation time (context for review).
- */
-export interface IntentLogProposal {
-	intent: IntentEnvelope;
-	actorId: string;
-	reason: string;
-	/** Log index of the entry that settled it (planner escalations). */
-	atSeq?: number;
-	at?: number;
-	time?: number;
-	context?: { excerpt?: string };
-}
-
-/** A proposal's terminal state, as received. */
-export interface IntentLogResolution {
-	proposalId: string;
-	resolution: 'restored' | 'dismissed';
-	resolvedBy?: string;
-	time?: number;
-}
-
-/**
- * A settled outcome surfaced to disposition listeners, joined with the
- * planner's local prediction when one existed.
- */
-export interface SettledDisposition extends EngineDisposition {
-	predicted?: IntentDisposition | null;
-}
-
-/** The local effect lost when a caught-up replica receives stale-base acks. */
-interface StaleBaseRecovery {
-	base: EngineDocument;
-	target: EngineDocument;
-	seq: number;
-}
+export { INTENT_LOG_UPDATE_TYPES };
+export type {
+	IntentLogProposal,
+	IntentLogResolution,
+	SettledDisposition,
+} from '../replica/replica';
 
 export interface IntentLogSessionOptions {
 	/** WordPress user id (the authenticated half of the actor id). */
@@ -135,7 +77,7 @@ export interface IntentLogSessionOptions {
 	 * collaborator UI works; when omitted, awareness passes through plain
 	 * objects (tests, headless use).
 	 */
-	awareness?: import('y-protocols/awareness').Awareness;
+	awareness?: PresenceObject;
 }
 
 /** Origin tag for awareness removals applied by this session. */
@@ -149,18 +91,18 @@ export interface IntentLogSession extends EngineSessionCodec {
 	/** The server-verifiable actor id this session authors as. */
 	actorId: string;
 
-	/**
-	 * Transport capability: flush queued updates even with no collaborator
-	 * present. Intent ingest is idempotent by intentId and rows are tiny,
-	 * so sending while solo is safe — and it shrinks the window in which a
-	 * terminal transport error can destroy unsent local work from the whole
-	 * solo session down to one poll interval.
-	 */
+	/** Takes one received row. The same as `receiveUpdates` with one row. */
+	receiveUpdate: ( update: EngineUpdate ) => void;
+
+	/** Where the room's replica stands (see src/replica/replica.ts). */
+	getState: () => ReplicaState;
 
 	/**
-	 * Authors one intent against the optimistic document, applies it
-	 * locally, and queues it for the transport. Throws before the snapshot
-	 * arrives (there is no document to author against).
+	 * Queues one edit made on the document the person sees (see
+	 * `getDocument`), applies it there, and hands it to the transport.
+	 * For code other than the editor: the editor shows the edit only
+	 * after the next write to it. Throws before the snapshot arrives
+	 * (there is no document to make the edit on).
 	 */
 	author: (
 		type: string,
@@ -169,35 +111,74 @@ export interface IntentLogSession extends EngineSessionCodec {
 	) => IntentEnvelope;
 
 	/**
-	 * Authors a batch of intents that were all derived against ONE document
-	 * state — by default the OBSERVED state (see setObservedSeq), not the
-	 * optimistic head. Every intent is stamped with that state's seq, so the
-	 * planner (here and on the server) rebases it over everything that
-	 * landed since; the optimistic document is recomputed once, from the
-	 * plan, rather than by applying stale coordinates to the head.
+	 * Like `author`, for several edits, each made on top of the one
+	 * before. `shown` says the editor shows their content already (work
+	 * that is sent again).
 	 */
-	authorBatch: (
-		intents: Array< { type: string; payload: Record< string, unknown > } >,
-		options?: { txnId?: string; baseSeq?: number; observe?: boolean }
+	authorHead: (
+		intents: AuthoredEdit[],
+		options?: { txnId?: string; shown?: boolean }
 	) => IntentEnvelope[];
 
 	/**
-	 * Records the engine log position the consumer's own view (the editor
-	 * tree) is expressed against — the seq authorBatch stamps and the floor
-	 * below which the replica may not trim its log copy.
+	 * Queues edits that come from the editor. They were made on the
+	 * document the editor shows, which can be behind the one the person
+	 * should see (see `setShownSeq`). Each edit is adjusted around the
+	 * rows the editor has not shown before it joins the list.
+	 *
+	 * An edit that clashes with one of those rows is set aside by this
+	 * tab: it is in the result, and `getPredictedSetAside` lists it. An
+	 * edit that came to nothing (it removed text someone else removed
+	 * already) is left out of the result, and the disposition listeners
+	 * are told.
+	 */
+	authorFromEditor: (
+		intents: AuthoredEdit[],
+		options?: { txnId?: string }
+	) => IntentEnvelope[];
+
+	/**
+	 * Queues edits worked out on the stored document at an older
+	 * position: the reverse of an accepted edit, for undo. Each is moved
+	 * past everything stored since, and past this tab's unanswered edits.
+	 * `seq` is clamped into the history the replica still holds.
+	 */
+	authorAt: (
+		intents: AuthoredEdit[],
+		options: { seq: number; txnId?: string }
+	) => IntentEnvelope[];
+
+	/**
+	 * Runs a function that queues several edits, and tells the transport
+	 * about them once, afterwards. For edits that belong together (one
+	 * `txnId`) and are queued by more than one call.
+	 */
+	together: ( work: () => void ) => void;
+
+	/**
+	 * Records the engine log position of the document the editor shows.
+	 * The editor's next edit is made on that document, so the replica
+	 * keeps the rows since then: the edit is adjusted around them.
 	 *
 	 * The value is clamped into [firstSeq, cursor] and advanced over any
 	 * contiguous run of entries this session authored itself: those are
-	 * already part of the consumer's view (it is where they came from), and
-	 * the one-sided transform skips same-actor priors anyway.
+	 * already part of what the editor shows (it is where they came from).
 	 */
-	setObservedSeq: ( seq: number ) => void;
+	setShownSeq: ( seq: number ) => void;
+
+	/**
+	 * What the editor has not shown yet, in order, each as it applies on
+	 * top of what the editor shows: other people's rows, and this tab's
+	 * own edits that did not come from the editor. The editor's caret is
+	 * moved through them when they are shown.
+	 */
+	getUnshown: () => IntentEnvelope[];
 
 	/**
 	 * Pins the replica's log retention at (or below) a seq the undo stack
-	 * may still derive inverses from, independent of the observed seq.
+	 * may still derive inverses from, independent of the shown seq.
 	 * `null` releases the pin. The effective retention floor is the MINIMUM
-	 * of the observed seq and this pin.
+	 * of the shown seq and this pin.
 	 */
 	setUndoRetainSeq: ( seq: number | null ) => void;
 
@@ -233,9 +214,6 @@ export interface IntentLogSession extends EngineSessionCodec {
 		) => void
 	) => void;
 
-	/** The engine log position captures are currently authored against. */
-	getObservedSeq: () => number;
-
 	/** The optimistic document (acked + pending), or null pre-snapshot. */
 	getDocument: () => EngineDocument | null;
 
@@ -268,6 +246,15 @@ export interface IntentLogSession extends EngineSessionCodec {
 	getPendingCount: () => number;
 
 	/**
+	 * The authored intents the server has not answered and that this tab
+	 * expects it to set aside for review. The tab works this out itself
+	 * as soon as it receives the edit they clash with, and takes them out
+	 * of its document then. The server's answer, which opens the review
+	 * record, comes later.
+	 */
+	getPredictedSetAside: () => IntentEnvelope[];
+
+	/**
 	 * Cancels a set of authored intents that are ALL still unacked —
 	 * all-or-nothing (canceling half a unit would strand half an edit).
 	 * The intents leave the outbox, the optimistic document replans (the
@@ -287,10 +274,8 @@ export interface IntentLogSession extends EngineSessionCodec {
 	getSeq: () => number;
 
 	/**
-	 * Whether a horizon-reset snapshot is deferred behind un-settled
-	 * local work (see deferredResetBuffer in the factory). The manager's
-	 * stale-void recovery skips re-capturing while true: the reset's own
-	 * recapture will re-derive everything at the new frame.
+	 * Whether a newer whole copy of the document waits for the answers to
+	 * edits that were sent (the `reset-waiting` state).
 	 */
 	hasDeferredReset: () => boolean;
 
@@ -323,8 +308,13 @@ export interface IntentLogSession extends EngineSessionCodec {
 	/**
 	 * Recovers stale-base edits using the retained log's merged document.
 	 * Both documents include remote edits and still-pending local work.
-	 * Runs after settlement, before a change can push the reverted document.
-	 * A deferred horizon reset uses its separate reset recovery instead.
+	 * The listener authors the difference between them at `seq`.
+	 *
+	 * Usually this runs after settlement, before a change can push the
+	 * reverted document. When a horizon reset is waiting (see onReset),
+	 * it runs after the reset has been applied: the two documents are
+	 * then older than the checkpoint, and the difference is authored
+	 * against the checkpoint.
 	 */
 	onStaleBaseRecovery: (
 		listener: ( recovery: StaleBaseRecovery ) => void
@@ -336,19 +326,28 @@ export interface IntentLogSession extends EngineSessionCodec {
 	/**
 	 * Subscribes to horizon resets: the server compacted history this
 	 * replica never observed and re-bootstrapped it from a checkpoint.
-	 * Pending unacked intents are dropped (their offsets reference trimmed
-	 * history); the bridge re-derives them from the editor tree on the next
-	 * capture.
+	 * Also fires when the server restarted the room (see onRoomRestart).
+	 *
+	 * A horizon reset is applied only when no edit that was sent is without
+	 * an answer. One that arrives earlier waits, for a limited time (see
+	 * RESET_WAIT_LIMIT_MS). The session's document is then the checkpoint. The listener must bring the editor to it
+	 * before the editor's next edit is authored: the rows between the old
+	 * shown seq and the checkpoint are gone, so an edit made against the
+	 * old view cannot be rebased over them.
+	 *
+	 * An edit made before the reset is not in the checkpoint, unless the
+	 * server answered that it stored it. What such edits had changed is
+	 * handed to the onStaleBaseRecovery listeners right after the reset.
 	 */
 	onReset: ( listener: () => void ) => void;
 
 	/**
-	 * Transport teardown hook: the transport calls this when it discards
-	 * unsent updates at room unregistration (a terminal error dropped the
-	 * room). The updates will never reach the server; listeners registered
-	 * via onDiscard surface the loss to the user.
+	 * Called by a transport that gives the room up for good while updates
+	 * are still unsent (the person lost the right to edit, or a limit was
+	 * reached). The updates will never reach the server. The listeners
+	 * registered with onDiscard tell the person.
 	 */
-	onUpdatesDiscarded: ( updates: EngineUpdate[] ) => void;
+	onUpdatesDiscarded: () => void;
 
 	/** Subscribes to unsent-update discards (see onUpdatesDiscarded). */
 	onDiscard: ( listener: ( updates: EngineUpdate[] ) => void ) => void;
@@ -356,11 +355,11 @@ export interface IntentLogSession extends EngineSessionCodec {
 	/**
 	 * Transport hook: the server restarted the room (its generation
 	 * changed), so every row this replica holds is gone. The replica is
-	 * dropped and the reset listeners fire exactly as for a horizon reset;
-	 * the fresh genesis that follows re-bootstraps it and the manager
-	 * recaptures the editor's own tree against it. Always re-bootstraps:
-	 * the editor tree is the durable local state, and capture re-derives
-	 * unsaved work from it against any baseline.
+	 * dropped and the reset listeners fire, with `isInitialized()` false
+	 * until the fresh genesis that follows re-bootstraps it. Always
+	 * re-bootstraps: what the editor shows is the durable local state, and
+	 * the listener sends the work in it that the new room lacks (see
+	 * src/editor/provider.ts).
 	 */
 	onRoomRestart: () => 'rebootstrap';
 }
@@ -378,7 +377,7 @@ export function randomClientId(): number {
 }
 
 /**
- * Creates an intent-log session codec.
+ * Creates an intent-log session.
  *
  * @param options Session options.
  * @return The session.
@@ -389,40 +388,10 @@ export function createIntentLogSession(
 	const clientId = options.clientId ?? randomClientId();
 	const actorId = `u${ options.userId }c${ clientId }`;
 
-	let replica: ReturnType< typeof createClient > | null = null;
-	let bootstrapSeq: number | null = null;
-	/*
-	 * The log position the consumer's view is expressed against (see
-	 * setObservedSeq). It equals the cursor whenever the consumer is caught
-	 * up; it lags while updates have reached this replica but not the view
-	 * that authors against it.
-	 */
-	let observedSeq = 0;
-	/*
-	 * Log rows this replica has absorbed, by intentId. The replica's log is
-	 * positional — clientReceive() appends every entry at the cursor — so a
-	 * transport that redelivers a row (e.g. overlapping delivery windows)
-	 * would have it counted as a NEW log entry, pushing the local head past
-	 * the server's and voiding every later local intent as invalid-payload.
-	 * IntentIds are unique per log entry (the server settles duplicates),
-	 * so they identify rows exactly.
-	 */
-	let appliedIntentIds = new Set< string >();
-	let localUpdateListener: EngineLocalUpdateListener | null = null;
+	let workWaitingListener: ( ( dataSize: number ) => void ) | null = null;
 	let localAwareness: LocalAwarenessState = {};
 	let peers: AwarenessState = {};
-	const proposals: IntentLogProposal[] = [];
-	// Conflicts found while recovering stale edits exist only in this tab.
-	// The server discarded their priors, so it cannot create these proposals.
-	const localProposalIds = new Set< string >();
-	const resolvedIds = new Set< string >();
 	const proposalsChangeListeners = new Set< () => void >();
-	const notifyProposalsChange = () => {
-		// An opened or closed proposal moves the retention floor (see
-		// applyRetention).
-		applyRetention();
-		proposalsChangeListeners.forEach( ( listener ) => listener() );
-	};
 	const changeListeners = new Set< () => void >();
 	const dispositionListeners = new Set<
 		( settled: SettledDisposition ) => void
@@ -438,184 +407,24 @@ export function createIntentLogSession(
 	const acceptedRowListeners = new Set<
 		( rows: Array< { seq: number; entry: IntentEnvelope } > ) => void
 	>();
-	/*
-	 * The undo stack's retention pin (see setUndoRetainSeq). Kept separate
-	 * from observedSeq so the two consumers — the capture lane's observed
-	 * frame and the undo stack's oldest invertible row — cannot starve each
-	 * other's retention.
-	 */
-	let undoRetainSeq: number | null = null;
 
-	const notifyChange = () => {
-		changeListeners.forEach( ( listener ) => listener() );
-	};
-
-	/**
-	 * Clamps an observed seq into the replica's authorable range and skips
-	 * the contiguous run of own entries above it (see setObservedSeq).
-	 *
-	 * @param seq Candidate observed seq.
-	 * @return The seq to record.
-	 */
-	const resolveObservedSeq = ( seq: number ): number => {
-		if ( ! replica ) {
-			return seq;
-		}
-		let resolved = Math.min(
-			Math.max( seq, replica.firstSeq ),
-			replica.cursor
-		);
-		while (
-			resolved < replica.cursor &&
-			replica.log[ resolved - replica.firstSeq ]?.actorId === actorId
-		) {
-			resolved++;
-		}
-		return resolved;
-	};
-
-	/**
-	 * The settling seq of one of this actor's own planner escalations, or
-	 * null when the proposal is not one (a security hold is not a frame
-	 * phantom) or carries no seq. Rows written before the seq was recorded
-	 * fall back to the head at parking, the conservative choice.
-	 *
-	 * @param proposal A parked proposal.
-	 * @return The settling seq, or null.
-	 */
-	const ownParkedAtSeq = ( proposal: IntentLogProposal ): number | null => {
-		if (
-			proposal.actorId !== actorId ||
-			! ESCALATION_REASONS.has( proposal.reason )
-		) {
-			return null;
-		}
-		if ( 'number' === typeof proposal.atSeq ) {
-			return proposal.atSeq;
-		}
-		return 'number' === typeof proposal.at ? proposal.at - 1 : null;
-	};
-
-	/**
-	 * This actor's set-aside intents with their settling seqs, the frame
-	 * seed a fresh replica's replans start from (see client.js `parked`).
-	 *
-	 * @return The parks.
-	 */
-	const ownParked = (): Array< { intent: IntentEnvelope; atSeq: number } > =>
-		proposals.flatMap( ( proposal ) => {
-			const atSeq = ownParkedAtSeq( proposal );
-			return null === atSeq ? [] : [ { intent: proposal.intent, atSeq } ];
-		} );
-
-	/**
-	 * Recomputes the replica's retention floor: the log must stay sliceable
-	 * from the observed frame (the next capture authors at it), the undo
-	 * pin (inverse derivation reads documents at retained seqs), AND the
-	 * base of every open proposal (conflict review rebuilds what the
-	 * author started from. A parked intent is no longer pending, so the
-	 * outbox floor alone would let its base be trimmed away). A proposal
-	 * whose base is already below the replica's first seq (parked before
-	 * this session joined) cannot pull the floor back. Its record has no
-	 * base side.
-	 */
-	const applyRetention = (): void => {
-		if ( ! replica ) {
-			return;
-		}
-		let floor =
-			null === undoRetainSeq
-				? observedSeq
-				: Math.min( observedSeq, undoRetainSeq );
-		for ( const proposal of proposals ) {
-			if ( resolvedIds.has( proposal.intent.intentId ) ) {
-				continue;
-			}
-			const baseSeq = Number( proposal.intent.baseSeq );
-			if ( Number.isFinite( baseSeq ) && baseSeq >= replica.firstSeq ) {
-				floor = Math.min( floor, baseSeq );
-			}
-		}
-		replica.retainFrom = floor;
-	};
-
-	/**
-	 * Records the observed seq and keeps the replica's log sliceable from
-	 * there (the next capture authors at it, and the planner needs the
-	 * slice (observedSeq, head] to rebase).
-	 *
-	 * @param seq Candidate observed seq.
-	 * @return The recorded seq.
-	 */
-	const applyObservedSeq = ( seq: number ): number => {
-		observedSeq = resolveObservedSeq( seq );
-		applyRetention();
-		return observedSeq;
-	};
-
-	/**
-	 * Emits one authored intent to the transport.
-	 *
-	 * @param intent Intent envelope.
-	 */
-	const emitIntent = ( intent: IntentEnvelope ): void => {
-		const data = JSON.stringify( intent );
-		if ( localUpdateListener ) {
-			localUpdateListener(
-				{ data, type: INTENT_LOG_UPDATE_TYPES.INTENT },
-				new TextEncoder().encode( data ).length
-			);
-		}
-	};
-
-	/**
-	 * Removes a settled intent from the pending outbox. The replica's
-	 * predictions rebuild on the next replan; removal just stops the intent
-	 * from being replanned as pending.
-	 *
-	 * @param intentId Intent id to settle.
-	 * @return Whether the intent was pending.
-	 */
-	const settlePending = ( intentId: string ): boolean => {
-		if ( ! replica ) {
-			return false;
-		}
-		const before = replica.outbox.length;
-		replica.outbox = replica.outbox.filter(
-			( intent ) => intent.intentId !== intentId
-		);
-		return replica.outbox.length !== before;
-	};
-
-	/*
-	 * A horizon-reset snapshot that arrives while LOCAL WORK is still
-	 * un-settled (outbox non-empty: authored intents, sent or not) is
-	 * DEFERRED, along with every row behind it, until the outbox drains.
-	 * Applying the reset mid-burst mixes authoring frames inside one
-	 * transport batch: the pre-reset intents void as stale while the
-	 * SAME burst's later keystrokes land at the new frame with offsets
-	 * that assumed the voided prefix — a torn, spliced document on the
-	 * server (A2/A12's e2e finding). Deferring means every intent the
-	 * server sees stays in ONE coherent frame; once the burst settles
-	 * (all dispositions in), the reset applies and the manager's
-	 * onReset recapture re-derives the whole local delta cleanly.
-	 */
-	let deferredResetBuffer: EngineUpdate[] | null = null;
-
-	const maybeReleaseDeferredReset = (): void => {
-		if (
-			null === deferredResetBuffer ||
-			! replica ||
-			replica.outbox.length > 0
-		) {
-			return;
-		}
-		const buffered = deferredResetBuffer;
-		deferredResetBuffer = null;
-		for ( const update of buffered ) {
-			session.receiveUpdate( update );
-		}
-	};
+	const replica = createReplica( actorId, {
+		change: () => changeListeners.forEach( ( listener ) => listener() ),
+		workWaiting: ( dataSize ) => workWaitingListener?.( dataSize ),
+		acceptedRows: ( rows ) =>
+			acceptedRowListeners.forEach( ( listener ) => listener( rows ) ),
+		settled: ( settled ) =>
+			dispositionListeners.forEach( ( listener ) => listener( settled ) ),
+		proposal: ( proposal ) =>
+			proposalListeners.forEach( ( listener ) => listener( proposal ) ),
+		proposalsChange: () =>
+			proposalsChangeListeners.forEach( ( listener ) => listener() ),
+		reset: () => resetListeners.forEach( ( listener ) => listener() ),
+		recovery: ( recovery ) =>
+			staleBaseRecoveryListeners.forEach( ( listener ) =>
+				listener( recovery )
+			),
+	} );
 
 	const session: IntentLogSession = {
 		actorId,
@@ -623,288 +432,49 @@ export function createIntentLogSession(
 		engineSlug: INTENT_LOG_ENGINE_SLUG,
 		engineProtocol: INTENT_LOG_ENGINE_PROTOCOL,
 
-		// ---- EngineSessionCodec (transport-facing) ----
+		// ---- What a transport calls ----
 
-		getInitialUpdates: () => {
-			// Nothing to announce: the server pushes the snapshot row.
-			return [];
+		receiveUpdate: ( update ) => {
+			replica.receive( [ update ] );
 		},
 
-		receiveUpdate: ( update: EngineUpdate ): void => {
-			// Everything behind a deferred reset stays ordered behind it.
-			if ( null !== deferredResetBuffer ) {
-				deferredResetBuffer.push( update );
-				return;
-			}
-			const decoded = JSON.parse( update.data );
-			switch ( update.type ) {
-				case INTENT_LOG_UPDATE_TYPES.SNAPSHOT: {
-					const snapshotSeq = ( decoded.seq as number ) ?? 0;
-					if ( ! replica ) {
-						// First snapshot wins; genesis carries seq 0 and a
-						// compaction checkpoint carries its engine seq.
-						bootstrapSeq = snapshotSeq;
-						replica = createClient(
-							actorId,
-							decoded.doc as EngineDocument,
-							snapshotSeq
-						);
-						replica.parked = ownParked();
-						observedSeq = snapshotSeq;
-						notifyChange();
-						return;
-					}
-					if (
-						snapshotSeq > replica.cursor &&
-						replica.outbox.length > 0
-					) {
-						// Local work is still un-settled: defer (see
-						// deferredResetBuffer above).
-						deferredResetBuffer = [ update ];
-						return;
-					}
-					if ( snapshotSeq > replica.cursor ) {
-						/*
-						 * Horizon reset: the server trimmed history between
-						 * our cursor and this checkpoint — one-sided
-						 * transforms over the gap are impossible, so the
-						 * replica re-bootstraps. Pending intents are
-						 * dropped; the manager re-captures the editor tree
-						 * against the reset document, re-deriving any
-						 * unacked local work.
-						 */
-						bootstrapSeq = snapshotSeq;
-						replica = createClient(
-							actorId,
-							decoded.doc as EngineDocument,
-							snapshotSeq
-						);
-						replica.parked = ownParked();
-						observedSeq = snapshotSeq;
-						// New epoch: rows after the checkpoint are new to
-						// this replica even if their ids were seen before.
-						appliedIntentIds = new Set();
-						resetListeners.forEach( ( listener ) => listener() );
-						notifyChange();
-					}
-					// Stale/duplicate snapshots (seq <= cursor) are ignored
-					// (mirrors the server's first-snapshot-wins genesis).
-					return;
-				}
-				case INTENT_LOG_UPDATE_TYPES.INTENT: {
-					if ( ! replica ) {
-						throw new Error(
-							'Received an intent before the room snapshot.'
-						);
-					}
-					const intent = decoded as IntentEnvelope;
-					// Redelivered row (see appliedIntentIds): already
-					// absorbed at its true log position; skip.
-					if ( appliedIntentIds.has( intent.intentId ) ) {
-						return;
-					}
-					/*
-					 * Normally our own accepted intents were settled by the
-					 * dispositions ack in the same response. If that ack was
-					 * lost (reconnect), settle here so the pending original
-					 * and its authoritative form never coexist.
-					 */
-					settlePending( intent.intentId );
-					const landingSeq = replica.cursor;
-					clientReceive( replica, [ intent ], replica.cursor );
-					appliedIntentIds.add( intent.intentId );
-					acceptedRowListeners.forEach( ( listener ) =>
-						listener( [ { seq: landingSeq, entry: intent } ] )
-					);
-					notifyChange();
-					return;
-				}
-				case INTENT_LOG_UPDATE_TYPES.PARKED: {
-					const proposal = decoded as IntentLogProposal;
-					// Same redelivery guard as intents: a duplicate row
-					// would double-list the proposal for review.
-					if (
-						proposals.some(
-							( existing ) =>
-								existing.intent.intentId ===
-								proposal.intent.intentId
-						)
-					) {
-						return;
-					}
-					/*
-					 * An escalated intent leaves the outbox here WITHOUT
-					 * passing through clientReceive, so the optimistic
-					 * document must be replanned explicitly: the last
-					 * replan ran while this intent was still pending, and
-					 * its predicted-applied effect would otherwise sit on
-					 * the canvas until the next accepted row, which may
-					 * never come (the fuzzer's one-keystroke divergence).
-					 * One of our own escalations also seeds every later
-					 * replan: a pending intent that still counts the
-					 * set-aside text (same old baseSeq) is predicted as the
-					 * dependent the server will make of it, so the
-					 * optimistic document never shows it misplaced.
-					 */
-					const atSeq = ownParkedAtSeq( proposal );
-					if ( replica && null !== atSeq ) {
-						replica.parked.push( {
-							intent: proposal.intent,
-							atSeq,
-						} );
-					}
-					if (
-						( settlePending( proposal.intent.intentId ) ||
-							null !== atSeq ) &&
-						replica
-					) {
-						replanClient( replica );
-					}
-					proposals.push( proposal );
-					proposalListeners.forEach( ( listener ) =>
-						listener( proposal )
-					);
-					notifyProposalsChange();
-					notifyChange();
-					return;
-				}
-				case INTENT_LOG_UPDATE_TYPES.RESOLVED: {
-					const resolution = decoded as IntentLogResolution;
-					if ( ! resolvedIds.has( resolution.proposalId ) ) {
-						resolvedIds.add( resolution.proposalId );
-						notifyProposalsChange();
-					}
-					return;
-				}
-				case INTENT_LOG_UPDATE_TYPES.VOIDED: {
-					// Another client's voided marker (ours settle through
-					// the ack); relevant only on ack loss. Same replan
-					// contract as the proposal path: a settle that
-					// bypasses clientReceive must not leave a stale
-					// optimistic effect behind.
-					if ( settlePending( decoded.intentId ) && replica ) {
-						replanClient( replica );
-						notifyChange();
-					}
-					return;
-				}
-				default:
-					throw new Error(
-						`Unknown intent-log update type: ${ update.type }`
-					);
-			}
+		receiveUpdates: ( updates ) => {
+			replica.receive( updates );
 		},
 
-		receiveDispositions: ( dispositions: EngineDisposition[] ) => {
-			let recoveryTarget: EngineDocument | null = null;
-			const recoveryProposals: IntentLogProposal[] = [];
-			if ( replica && ! deferredResetBuffer ) {
-				const staleIds = new Set(
-					dispositions
-						.filter(
-							( entry ) =>
-								entry.status === 'voided' &&
-								entry.reason === 'stale-base'
-						)
-						.map( ( entry ) => entry.intentId )
-				);
-				if (
-					replica.outbox.some( ( entry ) =>
-						staleIds.has( entry.intentId )
-					)
-				) {
-					// The server no longer has these priors, but a caught-up
-					// replica does. Recover their merged effect, never a diff
-					// from an editor tree that may lack other authors' edits.
-					// Exclude other settled outcomes: a rejected conflict in
-					// this same response must not be silently retried.
-					const settledIds = new Set(
-						dispositions.map( ( entry ) => entry.intentId )
-					);
-					const pending = replica.outbox.filter(
-						( entry ) =>
-							! settledIds.has( entry.intentId ) ||
-							staleIds.has( entry.intentId )
-					);
-					const plan = planBatch(
-						groupUnits( pending ),
-						replica.log,
-						( seq ) => serverDocAt( replica!, seq ),
-						replica.firstSeq
-					);
-					recoveryTarget = plan.headDoc;
-					for ( const row of plan.rows ) {
-						if (
-							row.proposal &&
-							staleIds.has( row.intent.intentId )
-						) {
-							recoveryProposals.push( row.proposal );
-						}
-					}
-				}
-			}
-			let settled = false;
-			for ( const disposition of dispositions ) {
-				/*
-				 * Best-effort: the row-processing that precedes this ack
-				 * usually settled the intent already (predicted is then
-				 * null). Prediction parity as an INVARIANT only holds for
-				 * caught-up clients and is asserted by the engine's
-				 * simulator, not here — a client that authored while behind
-				 * the log can mispredict legitimately.
-				 */
-				const predicted = replica
-					? predictedDisposition( replica, disposition.intentId )
-					: null;
-				settled = settlePending( disposition.intentId ) || settled;
-				dispositionListeners.forEach( ( listener ) =>
-					listener( { ...disposition, predicted } )
-				);
-			}
-			/*
-			 * Any intent settled HERE (escalated/voided without a proposal
-			 * row, or an ack that outran its accepted row) left the outbox
-			 * without a clientReceive replan — recompute the optimistic
-			 * document so a mispredicted effect cannot linger on the canvas.
-			 */
-			if ( settled && replica ) {
-				replanClient( replica );
-			}
-			if ( recoveryTarget && replica ) {
-				const recovery = {
-					base: replica.doc,
-					target: recoveryTarget,
-					seq: replica.cursor,
-				};
-				staleBaseRecoveryListeners.forEach( ( listener ) =>
-					listener( recovery )
-				);
-			}
-			// A stale-base ack did not run the server planner. Keep local
-			// conflicts available for review instead of losing their content
-			// when only the clean part of the recovery is re-authored.
-			for ( const proposal of recoveryProposals ) {
-				localProposalIds.add( proposal.intent.intentId );
-				proposals.push( proposal );
-				proposalListeners.forEach( ( listener ) =>
-					listener( proposal )
-				);
-			}
-			if ( recoveryProposals.length ) {
-				notifyProposalsChange();
-			}
-			notifyChange();
-			// A drained outbox releases any deferred horizon reset.
-			maybeReleaseDeferredReset();
+		receiveDispositions: ( answers ) => {
+			replica.receiveAnswers( answers );
 		},
 
-		getLocalAwareness: () =>
-			options.awareness
-				? options.awareness.getLocalState() ?? {}
-				: localAwareness,
+		receiveHeadSeq: ( seq ) => {
+			replica.receiveHeadSeq( seq );
+		},
 
-		applyRemoteAwareness: ( state: AwarenessState ) => {
+		takeRestartRequest: () => replica.takeRestartRequest(),
+
+		takeUpdatesToSend: ( limit ) => replica.takeToSend( limit ),
+
+		hasUpdatesToSend: () => replica.hasWorkToSend(),
+
+		connectionLost: () => {
+			replica.connectionLost();
+		},
+
+		onWorkWaiting: ( listener ) => {
+			workWaitingListener = listener;
+		},
+
+		getLocalAwareness: () => {
+			if ( options.awareness ) {
+				return options.awareness.getLocalState() ?? {};
+			}
+
+			return localAwareness;
+		},
+
+		applyRemoteAwareness: ( state ) => {
 			peers = state;
+
 			if ( options.awareness ) {
 				applyServerAwarenessStates(
 					state,
@@ -914,15 +484,9 @@ export function createIntentLogSession(
 			}
 		},
 
-		// No client-side compaction: snapshotting is a server concern for
-		// this engine, so the codec omits the optional compaction members.
-
-		onLocalUpdate: ( listener: EngineLocalUpdateListener ) => {
-			localUpdateListener = listener;
-		},
-
 		destroy: () => {
-			localUpdateListener = null;
+			replica.destroy();
+			workWaitingListener = null;
 			changeListeners.clear();
 			dispositionListeners.clear();
 			proposalListeners.clear();
@@ -932,194 +496,102 @@ export function createIntentLogSession(
 			acceptedRowListeners.clear();
 		},
 
-		onUpdatesDiscarded: ( updates ) => {
+		onUpdatesDiscarded: () => {
+			const updates = replica.getUnansweredUpdates();
+
 			discardListeners.forEach( ( listener ) => listener( updates ) );
 		},
 
 		onRoomRestart: () => {
-			replica = null;
-			bootstrapSeq = null;
-			observedSeq = 0;
-			appliedIntentIds = new Set();
-			deferredResetBuffer = null;
-			resetListeners.forEach( ( listener ) => listener() );
-			notifyChange();
+			replica.restart();
+
 			return 'rebootstrap';
 		},
 
-		// ---- Bridge/dev surface ----
+		// ---- What the editor code calls ----
 
-		author: ( type, payload, authorOptions = {} ) => {
-			if ( ! replica ) {
-				throw new Error(
-					'Cannot author intents before the room snapshot arrives.'
-				);
-			}
-			const intent = createIntent( type, payload, {
-				actorId,
-				baseSeq: replica.cursor,
-				txnId: authorOptions.txnId,
-			} );
-			authorIntent( replica, intent );
-			emitIntent( intent );
-			notifyChange();
-			return intent;
+		author: ( type, payload, authorOptions = {} ) =>
+			replica.author( type, payload, authorOptions ),
+
+		authorHead: ( intents, authorOptions ) =>
+			replica.authorHead( intents, authorOptions ),
+
+		authorFromEditor: ( intents, authorOptions ) =>
+			replica.authorShown( intents, authorOptions ),
+
+		authorAt: ( intents, authorOptions ) =>
+			replica.authorAt( intents, authorOptions ),
+
+		together: ( work ) => {
+			replica.together( work );
 		},
 
-		authorBatch: ( intents, batchOptions = {} ) => {
-			if ( ! replica ) {
-				throw new Error(
-					'Cannot author intents before the room snapshot arrives.'
-				);
-			}
-			/*
-			 * `observe: false` authors at an explicit frame WITHOUT moving
-			 * the observed seq — the undo lane's contract: an inverse batch
-			 * is authored at the frame right after the unit it inverts,
-			 * while the editor's own observed frame stays wherever the
-			 * capture lane left it.
-			 */
-			const baseSeq =
-				false === batchOptions.observe
-					? Math.min(
-							Math.max(
-								batchOptions.baseSeq ?? replica.cursor,
-								replica.firstSeq
-							),
-							replica.cursor
-					  )
-					: applyObservedSeq( batchOptions.baseSeq ?? observedSeq );
-			const authored = intents.map( ( entry ) => {
-				const intent = createIntent( entry.type, entry.payload, {
-					actorId,
-					baseSeq,
-					txnId: batchOptions.txnId,
-				} );
-				authorIntent( replica!, intent );
-				emitIntent( intent );
-				return intent;
-			} );
-			if ( 0 === authored.length ) {
-				return authored;
-			}
-			if ( baseSeq < replica.cursor ) {
-				/*
-				 * The payloads are expressed in the observed frame, not the
-				 * head's: only a replan (the planner the server also runs)
-				 * turns them into the correct optimistic document — rebased
-				 * over everything that landed since baseSeq, with the
-				 * dispositions the server will report predicted.
-				 */
-				replanClient( replica );
-			}
-			notifyChange();
-			return authored;
+		setShownSeq: ( seq ) => {
+			replica.setShownSeq( seq );
 		},
 
-		setObservedSeq: ( seq ) => {
-			applyObservedSeq( seq );
-		},
+		getUnshown: () =>
+			( replica.getClient()?.unshown ?? [] ).flatMap( ( entry ) => {
+				if ( entry.intent ) {
+					return [ entry.intent ];
+				}
 
-		getObservedSeq: () => observedSeq,
+				return [];
+			} ),
 
 		setUndoRetainSeq: ( seq ) => {
-			undoRetainSeq = seq;
-			applyRetention();
+			replica.setUndoRetainSeq( seq );
 		},
 
 		getDocumentAt: ( seq ) => {
-			if ( ! replica || seq < replica.firstSeq || seq > replica.cursor ) {
+			const client = replica.getClient();
+
+			if ( ! client || seq < client.firstSeq || seq > client.cursor ) {
 				return null;
 			}
-			// serverDocAt reads only { firstSeq, log, docCache }, a shape the
-			// client replica shares with the server by design (client.js
-			// docblock); the declared parameter type is just narrower.
-			return serverDocAt(
-				replica as never,
-				seq
-			) as EngineDocument | null;
+
+			return serverDocAt( client, seq );
 		},
 
 		getLogSince: ( seq ) => {
-			if ( ! replica || seq < replica.firstSeq ) {
+			const client = replica.getClient();
+
+			if ( ! client || seq < client.firstSeq ) {
 				return [];
 			}
-			const { firstSeq } = replica;
-			return replica.log
-				.slice( seq - firstSeq )
+
+			return client.log
+				.slice( seq - client.firstSeq )
 				.map( ( intent, offset ) => ( {
 					seq: seq + offset + 1,
-					intent: intent as IntentEnvelope,
+					intent,
 				} ) );
 		},
 
-		getRetainedFloor: () => replica?.firstSeq ?? 0,
+		getRetainedFloor: () => replica.getClient()?.firstSeq ?? 0,
 
 		onAcceptedRows: ( listener ) => {
 			acceptedRowListeners.add( listener );
 		},
 
-		getDocument: () => replica?.doc ?? null,
-		getProposals: () => [ ...proposals ],
-		getOpenProposals: () =>
-			proposals.filter(
-				( proposal ) => ! resolvedIds.has( proposal.intent.intentId )
-			),
+		getDocument: () => replica.getClient()?.doc ?? null,
+		getProposals: () => replica.getProposals(),
+		getOpenProposals: () => replica.getOpenProposals(),
 		resolveProposal: ( proposalId, resolution ) => {
-			const data = JSON.stringify( { proposalId, resolution } );
-			if ( localUpdateListener && ! localProposalIds.has( proposalId ) ) {
-				localUpdateListener(
-					{ data, type: INTENT_LOG_UPDATE_TYPES.RESOLVED },
-					new TextEncoder().encode( data ).length
-				);
-			}
-			// Optimistic: the list shrinks immediately; the relayed row (or
-			// the idempotent ack) confirms.
-			if ( ! resolvedIds.has( proposalId ) ) {
-				resolvedIds.add( proposalId );
-				notifyProposalsChange();
-			}
+			replica.resolveProposal( proposalId, resolution );
 		},
 		onProposalsChange: ( listener ) => {
 			proposalsChangeListeners.add( listener );
 		},
-		getPendingCount: () => replica?.outbox.length ?? 0,
-
-		cancelPendingIntents: ( intentIds: string[] ) => {
-			if ( ! replica || 0 === intentIds.length ) {
-				return false;
-			}
-			const pending = new Set(
-				replica.outbox.map(
-					( intent: IntentEnvelope ) => intent.intentId
-				)
-			);
-			if ( ! intentIds.every( ( id ) => pending.has( id ) ) ) {
-				return false; // Partially acked: not cancelable, arm at settle.
-			}
-			const ids = new Set( intentIds );
-			replica.outbox = replica.outbox.filter(
-				( intent: IntentEnvelope ) => ! ids.has( intent.intentId )
-			);
-			replanClient( replica );
-			if ( localUpdateListener ) {
-				const data = JSON.stringify( {
-					cancelId: `cancel-${ intentIds[ 0 ] }`,
-					intentIds,
-				} );
-				localUpdateListener(
-					{ type: INTENT_LOG_UPDATE_TYPES.CANCEL, data },
-					data.length
-				);
-			}
-			notifyChange();
-			return true;
-		},
-		getSeq: () => replica?.cursor ?? 0,
-		isInitialized: () => null !== replica,
-		getBootstrapSeq: () => bootstrapSeq,
+		getPendingCount: () => replica.getUnansweredCount(),
+		getPredictedSetAside: () => replica.getPredictedSetAside(),
+		cancelPendingIntents: ( intentIds ) => replica.cancel( intentIds ),
+		getSeq: () => replica.getClient()?.cursor ?? 0,
+		getState: () => replica.getState(),
+		isInitialized: () => null !== replica.getClient(),
+		getBootstrapSeq: () => replica.getBootstrapSeq(),
 		getPeers: () => peers,
-		setLocalAwareness: ( state: LocalAwarenessState ) => {
+		setLocalAwareness: ( state ) => {
 			localAwareness = state;
 		},
 		onChange: ( listener ) => {
@@ -1141,7 +613,7 @@ export function createIntentLogSession(
 			discardListeners.add( listener );
 		},
 
-		hasDeferredReset: () => null !== deferredResetBuffer,
+		hasDeferredReset: () => 'reset-waiting' === replica.getState(),
 	};
 
 	return session;

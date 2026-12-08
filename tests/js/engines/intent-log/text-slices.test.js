@@ -1,5 +1,5 @@
 /** Exact-result contract for text that moves between blocks. */
-import { verifyEffect } from './simulator.js';
+import { textOps, verifyEffect } from './simulator.js';
 import {
 	createDocument,
 	getBlock,
@@ -108,8 +108,8 @@ test( 'delete across split is one idempotent edit and preserves the break', () =
 	const server = createServer( initial() );
 	serverIngestBatch( server, [ split() ] );
 	const edit = intent(
-		'delete_text',
-		{ syncId: 'p', start: 3, end: 8, removedText: 'lo wo' },
+		'edit_text',
+		{ syncId: 'p', ops: textOps( 3, 5, '' ) },
 		'bob'
 	);
 	expect( serverIngestBatch( server, [ edit ] )[ 0 ].status ).toBe(
@@ -127,15 +127,15 @@ test( 'a conflict in the second slice holds back the whole deletion', () => {
 	serverIngestBatch( server, [ split() ] );
 	serverIngestBatch( server, [
 		intent(
-			'insert_text',
-			{ syncId: 'q', offset: 1, text: 'PEER' },
+			'edit_text',
+			{ syncId: 'q', ops: textOps( 1, 0, 'PEER' ) },
 			'carol',
 			1
 		),
 	] );
 	const edit = intent(
-		'delete_text',
-		{ syncId: 'p', start: 3, end: 8, removedText: 'lo wo' },
+		'edit_text',
+		{ syncId: 'p', ops: textOps( 3, 5, '' ) },
 		'bob'
 	);
 	expect( serverIngestBatch( server, [ edit ] )[ 0 ] ).toEqual( {
@@ -159,8 +159,8 @@ test( 'deletion after split and rejoin uses original coordinates once', () => {
 	expect(
 		serverIngestBatch( server, [
 			intent(
-				'delete_text',
-				{ syncId: 'p', start: 3, end: 8, removedText: 'lo wo' },
+				'edit_text',
+				{ syncId: 'p', ops: textOps( 3, 5, '' ) },
 				'bob'
 			),
 		] )[ 0 ].status
@@ -190,7 +190,11 @@ test.each( [
 	const server = createServer( initial() );
 	serverIngestBatch( server, [ split() ] );
 	serverIngestBatch( server, [
-		intent( 'insert_text', { syncId: 'p', offset, text: '!' }, 'bob' ),
+		intent(
+			'edit_text',
+			{ syncId: 'p', ops: textOps( offset, 0, '!' ) },
+			'bob'
+		),
 	] );
 	expect( text( server ) ).toEqual( expected );
 } );
@@ -249,14 +253,8 @@ test( 'replacement across a split still needs review', () => {
 	expect(
 		serverIngestBatch( server, [
 			intent(
-				'replace_text',
-				{
-					syncId: 'p',
-					start: 3,
-					end: 8,
-					removedText: 'lo wo',
-					text: 'NEW',
-				},
+				'edit_text',
+				{ syncId: 'p', ops: textOps( 3, 5, 'NEW' ) },
 				'bob'
 			),
 		] )[ 0 ]
@@ -264,20 +262,50 @@ test( 'replacement across a split still needs review', () => {
 	expect( text( server ) ).toEqual( [ 'Hello', ' world' ] );
 } );
 
+test( 'a replacement that ends at the split stays whole in the first half', () => {
+	const server = createServer( initial() );
+	serverIngestBatch( server, [ split() ] );
+	expect(
+		serverIngestBatch( server, [
+			intent(
+				'edit_text',
+				{ syncId: 'p', ops: textOps( 3, 2, 'NEW' ) },
+				'bob'
+			),
+		] )[ 0 ]
+	).toEqual( { status: 'applied' } );
+	expect( text( server ) ).toEqual( [ 'HelNEW', ' world' ] );
+} );
+
+test( 'one accepted row holds a deletion across a split as two parts', () => {
+	const server = createServer( initial() );
+	serverIngestBatch( server, [ split() ] );
+	const edit = intent(
+		'edit_text',
+		{ syncId: 'p', ops: textOps( 3, 5, '' ) },
+		'bob'
+	);
+	serverIngestBatch( server, [ edit ] );
+	const accepted = server.log.at( -1 );
+	expect( accepted.intentId ).toBe( edit.intentId );
+	// The payload stays as the author made it.
+	expect( accepted.payload ).toEqual( edit.payload );
+	expect( accepted.textSlices ).toEqual( [
+		{ syncId: 'p', field: 'content', ops: textOps( 3, 2, '' ) },
+		{ syncId: 'q', field: 'content', ops: textOps( 0, 3, '' ) },
+	] );
+} );
+
 test( 'a later edit rebases over every part of an accepted deletion', () => {
 	const server = createServer( initial() );
 	serverIngestBatch( server, [ split() ] );
 	serverIngestBatch( server, [
-		intent(
-			'delete_text',
-			{ syncId: 'p', start: 3, end: 8, removedText: 'lo wo' },
-			'bob'
-		),
+		intent( 'edit_text', { syncId: 'p', ops: textOps( 3, 5, '' ) }, 'bob' ),
 	] );
 	serverIngestBatch( server, [
 		intent(
-			'insert_text',
-			{ syncId: 'q', offset: 5, text: '!' },
+			'edit_text',
+			{ syncId: 'q', ops: textOps( 5, 0, '!' ) },
 			'carol',
 			1
 		),
@@ -290,8 +318,8 @@ test( 'a completely deleted slice does not discard the surviving format', () => 
 	serverIngestBatch( server, [ split() ] );
 	serverIngestBatch( server, [
 		intent(
-			'delete_text',
-			{ syncId: 'q', start: 0, end: 3, removedText: ' wo' },
+			'edit_text',
+			{ syncId: 'q', ops: textOps( 0, 3, '' ) },
 			'carol',
 			1
 		),
@@ -355,7 +383,7 @@ test( 'nested named fields keep Unicode positions and leave other fields alone',
 	} );
 } );
 
-test.each( [ 'format_text', 'delete_text' ] )(
+test.each( [ 'format_text', 'edit_text' ] )(
 	'the oracle detects a broken second %s slice',
 	( type ) => {
 		const server = createServer( initial() );
@@ -365,11 +393,9 @@ test.each( [ 'format_text', 'delete_text' ] )(
 			type,
 			{
 				syncId: 'p',
-				start: 3,
-				end: 8,
 				...( type === 'format_text'
-					? { format: 'bold', on: true }
-					: { removedText: 'lo wo' } ),
+					? { start: 3, end: 8, format: 'bold', on: true }
+					: { ops: textOps( 3, 5, '' ) } ),
 			},
 			'bob'
 		);

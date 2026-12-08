@@ -4,9 +4,9 @@
  * The plugin brings its own e2e runner (`@playwright/test`,
  * `@wordpress/e2e-test-utils-playwright`, `@wordpress/scripts`); the **runtime**
  * Gutenberg comes from the pinned subtree in `../../gutenberg` (mounted by this
- * plugin's `.wp-env.json`). Specs live in `./specs` and import Gutenberg's
- * collaboration fixtures from the subtree while importing engine internals
- * (e.g. `genesisSyncId`) from this plugin's own source.
+ * plugin's `.wp-env.json`). Specs live in `./specs`. The collaboration
+ * fixtures they use are the plugin's own, in `./config`, and they import
+ * engine internals (e.g. `genesisSyncId`) from this plugin's source.
  *
  * External dependencies
  */
@@ -29,7 +29,7 @@ const globalSetup = fileURLToPath(
 // side by side. Specs that belong to an engine carry an `@engine-<slug>`
 // tag in their describe title. An engine slug runs only that engine's
 // specs; `none` runs every spec without an engine tag. Unset runs all.
-const ENGINES = [ 'intent-log', 'yjs-server', 'de-rtc' ];
+const ENGINES = [ 'intent-log' ];
 const engineSlice = process.env.RTC_E2E_ENGINE || '';
 if ( engineSlice && ! [ ...ENGINES, 'none' ].includes( engineSlice ) ) {
 	throw new Error(
@@ -68,15 +68,10 @@ export default defineConfig( {
 		// failing call.
 		navigationTimeout: 30_000,
 	},
-	// The transport-specific suites select their transport on the tests
-	// site themselves: websocket-only under playwright.rtc-websocket.config.ts
-	// (which also runs the daemon), sse-only under playwright.rtc-sse.config.ts.
-	testIgnore: [
-		'**/specs/websocket-only/**',
-		'**/specs/sse-only/**',
-		'**/specs/sse-framing/**',
-		'**/specs/sse-daemon-only/**',
-	],
+	// The transport-specific suite selects its transport on the tests
+	// site itself: websocket-only under playwright.rtc-websocket.config.ts
+	// (which also runs the daemon).
+	testIgnore: [ '**/specs/websocket-only/**' ],
 	webServer: {
 		...baseConfig.webServer,
 		// Start this plugin's TESTS wp-env (Gutenberg subtree + this

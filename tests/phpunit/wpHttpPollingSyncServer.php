@@ -1,6 +1,6 @@
 <?php
 /**
- * Tests for the WP_HTTP_Polling_Sync_Server REST endpoint.
+ * Tests for the WP_RTC_HTTP_Polling_Sync_Server REST endpoint.
  *
  * @package gutenberg
  * @subpackage Collaboration
@@ -22,15 +22,15 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	 *
 	 * These tests exercise the transport's engine-agnostic store-and-forward
 	 * mechanics with arbitrary opaque payloads, which a real engine
-	 * (yjs-server, intent-log) would validate and reject. Re-added at the
+	 * (intent-log) would validate and reject. Re-added at the
 	 * top of every set_up — see the comment there for the hook-snapshot
 	 * timing this dances around.
 	 *
-	 * @param WP_Sync_Engine[] $engines Engines to register.
-	 * @param WP_Sync_Storage  $storage Storage backend.
-	 * @return WP_Sync_Engine[] Engines including the fixture.
+	 * @param WP_RTC_Engine[] $engines Engines to register.
+	 * @param WP_RTC_Storage  $storage Storage backend.
+	 * @return WP_RTC_Engine[] Engines including the fixture.
 	 */
-	public static function register_fixture_engine( array $engines, WP_Sync_Storage $storage ): array {
+	public static function register_fixture_engine( array $engines, WP_RTC_Storage $storage ): array {
 		$engines[] = new Test_Opaque_Relay_Engine( $storage );
 		return $engines;
 	}
@@ -45,13 +45,12 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 		// Make the fixture the active engine. Committed here (outside the
 		// per-test transaction) so it holds for every test in the class.
-		update_option( 'wp_sync_engine', Test_Opaque_Relay_Engine::SLUG );
 	}
 
 	public static function wpTearDownAfterClass() {
 		self::delete_user( self::$editor_id );
 		self::delete_user( self::$subscriber_id );
-		delete_option( 'wp_sync_engine' );
+		remove_all_filters( 'wp_rtc_engine_for_room' );
 		wp_delete_post( self::$post_id, true );
 		wp_delete_term( self::$category_id, 'category' );
 		wp_delete_term( self::$tag_id, 'post_tag' );
@@ -65,9 +64,10 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		// test framework's tear_down restores hooks to a run-global snapshot
 		// that predates this class, wiping any class-level filter after
 		// every test.
-		add_filter( 'wp_sync_engines', array( self::class, 'register_fixture_engine' ), 10, 2 );
+		add_filter( 'wp_rtc_engines', array( self::class, 'register_fixture_engine' ), 10, 2 );
 
 		parent::set_up();
+		add_filter( 'wp_rtc_engine_for_room', static fn() => Test_Opaque_Relay_Engine::SLUG );
 	}
 
 	/**
@@ -86,11 +86,12 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		}
 
 		return array(
-			'after'     => $cursor,
-			'awareness' => $awareness,
-			'client_id' => $client_id,
-			'room'      => $room,
-			'updates'   => $updates,
+			'after'           => $cursor,
+			'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+			'awareness'       => $awareness,
+			'client_id'       => $client_id,
+			'room'            => $room,
+			'updates'         => $updates,
 		);
 	}
 
@@ -101,7 +102,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	 * @return WP_REST_Response Response object.
 	 */
 	private function dispatch_sync( $rooms ) {
-		$request = new WP_REST_Request( 'POST', '/wp-sync/v1/updates' );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
 		$request->set_body_params( array( 'rooms' => $rooms ) );
 		return rest_get_server()->dispatch( $request );
 	}
@@ -124,7 +125,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 	public function test_register_routes() {
 		$routes = rest_get_server()->get_routes();
-		$this->assertArrayHasKey( '/wp-sync/v1/updates', $routes );
+		$this->assertArrayHasKey( '/wp-rtc/v1/updates', $routes );
 	}
 
 	/**
@@ -184,11 +185,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		// Not applicable for sync endpoint.
 	}
 
-	/*
-	 * `rows_received_separately: true` (a send made beside an open stream).
-	 */
-
-	public function test_receive_false_stores_the_update_but_returns_no_stored_rows_and_the_head_cursor() {
+	public function test_a_send_stores_the_update_and_answers_with_the_unread_rows_and_the_head_cursor() {
 		wp_set_current_user( self::$editor_id );
 		$room = $this->get_post_room();
 
@@ -212,62 +209,31 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 		$response = $this->dispatch_sync(
 			array(
-				array_merge(
-					$this->build_room(
-						$room,
-						1,
-						0,
-						array(),
-						array(
-							array(
-								'data' => 'mine',
-								'type' => 'update',
-							),
-						)
-					),
-					array( 'rows_received_separately' => true )
-				),
-			)
-		);
-		$this->assertSame( 200, $response->get_status() );
-		$data = $response->get_data()['rooms'][0];
-		$this->assertSame( array(), $data['updates'], 'Neither the peer row nor the own row: the stream delivers stored rows.' );
-		$this->assertGreaterThan( $peer_head, $data['end_cursor'], 'The head, including the row this request stored.' );
-		$this->assertArrayHasKey( 'awareness', $data );
-		$this->assertCount( 2, $data['awareness'] );
-
-		// An ordinary read from where the sender was sees both rows.
-		$catch_up = $this->dispatch_sync( array( $this->build_room( $room, 3, 0 ) ) )->get_data()['rooms'][0];
-		$this->assertSame( array( 'peer', 'mine' ), array_column( $catch_up['updates'], 'data' ) );
-		$this->assertSame( $data['end_cursor'], $catch_up['end_cursor'], 'The ordinary read reaches the head the send reported.' );
-	}
-
-	public function test_receive_false_without_updates_reports_the_head_and_merges_awareness() {
-		wp_set_current_user( self::$editor_id );
-		$room      = $this->get_post_room();
-		$peer_head = $this->dispatch_sync(
-			array(
 				$this->build_room(
 					$room,
-					2,
+					1,
 					0,
 					array(),
 					array(
 						array(
-							'data' => 'peer',
+							'data' => 'mine',
 							'type' => 'update',
 						),
 					)
 				),
 			)
-		)->get_data()['rooms'][0]['end_cursor'];
+		);
+		$this->assertSame( 200, $response->get_status() );
+		$data = $response->get_data()['rooms'][0];
+		$this->assertSame( array( 'peer' ), array_column( $data['updates'], 'data' ), 'The peer row the sender had not read, without its own row.' );
+		$this->assertGreaterThan( $peer_head, $data['end_cursor'], 'The head, including the row this request stored.' );
+		$this->assertArrayHasKey( 'awareness', $data );
+		$this->assertCount( 2, $data['awareness'] );
 
-		// An awareness-only send (a cursor move on a streaming tab).
-		$response = $this->dispatch_sync( array( array_merge( $this->build_room( $room, 1, 0, array( 'cursor' => 7 ) ), array( 'rows_received_separately' => true ) ) ) );
-		$data     = $response->get_data()['rooms'][0];
-		$this->assertSame( array(), $data['updates'] );
-		$this->assertSame( $peer_head, $data['end_cursor'] );
-		$this->assertSame( array( 'cursor' => 7 ), $data['awareness'][1] );
+		// A later read from the start sees both rows.
+		$catch_up = $this->dispatch_sync( array( $this->build_room( $room, 3, 0 ) ) )->get_data()['rooms'][0];
+		$this->assertSame( array( 'peer', 'mine' ), array_column( $catch_up['updates'], 'data' ) );
+		$this->assertSame( $data['end_cursor'], $catch_up['end_cursor'], 'The later read reaches the head the send reported.' );
 	}
 
 	/*
@@ -508,16 +474,17 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	public function test_sync_rejects_non_string_update_data(): void {
 		wp_set_current_user( self::$editor_id );
 
-		$request = new WP_REST_Request( 'POST', '/wp-sync/v1/updates' );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
 		$request->set_body_params(
 			array(
 				'rooms' => array(
 					array(
-						'after'     => 0,
-						'awareness' => array( 'user' => 'test' ),
-						'client_id' => 1,
-						'room'      => $this->get_post_room(),
-						'updates'   => array(
+						'after'           => 0,
+						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+						'awareness'       => array( 'user' => 'test' ),
+						'client_id'       => 1,
+						'room'            => $this->get_post_room(),
+						'updates'         => array(
 							array(
 								'data' => 12345,
 								'type' => 'update',
@@ -542,16 +509,17 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	public function test_sync_rejects_invalid_update_type_enum(): void {
 		wp_set_current_user( self::$editor_id );
 
-		$request = new WP_REST_Request( 'POST', '/wp-sync/v1/updates' );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
 		$request->set_body_params(
 			array(
 				'rooms' => array(
 					array(
-						'after'     => 0,
-						'awareness' => array( 'user' => 'test' ),
-						'client_id' => 1,
-						'room'      => $this->get_post_room(),
-						'updates'   => array(
+						'after'           => 0,
+						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+						'awareness'       => array( 'user' => 'test' ),
+						'client_id'       => 1,
+						'room'            => $this->get_post_room(),
+						'updates'         => array(
 							array(
 								'data' => 'dGVzdA==',
 								'type' => 'invalid_type',
@@ -576,16 +544,17 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	public function test_sync_rejects_missing_required_room_field(): void {
 		wp_set_current_user( self::$editor_id );
 
-		$request = new WP_REST_Request( 'POST', '/wp-sync/v1/updates' );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
 		$request->set_body_params(
 			array(
 				'rooms' => array(
 					array(
-						'after'     => 0,
-						'awareness' => array( 'user' => 'test' ),
+						'after'           => 0,
+						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+						'awareness'       => array( 'user' => 'test' ),
 						// 'client_id' deliberately omitted.
-						'room'      => $this->get_post_room(),
-						'updates'   => array(),
+						'room'            => $this->get_post_room(),
+						'updates'         => array(),
 					),
 				),
 			)
@@ -605,7 +574,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		wp_set_current_user( self::$editor_id );
 
 		$rooms = array();
-		for ( $i = 0; $i < WP_HTTP_Polling_Sync_Server::MAX_ROOMS_PER_REQUEST + 1; $i++ ) {
+		for ( $i = 0; $i < WP_RTC_HTTP_Polling_Sync_Server::MAX_ROOMS_PER_REQUEST + 1; $i++ ) {
 			$rooms[] = $this->build_room( 'root/site', $i + 1 );
 		}
 
@@ -622,18 +591,19 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	public function test_sync_rejects_update_data_exceeding_max_length(): void {
 		wp_set_current_user( self::$editor_id );
 
-		$oversized_data = str_repeat( 'a', WP_HTTP_Polling_Sync_Server::MAX_UPDATE_DATA_SIZE + 1 );
+		$oversized_data = str_repeat( 'a', WP_RTC_HTTP_Polling_Sync_Server::MAX_UPDATE_DATA_SIZE + 1 );
 
-		$request = new WP_REST_Request( 'POST', '/wp-sync/v1/updates' );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
 		$request->set_body_params(
 			array(
 				'rooms' => array(
 					array(
-						'after'     => 0,
-						'awareness' => array( 'user' => 'test' ),
-						'client_id' => 1,
-						'room'      => $this->get_post_room(),
-						'updates'   => array(
+						'after'           => 0,
+						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+						'awareness'       => array( 'user' => 'test' ),
+						'client_id'       => 1,
+						'room'            => $this->get_post_room(),
+						'updates'         => array(
 							array(
 								'data' => $oversized_data,
 								'type' => 'update',
@@ -657,7 +627,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	public function test_sync_rejects_oversized_request_body(): void {
 		wp_set_current_user( self::$editor_id );
 
-		$request = new WP_REST_Request( 'POST', '/wp-sync/v1/updates' );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
 
 		// Set valid parsed params so per-arg schema validation passes first.
 		$request->set_body_params(
@@ -669,7 +639,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		);
 
 		// Set an oversized raw body to trigger the route-level validate_callback.
-		$request->set_body( str_repeat( 'x', WP_HTTP_Polling_Sync_Server::MAX_BODY_SIZE + 1 ) );
+		$request->set_body( str_repeat( 'x', WP_RTC_HTTP_Polling_Sync_Server::MAX_BODY_SIZE + 1 ) );
 
 		$response = rest_get_server()->dispatch( $request );
 		$this->assertErrorResponse( 'rest_sync_body_too_large', $response, 413 );
@@ -814,7 +784,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 		// One wide bucket so the two polls cannot straddle a boundary.
 		$wide = static fn() => HOUR_IN_SECONDS;
-		add_filter( 'wp_sync_awareness_timestamp_granularity', $wide );
+		add_filter( 'wp_rtc_awareness_timestamp_granularity', $wide );
 
 		$room  = $this->get_post_room();
 		$first = $this->record_queries( fn() => $this->dispatch_sync( array( $this->build_room( $room, 1, 0, array( 'user' => 'one' ) ) ) ) );
@@ -840,18 +810,18 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		);
 		$this->assertNotEmpty( $this->write_queries( $this->queries_touching( $changed, $wpdb->sync_room_meta ) ), 'A changed state is written.' );
 
-		remove_filter( 'wp_sync_awareness_timestamp_granularity', $wide );
+		remove_filter( 'wp_rtc_awareness_timestamp_granularity', $wide );
 	}
 
 	public function test_awareness_timestamps_round_up_to_the_bucket() {
-		$this->assertSame( 100, WP_HTTP_Polling_Sync_Server::awareness_timestamp( 100 ) );
-		$this->assertSame( 110, WP_HTTP_Polling_Sync_Server::awareness_timestamp( 101 ) );
-		$this->assertSame( 110, WP_HTTP_Polling_Sync_Server::awareness_timestamp( 110 ) );
+		$this->assertSame( 100, WP_RTC_HTTP_Polling_Sync_Server::awareness_timestamp( 100 ) );
+		$this->assertSame( 110, WP_RTC_HTTP_Polling_Sync_Server::awareness_timestamp( 101 ) );
+		$this->assertSame( 110, WP_RTC_HTTP_Polling_Sync_Server::awareness_timestamp( 110 ) );
 
 		$exact = static fn() => 1;
-		add_filter( 'wp_sync_awareness_timestamp_granularity', $exact );
-		$this->assertSame( 101, WP_HTTP_Polling_Sync_Server::awareness_timestamp( 101 ) );
-		remove_filter( 'wp_sync_awareness_timestamp_granularity', $exact );
+		add_filter( 'wp_rtc_awareness_timestamp_granularity', $exact );
+		$this->assertSame( 101, WP_RTC_HTTP_Polling_Sync_Server::awareness_timestamp( 101 ) );
+		remove_filter( 'wp_rtc_awareness_timestamp_granularity', $exact );
 	}
 
 	public function test_an_idle_poll_with_a_persistent_object_cache_reads_one_table_once() {
@@ -859,7 +829,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		wp_set_current_user( self::$editor_id );
 
 		$wide     = static fn() => HOUR_IN_SECONDS;
-		add_filter( 'wp_sync_awareness_timestamp_granularity', $wide );
+		add_filter( 'wp_rtc_awareness_timestamp_granularity', $wide );
 		$previous = wp_using_ext_object_cache( true );
 		try {
 			$room = $this->get_post_room();
@@ -893,7 +863,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			$this->assertCount( 1, $this->queries_touching( $idle, $wpdb->sync_updates ), 'Only the cursor snapshot reads the update log.' );
 		} finally {
 			wp_using_ext_object_cache( (bool) $previous );
-			remove_filter( 'wp_sync_awareness_timestamp_granularity', $wide );
+			remove_filter( 'wp_rtc_awareness_timestamp_granularity', $wide );
 		}
 	}
 
@@ -1310,60 +1280,6 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		$this->assertSame( array( 'cursor' => 'updated' ), $awareness[1] );
 	}
 
-	public function test_sync_awareness_says_which_person_each_entry_belongs_to() {
-		$room = $this->get_post_room();
-
-		// The editor opens the post in two tabs.
-		wp_set_current_user( self::$editor_id );
-		$this->dispatch_sync(
-			array(
-				$this->build_room( $room, 1, 0, array( 'name' => 'Tab 1' ) ),
-			)
-		);
-		$this->dispatch_sync(
-			array(
-				$this->build_room( $room, 2, 0, array( 'name' => 'Tab 2' ) ),
-			)
-		);
-
-		// A second person joins.
-		$editor_id_2 = self::factory()->user->create( array( 'role' => 'editor' ) );
-		wp_set_current_user( $editor_id_2 );
-		$response = $this->dispatch_sync(
-			array(
-				$this->build_room( $room, 3, 0, array( 'name' => 'Other' ) ),
-			)
-		);
-
-		$data = $response->get_data();
-		$this->assertSame(
-			array(
-				1 => self::$editor_id,
-				2 => self::$editor_id,
-				3 => $editor_id_2,
-			),
-			$this->sorted_by_key( $data['rooms'][0]['awareness_users'] )
-		);
-		$this->assertSame(
-			array_keys( $this->sorted_by_key( $data['rooms'][0]['awareness'] ) ),
-			array_keys( $this->sorted_by_key( $data['rooms'][0]['awareness_users'] ) ),
-			'Every awareness entry comes back with its person, and no person comes back without an entry.'
-		);
-		// The state stays as the client wrote it.
-		$this->assertSame( array( 'name' => 'Tab 1' ), $data['rooms'][0]['awareness'][1] );
-	}
-
-	/**
-	 * A copy of a map sorted by key, for order-insensitive comparison.
-	 *
-	 * @param array $map The map.
-	 * @return array The sorted copy.
-	 */
-	private function sorted_by_key( array $map ): array {
-		ksort( $map );
-		return $map;
-	}
-
 	public function test_sync_awareness_client_id_cannot_be_used_by_another_user() {
 		wp_set_current_user( self::$editor_id );
 
@@ -1452,21 +1368,22 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 	/**
 	 * The advisory channel's signaling probe rides the poll and is answered
-	 * alongside the rooms (see Gutenberg_Sync_Engines_Advisory_Presence).
+	 * alongside the rooms (see WP_RTC_Advisory_Presence).
 	 */
 	public function test_poll_answers_the_advisory_probe_alongside_the_rooms() {
 		wp_set_current_user( self::$editor_id );
 		$room    = 'postType/post:' . self::$post_id;
-		$request = new WP_REST_Request( 'POST', '/wp-sync/v1/updates' );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
 		$request->set_body_params(
 			array(
 				'rooms'    => array(
 					array(
-						'room'      => $room,
-						'client_id' => 1,
-						'after'     => 0,
-						'awareness' => array( 'user' => 'a' ),
-						'updates'   => array(),
+						'room'            => $room,
+						'client_id'       => 1,
+						'after'           => 0,
+						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+						'awareness'       => array( 'user' => 'a' ),
+						'updates'         => array(),
 					),
 				),
 				'advisory' => array(
@@ -1488,11 +1405,12 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			array(
 				'rooms' => array(
 					array(
-						'room'      => $room,
-						'client_id' => 1,
-						'after'     => 0,
-						'awareness' => array( 'user' => 'a' ),
-						'updates'   => array(),
+						'room'            => $room,
+						'client_id'       => 1,
+						'after'           => 0,
+						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+						'awareness'       => array( 'user' => 'a' ),
+						'updates'         => array(),
 					),
 				),
 			)
@@ -1526,7 +1444,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 		// Reset the room (rows, lineage, room meta): the next write mints a
 		// new token, so a client holding the old one learns of the restart.
-		$storage = wp_get_sync_storage();
+		$storage = wp_rtc_get_storage();
 		$this->assertTrue( $storage->reset_room( $room ) );
 		$after = $this->dispatch_sync( array( $this->build_room( $room, 1, (int) $first['end_cursor'], array(), $update ) ) )->get_data()['rooms'][0];
 		$this->assertArrayHasKey( 'generation', $after );
@@ -1546,10 +1464,9 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 	/**
 	 * A new tab's first request, carrying its presence token, finds nobody
-	 * else in the room: the room's leftovers are reset before it is served,
-	 * and the generation token changes so any stale client notices.
+	 * else in the room: stored rows and their generation remain available.
 	 */
-	public function test_a_new_tabs_join_resets_an_abandoned_room_and_changes_the_generation(): void {
+	public function test_a_new_tabs_join_keeps_an_abandoned_room_and_its_generation(): void {
 		wp_set_current_user( self::$editor_id );
 		$room   = $this->get_post_room();
 		$update = array(
@@ -1564,7 +1481,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		// gone stale.
 		$first = $this->dispatch_sync( array( $this->build_room( $room, 1, 0, array(), $update ) ) )->get_data()['rooms'][0];
 		$this->assertNotEmpty( $first['generation'] );
-		$storage = gutenberg_sync_engines_storage();
+		$storage = wp_rtc_get_storage();
 		$storage->set_awareness_state(
 			$room,
 			array_map(
@@ -1576,16 +1493,14 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			)
 		);
 
-		// A new tab joins with its token and writes: the old row is gone.
+		// A new tab joins with its token and writes: the old row remains.
 		$join_room                   = $this->build_room( $room, 2, 0, array(), $update );
 		$join_room['presence_token'] = 'tab-new';
 		$joined                      = $this->dispatch_sync( array( $join_room ) )->get_data()['rooms'][0];
-		// The relay fixture never echoes a client's own rows, so the stale
-		// row's absence is what shows here; the storage holds the joiner's
-		// row alone.
-		$this->assertCount( 0, $joined['updates'], 'The earlier session\'s stale row is gone after the reset.' );
-		$this->assertSame( array( 2 ), array_column( $storage->get_updates_after_cursor( $room, 0 ), 'client_id' ) );
-		$this->assertNotSame( $first['generation'], $joined['generation'] );
+		// The fixture excludes the joiner's own row, but delivers the earlier one.
+		$this->assertCount( 1, $joined['updates'] );
+		$this->assertSame( array( 1, 2 ), array_column( $storage->get_updates_after_cursor( $room, 0 ), 'client_id' ) );
+		$this->assertSame( $first['generation'], $joined['generation'] );
 
 		// The same tab again (re-bootstrap from cursor 0): nothing resets.
 		$again = $this->dispatch_sync( array( $join_room ) )->get_data()['rooms'][0];

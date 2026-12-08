@@ -29,6 +29,7 @@ import {
 	createClient,
 	flushClient,
 } from '../../../../src/engines/intent-log/client.js';
+import { textOps } from './simulator.js';
 
 const baseDoc = () =>
 	createDocument( [
@@ -93,10 +94,9 @@ test( 'split × insert at the exact split point lands at the head of the tail', 
 		} ),
 	] );
 	const [ disposition ] = serverIngestBatch( server, [
-		makeActor( 'bob' )( IntentTypes.INSERT_TEXT, {
+		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			offset: 5,
-			text: '*',
+			ops: textOps( 5, 0, '*' ),
 		} ),
 	] );
 	assert.equal( disposition.status, 'applied' );
@@ -122,11 +122,9 @@ test( 'split × formatting and deletion follow both halves', () => {
 			format: 'bold',
 			on: true,
 		} ),
-		makeActor( 'bob', { n: 1 } )( IntentTypes.DELETE_TEXT, {
+		makeActor( 'bob', { n: 1 } )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 3,
-			end: 8,
-			removedText: 'lo wo',
+			ops: textOps( 3, 5, '' ),
 		} ),
 	] );
 	assert.equal( formatCrossing.status, 'applied' );
@@ -152,11 +150,9 @@ test( 'merge × delete inside the absorbed block follows it across the join', ()
 	] );
 	// bob deletes "ai" from "Tail" (offsets 1..3), authored pre-merge.
 	const [ disposition ] = serverIngestBatch( server, [
-		makeActor( 'bob' )( IntentTypes.DELETE_TEXT, {
+		makeActor( 'bob' )( IntentTypes.EDIT_TEXT, {
 			syncId: 'p3',
-			start: 1,
-			end: 3,
-			removedText: 'ai',
+			ops: textOps( 1, 2, '' ),
 		} ),
 	] );
 	assert.equal( disposition.status, 'applied' );
@@ -352,7 +348,10 @@ test( 'coarse rewrite parks concurrent text but leaves map writes and moves alon
 	] );
 	const bob = makeActor( 'bob' );
 	const [ text, attr, move ] = serverIngestBatch( server, [
-		bob( IntentTypes.INSERT_TEXT, { syncId: 'p1', offset: 0, text: 'x' } ),
+		bob( IntentTypes.EDIT_TEXT, {
+			syncId: 'p1',
+			ops: textOps( 0, 0, 'x' ),
+		} ),
 		bob( IntentTypes.SET_ATTR, {
 			syncId: 'p1',
 			key: 'align',
@@ -420,10 +419,9 @@ test( 'deep offline batch over a fully rewritten document: all clean work merges
 	const authorBob = authorFor( bob );
 
 	// bob works offline: edits p1, splits p3, adds a block, tags p2.
-	authorBob( IntentTypes.INSERT_TEXT, {
+	authorBob( IntentTypes.EDIT_TEXT, {
 		syncId: 'p1',
-		offset: 11,
-		text: '!!',
+		ops: textOps( 11, 0, '!!' ),
 	} );
 	authorBob( IntentTypes.SPLIT_BLOCK, {
 		syncId: 'p3',
@@ -448,11 +446,9 @@ test( 'deep offline batch over a fully rewritten document: all clean work merges
 		newText: 'Alice rewrote this.',
 		observedVersion: 0,
 	} );
-	authorAlice( IntentTypes.DELETE_TEXT, {
+	authorAlice( IntentTypes.EDIT_TEXT, {
 		syncId: 'p3',
-		start: 1,
-		end: 3,
-		removedText: 'ai',
+		ops: textOps( 1, 2, '' ),
 	} );
 	flushClient( server, alice );
 
@@ -499,18 +495,18 @@ test( 'attribution: a transformed, escalated proposal still carries its original
 	authorIntent(
 		alice,
 		createIntent(
-			IntentTypes.INSERT_TEXT,
-			{ syncId: 'p1', offset: 0, text: 'A: ' },
+			IntentTypes.EDIT_TEXT,
+			{ syncId: 'p1', ops: textOps( 0, 0, 'A: ' ) },
 			{ actorId: 'alice', baseSeq: 0, intentId: 'alice#0' }
 		)
 	);
 	authorIntent(
 		bob,
 		createIntent(
-			IntentTypes.DELETE_TEXT,
+			IntentTypes.EDIT_TEXT,
 			// Will be shifted by alice's insert, then escalate against the
 			// agent rewrite below.
-			{ syncId: 'p1', start: 0, end: 5, removedText: 'Hello' },
+			{ syncId: 'p1', ops: textOps( 0, 5, '' ) },
 			{ actorId: 'bob', baseSeq: 0, intentId: 'bob#0' }
 		)
 	);
@@ -532,18 +528,21 @@ test( 'attribution: a transformed, escalated proposal still carries its original
 	assert.equal( proposal.actorId, 'bob' );
 	assert.equal( proposal.intent.actorId, 'bob' );
 	assert.equal( proposal.intent.intentId, 'bob#0' );
+	assert.equal( proposal.reason, 'content-replaced' );
+	// bob's tab had moved the deletion past alice's "A: " before the
+	// agent's rewrite arrived, and that is the edit it sent.
+	assert.deepEqual( proposal.intent.payload.ops, textOps( 3, 5, '' ) );
+	assert.equal( proposal.atSeq, 1 );
 } );
 
 /*
- * A typist whose editor keeps showing a set-aside letter. The browser
- * cannot drop the letter mid-burst (pushing into the editor would eat the
- * next keystrokes), so every later keystroke in that paragraph is authored
- * with the letter still counted in its offset and at a baseSeq that
- * predates the clash. The server must remember the set-aside letter
- * across requests: each later keystroke is a dependent of it (rule 6),
- * never an accepted edit at an offset the server's text does not have.
+ * A typist who keeps typing while a peer's edit is on its way. The tab
+ * sends one request and waits for the answer, so a later keystroke is sent
+ * with the position after the typist's own rows. Every keystroke made
+ * before the peer's edit arrived is placed around it. None goes to review
+ * only because the peer changed the same paragraph.
  */
-test( 'REGRESSION: later keystrokes after a set-aside letter are dependents across requests', () => {
+test( 'REGRESSION: keystrokes typed before a peer edit arrived merge around it, one request after another', () => {
 	const server = createServer(
 		createDocument( [
 			{
@@ -556,8 +555,8 @@ test( 'REGRESSION: later keystrokes after a set-aside letter are dependents acro
 	let n = 0;
 	const key = ( actorId, text, offset, baseSeq ) =>
 		createIntent(
-			IntentTypes.INSERT_TEXT,
-			{ syncId: 'p1', offset, text },
+			IntentTypes.EDIT_TEXT,
+			{ syncId: 'p1', ops: textOps( offset, 0, text ) },
 			{ actorId, baseSeq, intentId: `${ actorId }#${ n++ }` }
 		);
 	// "kilo" at the start, one request per key: log 0..3, all accepted.
@@ -566,52 +565,119 @@ test( 'REGRESSION: later keystrokes after a set-aside letter are dependents acro
 	}
 	// A peer appends a space at the end: log 4.
 	serverIngestBatch( server, [ key( 'peer', ' ', 19, 0 ) ] );
-	// The typist has not seen the peer's space: every keystroke still
-	// carries baseSeq 4. "l" clashes (rule 5) and takes the " " accepted
-	// just before it in the same request along to review.
+	// The typist has not seen the peer's space: both keystrokes carry
+	// baseSeq 4. They are placed where the typist put them.
 	const first = serverIngestBatch( server, [
 		key( 'typist', ' ', 4, 4 ),
 		key( 'typist', 'l', 5, 4 ),
 	] );
-	assert.deepEqual(
-		first.map( ( d ) => d.status ),
-		[ 'escalated', 'escalated' ]
-	);
-	assert.equal( server.proposals[ 0 ].reason, 'frame-conflict' );
-	assert.equal( server.proposals[ 1 ].reason, 'dependent-on-escalated' );
-	// The settling entry was the peer's space at log 4.
-	assert.equal( server.proposals[ 0 ].atSeq, 4 );
-
-	// The typist's editor still shows the "l", so "i" is typed at offset
-	// 6 (counting it) and "ma" follow. Separate requests, same frame.
-	const second = serverIngestBatch( server, [ key( 'typist', 'i', 6, 4 ) ] );
-	const third = serverIngestBatch( server, [
-		key( 'typist', 'm', 7, 4 ),
-		key( 'typist', 'a', 8, 4 ),
-	] );
-	for ( const disposition of [ ...second, ...third ] ) {
-		assert.deepEqual( disposition, {
-			status: 'escalated',
-			reason: 'dependent-on-escalated',
-		} );
-	}
-	// The dependents settle at the same clash as the letter they follow.
-	for ( const proposal of server.proposals.slice( 1 ) ) {
-		assert.equal( proposal.atSeq, 4 );
-	}
+	assert.deepEqual( first, [ { status: 'applied' }, { status: 'applied' } ] );
+	assert.equal( server.proposals.length, 0 );
 	assert.equal(
 		getBlock( headDoc( server ), 'p1' ).fields.content.text,
-		'kiloContested paragraph '
+		'kilo lContested paragraph '
 	);
 
-	// A keystroke authored AFTER the typist observed the clash (its
-	// editor dropped the " l") is clean, exactly as within one request.
+	// A keystroke sent with the old position again would count the
+	// typist's own " l" twice. The server refuses it.
+	const hasty = serverIngestBatch( server, [ key( 'typist', 'i', 6, 4 ) ] );
+	assert.deepEqual( hasty, [ { status: 'voided', reason: 'stale-base' } ] );
+
+	// Sent after the answer, with the position after the typist's rows,
+	// the next keystrokes are clean.
 	const later = serverIngestBatch( server, [
-		key( 'typist', 'x', 4, server.log.length ),
+		key( 'typist', 'i', 6, server.log.length ),
+		key( 'typist', 'm', 7, server.log.length ),
+	] );
+	assert.deepEqual( later, [ { status: 'applied' }, { status: 'applied' } ] );
+	assert.equal(
+		getBlock( headDoc( server ), 'p1' ).fields.content.text,
+		'kilo limContested paragraph '
+	);
+	assert.equal( server.proposals.length, 0 );
+} );
+
+/*
+ * A typist whose editor keeps showing a set-aside letter. The browser
+ * cannot drop the letter mid-burst (pushing into the editor would eat the
+ * next keystrokes), so every later keystroke in that paragraph is made
+ * with the letter still counted in its offset. Within one request the
+ * server sees that itself. Across requests the server keeps no memory of
+ * the set-aside letter: the tab marks each later keystroke as one that
+ * follows it, and the server stores the marked keystroke for review.
+ */
+test( 'REGRESSION: later keystrokes after a set-aside letter go to review with it, in one request and across requests', () => {
+	const server = createServer(
+		createDocument( [
+			{
+				syncId: 'p1',
+				blockType: 'core/paragraph',
+				text: 'Contested paragraph',
+			},
+		] )
+	);
+	let n = 0;
+	const key = ( actorId, text, offset, baseSeq, setAside ) => {
+		const intent = createIntent(
+			IntentTypes.EDIT_TEXT,
+			{ syncId: 'p1', ops: textOps( offset, 0, text ) },
+			{ actorId, baseSeq, intentId: `${ actorId }#${ n++ }` }
+		);
+		if ( setAside ) {
+			return { ...intent, setAside };
+		}
+		return intent;
+	};
+	// A peer deletes "Contested ": log 0.
+	serverIngestBatch( server, [
+		createIntent(
+			IntentTypes.EDIT_TEXT,
+			{ syncId: 'p1', ops: textOps( 0, 10, '' ) },
+			{ actorId: 'peer', baseSeq: 0, intentId: 'peer#0' }
+		),
+	] );
+	// The typist had typed "xy" inside "Contested" and sent it before
+	// the deletion arrived. "x" clashes, and "y" was typed on top of it.
+	const first = serverIngestBatch( server, [
+		key( 'typist', 'x', 4, 0 ),
+		key( 'typist', 'y', 5, 0 ),
+	] );
+	assert.deepEqual( first, [
+		{ status: 'escalated', reason: 'position-in-deleted-range' },
+		{ status: 'escalated', reason: 'dependent-on-escalated' },
+	] );
+	// The settling entry was the peer's deletion at log 0.
+	assert.equal( server.proposals[ 0 ].atSeq, 0 );
+	assert.equal( server.proposals[ 1 ].atSeq, 0 );
+
+	// The typist's editor still shows "xy", so "z" is typed at offset 6
+	// (counting them). The tab knows "x" was set aside and marks "z".
+	const second = serverIngestBatch( server, [
+		key( 'typist', 'z', 6, 0, {
+			reason: 'dependent-on-escalated',
+			atSeq: 0,
+		} ),
+	] );
+	assert.deepEqual( second, [
+		{ status: 'escalated', reason: 'dependent-on-escalated' },
+	] );
+	// The dependents settle at the same clash as the letter they follow.
+	for ( const proposal of server.proposals ) {
+		assert.equal( proposal.atSeq, 0 );
+	}
+	assert.equal( server.proposals.length, 3 );
+	assert.equal(
+		getBlock( headDoc( server ), 'p1' ).fields.content.text,
+		'paragraph'
+	);
+
+	// A keystroke made AFTER the typist's editor dropped "xyz" is clean.
+	const later = serverIngestBatch( server, [
+		key( 'typist', 'w', 0, server.log.length ),
 	] );
 	assert.equal( later[ 0 ].status, 'applied' );
 	assert.equal(
 		getBlock( headDoc( server ), 'p1' ).fields.content.text,
-		'kiloxContested paragraph '
+		'wparagraph'
 	);
 } );
