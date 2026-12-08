@@ -29,25 +29,24 @@ function findCutoff( releases ) {
 		.pop();
 }
 
-function parsePropsNames( body ) {
-	const match = body.match( /Props ([^.]+)\./ );
-	if ( ! match ) {
-		return [];
-	}
-	return match[ 1 ]
-		.split( ', ' )
-		.map( ( n ) => n.trim() )
-		.filter( Boolean );
+function parseCoAuthors( body ) {
+	return [ ...body.matchAll( /^Co-authored-by: \S+ <[^>]+>$/gm ) ].map(
+		( m ) => m[ 0 ]
+	);
 }
 
-// props-bot omits the SVN block entirely when nobody on the pull request is
-// linked yet, so a props comment is not always a comment containing "Props ".
-// Matching only on that would skip exactly the pull requests this recovery
-// exists for: the ones whose only contributor had not linked at merge time.
+function coAuthorSlugs( body ) {
+	return [ ...body.matchAll( /<([^@>]+)@git\.wordpress\.org>/g ) ].map(
+		( m ) => m[ 1 ]
+	);
+}
+
+// A pull request whose only contributor is unlinked gets no Co-authored-by line, and those are the ones the recovery below exists for.
 function isPropsBotComment( comment ) {
 	return (
 		comment.user.login === 'github-actions[bot]' &&
-		( comment.body.includes( 'Props ' ) || UNLINKED.test( comment.body ) )
+		( comment.body.includes( 'Co-authored-by: ' ) ||
+			UNLINKED.test( comment.body ) )
 	);
 }
 
@@ -88,30 +87,60 @@ async function resolveWPOrgLogins( logins, { userAgent, fetchImpl = fetch } ) {
 	const data = await response.json();
 
 	// An unlinked login comes back as `false` rather than an object.
-	return logins.map( ( login ) => data?.[ login ]?.slug ).filter( Boolean );
+	return logins
+		.filter( ( login ) => data?.[ login ]?.slug )
+		.map(
+			( login ) =>
+				`Co-authored-by: ${ login } <${ data[ login ].slug }@git.wordpress.org>`
+		);
 }
 
-function sortProps( names, sortLast ) {
-	const unique = [ ...new Set( names ) ];
-	if ( ! sortLast ) {
-		return unique;
-	}
+// PROPS_SORT_LAST lists the maintainers' WordPress.org usernames in order, comma-separated.
+function maintainersFrom( value = '' ) {
+	return value
+		.split( ',' )
+		.map( ( n ) => n.trim().toLowerCase() )
+		.filter( Boolean );
+}
+
+function slugOf( line ) {
+	return ( line.match( /<([^@>]+)@git\.wordpress\.org>/ )?.[ 1 ] ?? line )
+		.trim()
+		.toLowerCase();
+}
+
+// Keeps everyone else in their order and moves the maintainers to the end, in PROPS_SORT_LAST's order.
+function maintainersLast( items, maintainers ) {
+	const rank = new Map( maintainers.map( ( m, i ) => [ m, i ] ) );
 	return [
-		...unique.filter( ( n ) => n !== sortLast ),
-		...( unique.includes( sortLast ) ? [ sortLast ] : [] ),
+		...items.filter( ( item ) => ! rank.has( slugOf( item ) ) ),
+		...items
+			.filter( ( item ) => rank.has( slugOf( item ) ) )
+			.sort( ( a, b ) => rank.get( slugOf( a ) ) - rank.get( slugOf( b ) ) ),
 	];
 }
 
-// Mirrors the props-bot comment layout so the props line is a copyable code
-// block rather than prose.
-function buildComment( names ) {
+// Keeps the first line for each email, since the email is what WordPress.org credits.
+function dedupeCoAuthors( lines ) {
+	const seen = new Set();
+	return lines.filter( ( line ) => {
+		const email = line.match( /<([^>]+)>$/ )[ 1 ].toLowerCase();
+		if ( seen.has( email ) ) {
+			return false;
+		}
+		seen.add( email );
+		return true;
+	} );
+}
+
+function buildComment( lines ) {
 	return [
 		MARKER,
 		'',
-		'Core Committers: Use this line as a base for the props when committing in SVN:',
+		'Everyone credited on a pull request merged since the last release:',
 		'',
 		'```',
-		`Props ${ names.join( ', ' ) }.`,
+		...lines,
 		'```',
 	].join( '\n' );
 }
@@ -124,7 +153,6 @@ async function run( {
 	fetchImpl = fetch,
 } ) {
 	const { owner, repo } = context.repo;
-	const sortLast = env.PROPS_SORT_LAST || '';
 
 	// 1. Look the release PR up, since release-please only reports it on runs that touched it.
 	const { data: openPRs } = await github.rest.pulls.list( {
@@ -184,7 +212,7 @@ async function run( {
 		.filter( Boolean )
 		.map( ( c ) => c.body );
 
-	const propped = propsBodies.flatMap( parsePropsNames );
+	const propped = propsBodies.flatMap( parseCoAuthors );
 	const unlinked = [
 		...new Set( propsBodies.flatMap( parseUnlinkedLogins ) ),
 	];
@@ -221,26 +249,26 @@ async function run( {
 		);
 	}
 
-	const allNames = [ ...propped, ...recovered ];
+	const lines = maintainersLast(
+		dedupeCoAuthors( [ ...propped, ...recovered ] ),
+		maintainersFrom( env.PROPS_SORT_LAST )
+	);
 
-	if ( allNames.length === 0 ) {
+	if ( lines.length === 0 ) {
 		core.info(
 			'Every contributor since the last release is still unlinked; skipping comment.'
 		);
 		return;
 	}
 
-	// 6. Deduplicate and sort.
-	const sorted = sortProps( allNames, sortLast );
-
-	// 7. Find or create sticky comment on the release PR.
+	// 6. Find or create sticky comment on the release PR.
 	const { data: releaseComments } = await github.rest.issues.listComments( {
 		owner,
 		repo,
 		issue_number: prNumber,
 	} );
 	const existing = releaseComments.find( ( c ) => c.body.includes( MARKER ) );
-	const body = buildComment( sorted );
+	const body = buildComment( lines );
 
 	if ( existing ) {
 		await github.rest.issues.updateComment( {
@@ -261,10 +289,13 @@ async function run( {
 
 module.exports = run;
 module.exports.findCutoff = findCutoff;
-module.exports.parsePropsNames = parsePropsNames;
+module.exports.parseCoAuthors = parseCoAuthors;
+module.exports.coAuthorSlugs = coAuthorSlugs;
 module.exports.parseUnlinkedLogins = parseUnlinkedLogins;
 module.exports.isPropsBotComment = isPropsBotComment;
 module.exports.resolveWPOrgLogins = resolveWPOrgLogins;
-module.exports.sortProps = sortProps;
+module.exports.dedupeCoAuthors = dedupeCoAuthors;
+module.exports.maintainersFrom = maintainersFrom;
+module.exports.maintainersLast = maintainersLast;
 module.exports.buildComment = buildComment;
 module.exports.MARKER = MARKER;
