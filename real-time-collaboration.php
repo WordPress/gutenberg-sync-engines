@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Real-Time Collaboration
  * Plugin URI:        https://github.com/WordPress/real-time-collaboration
- * Description:       Pluggable real-time collaboration engines and transports for the Gutenberg collaborative-editing framework. Without this plugin active, real-time collaboration is effectively disabled.
+ * Description:       Server-aware real-time collaboration for the block editor.
  * Requires at least: 7.0
  * Requires PHP:      7.4
  * Requires Plugins:  presence-api
