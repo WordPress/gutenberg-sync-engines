@@ -451,6 +451,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				);
 
 				if ( ! $this->metrics_listener ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- A socket, not a file.
 					fclose( $this->listener );
 					$this->listener         = null;
 					$this->metrics_listener = null;
@@ -502,9 +503,11 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					$client['conn']->close();
 				}
 				$this->clients = array();
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- A socket, not a file.
 				fclose( $this->listener );
 				$this->listener = null;
 				if ( $this->metrics_listener ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- A socket, not a file.
 					fclose( $this->metrics_listener );
 					$this->metrics_listener = null;
 				}
@@ -827,7 +830,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				// so this can be a health check. socket_refusal() counts the
 				// requests known to ask for a WebSocket.
 				$this->log( 'Connection refused: total connection cap reached' );
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- A socket, not a file.
 				@fclose( $stream );
 				return;
 			}
