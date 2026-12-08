@@ -153,7 +153,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 				array(
 					'get_callback' => array( __CLASS__, 'get_rest_field' ),
 					'schema'       => array(
-						'description' => __( 'The post as it is in its collaborative editing session: the content with unsaved edits, and the position it is at. Returned only when _fields names it.', 'gutenberg' ),
+						'description' => __( 'The post as it is in its collaborative editing session: the content with unsaved edits, and the position it is at. Returned only when _fields names it.', 'real-time-collaboration' ),
 						'type'        => array( 'object', 'null' ),
 						'context'     => array( 'edit' ),
 						'readonly'    => true,
@@ -390,7 +390,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		private static function stale_error(): WP_Error {
 			return new WP_Error(
 				'intent_log_base_seq_stale',
-				__( 'The given base seq is outside the room\'s retained window. Re-read the post and retry against its current state.', 'gutenberg' ),
+				__( 'The given base seq is outside the room\'s retained window. Re-read the post and retry against its current state.', 'real-time-collaboration' ),
 				array( 'status' => 409 )
 			);
 		}
@@ -415,7 +415,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 			if ( ! $engine instanceof WP_Intent_Log_Engine || ( null !== $lineage && $lineage !== $engine->get_slug() ) ) {
 				return new WP_Error(
 					'intent_log_base_seq_no_room',
-					__( 'This post has no intent-log room to merge with.', 'gutenberg' ),
+					__( 'This post has no intent-log room to merge with.', 'real-time-collaboration' ),
 					array( 'status' => 409 )
 				);
 			}
