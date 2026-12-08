@@ -1,6 +1,6 @@
 {
   "name": "wordpress/real-time-collaboration",
-  "description": "Pluggable real-time collaboration engines and transports for the Gutenberg collaborative-editing framework.",
+  "description": "Server-aware real-time collaboration for the block editor.",
   "type": "wordpress-plugin",
   "license": "GPL-2.0-or-later",
   "require": {
