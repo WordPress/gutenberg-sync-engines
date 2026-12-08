@@ -53,7 +53,6 @@
     "redis:project": "node -e 'require(\"@wordpress/env/lib/config\").loadConfig(process.cwd(), process.env.WP_RTC_WP_ENV_CONFIG || \".wp-env.json\").then(c => console.log(require(\"node:path\").basename(c.workDirectoryPath))).catch(e => { console.error(e.message); process.exitCode = 1; })'",
     "redis:start": "REDIS_PROJECT=$(npm run --silent redis:project) && REDIS_NAME=\"$REDIS_PROJECT-redis\" && (docker start \"$REDIS_NAME\" 2>/dev/null || docker run -d --rm --name \"$REDIS_NAME\" --network \"${REDIS_PROJECT}_default\" --network-alias sync-redis redis:7.4-alpine redis-server --save \"\" --appendonly no) && REDIS_ATTEMPTS=0 && until docker exec \"$REDIS_NAME\" redis-cli ping; do REDIS_ATTEMPTS=$((REDIS_ATTEMPTS + 1)); [ \"$REDIS_ATTEMPTS\" -lt 15 ] || exit 1; sleep 1; done",
     "redis:stop": "REDIS_PROJECT=$(npm run --silent redis:project) && REDIS_NAME=\"$REDIS_PROJECT-redis\" && docker info >/dev/null && if docker container inspect \"$REDIS_NAME\" >/dev/null 2>&1; then docker stop \"$REDIS_NAME\"; fi",
-    "release": "node bin/release.mjs",
     "rtc:http": "node ./tests/e2e/bin/rtc-dev.mjs --mode=http",
     "rtc:ws": "node ./tests/e2e/bin/rtc-dev.mjs --mode=websockets",
     "start": "wp-scripts start",
