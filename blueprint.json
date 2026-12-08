@@ -1,6 +1,6 @@
 {
   "$schema": "https://playground.wordpress.net/blueprint-schema.json",
-  "landingPage": "/wp-admin/post-new.php",
+  "landingPage": "/wp-admin/?rtc_demo",
   "login": true,
   "steps": [
     {
@@ -22,6 +22,14 @@
       },
       "options": {
         "activate": true
+      }
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/mu-plugins/rtc-playground-demo.php",
+      "data": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/WordPress/real-time-collaboration/trunk/tests/playground/demo.php"
       }
     },
     {
