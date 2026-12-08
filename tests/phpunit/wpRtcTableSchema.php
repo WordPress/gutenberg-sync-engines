@@ -147,7 +147,7 @@ class Tests_Collaboration_WpSyncTableSchema extends WP_UnitTestCase {
 		global $wpdb;
 
 		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
-			define( 'WP_UNINSTALL_PLUGIN', 'wp-real-time-collaboration/wp-real-time-collaboration.php' );
+			define( 'WP_UNINSTALL_PLUGIN', 'real-time-collaboration/real-time-collaboration.php' );
 		}
 		include dirname( WP_RTC_FILE ) . '/uninstall.php';
 

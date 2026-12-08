@@ -218,7 +218,7 @@ const settle = async () => {
 };
 
 const FILTER = 'sync.providers';
-const HOOK = 'wp-real-time-collaboration/provider-review-test';
+const HOOK = 'real-time-collaboration/provider-review-test';
 
 const context: EntitySyncContext = {
 	getSyncConfig: () => ( {} ),

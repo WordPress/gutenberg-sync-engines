@@ -20,7 +20,7 @@
     "afterDestroy": "npm run redis:destroy"
   },
   "mappings": {
-    "wp-content/plugins/wp-real-time-collaboration": ".",
+    "wp-content/plugins/real-time-collaboration": ".",
     "wp-content/plugins/gutenberg-test-plugins": "./gutenberg/packages/e2e-tests/plugins",
     "wp-content/plugins/wp-rtc-test-plugins": "./tests/e2e/plugins",
     "wp-content/mu-plugins/wp-rtc-bench-log.php": "./tests/benchmarks/host/mu-bench-log.php"

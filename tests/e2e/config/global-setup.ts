@@ -69,16 +69,16 @@ async function globalSetup( config: FullConfig ) {
 		} );
 	}
 	const copies = plugins.filter(
-		( { name } ) => 'WP Real-Time Collaboration' === name
+		( { name } ) => 'Real-Time Collaboration' === name
 	);
 	if ( ! copies.some( ( { status } ) => 'active' === status ) ) {
 		const preferred =
 			copies.find( ( { plugin } ) =>
-				plugin.startsWith( 'wp-real-time-collaboration/' )
+				plugin.startsWith( 'real-time-collaboration/' )
 			) ?? copies[ 0 ];
 		if ( ! preferred ) {
 			throw new Error(
-				'The wp-real-time-collaboration plugin is not installed on the tests site.'
+				'The real-time-collaboration plugin is not installed on the tests site.'
 			);
 		}
 		await requestUtils.rest( {

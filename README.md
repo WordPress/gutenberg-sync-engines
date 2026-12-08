@@ -1,4 +1,4 @@
-# WP Real-Time Collaboration
+# Real-Time Collaboration
 
 An exploratory WordPress plugin for trying out **server-aware** real-time
 collaboration in Gutenberg. It provides one sync **engine**, intent-log
@@ -39,7 +39,7 @@ environments and both Playground blueprints install it.
 1. Install and activate the Presence API.
 2. Install the plugin zip and activate it. Build the zip with
    `npm run plugin-zip`, or take one from the
-   [releases page](https://github.com/Automattic/wp-real-time-collaboration/releases/latest).
+   [releases page](https://github.com/WordPress/real-time-collaboration/releases/latest).
    Activation creates the storage tables and switches real-time
    collaboration on.
 3. Open the same post in two browsers as two users and type. Changes

@@ -23,8 +23,8 @@
     },
     {
       "step": "activatePlugin",
-      "pluginName": "WP Real-Time Collaboration",
-      "pluginPath": "wp-real-time-collaboration/wp-real-time-collaboration.php"
+      "pluginName": "Real-Time Collaboration",
+      "pluginPath": "real-time-collaboration/real-time-collaboration.php"
     },
     {
       "step": "runPHP",

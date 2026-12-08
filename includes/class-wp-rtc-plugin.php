@@ -421,7 +421,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 				return;
 			}
 			echo '<div class="notice notice-error"><p>';
-			echo esc_html__( 'WP Real-Time Collaboration could not create its collaboration storage tables (the database user may lack the CREATE TABLE privilege). Real-time collaboration is running on the slower post-meta storage until they exist; run "wp collaboration storage install" once the privilege is granted.', 'wp-real-time-collaboration' );
+			echo esc_html__( 'Real-Time Collaboration could not create its collaboration storage tables (the database user may lack the CREATE TABLE privilege). Real-time collaboration is running on the slower post-meta storage until they exist; run "wp collaboration storage install" once the privilege is granted.', 'real-time-collaboration' );
 			echo '</p></div>';
 		}
 	}

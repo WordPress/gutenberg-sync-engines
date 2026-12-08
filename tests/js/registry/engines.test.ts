@@ -85,7 +85,7 @@ describe( 'the engine registry', () => {
 	} );
 
 	it( 'lets other code add an engine through the sync.engines filter', () => {
-		const namespace = 'wp-real-time-collaboration/engines-test';
+		const namespace = 'real-time-collaboration/engines-test';
 
 		addFilter( 'sync.engines', namespace, ( engines: unknown[] ) => [
 			...engines,

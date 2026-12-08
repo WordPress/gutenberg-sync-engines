@@ -52,7 +52,7 @@ const repoUrl = ( () => {
 	} catch {
 		// No origin remote — fall through.
 	}
-	return 'https://github.com/Automattic/wp-real-time-collaboration';
+	return 'https://github.com/WordPress/real-time-collaboration';
 } )();
 
 /**
@@ -139,7 +139,7 @@ run( 'npm', [ 'version', type, '--no-git-tag-version' ] );
 const version = JSON.parse( readFileSync( 'package.json', 'utf8' ) ).version;
 
 // Plugin header + version constant.
-const entryPath = 'wp-real-time-collaboration.php';
+const entryPath = 'real-time-collaboration.php';
 let entry = readFileSync( entryPath, 'utf8' );
 const stamped = entry
 	.replace( /^( \* Version:\s+).*$/m, `$1${ version }` )

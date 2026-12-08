@@ -47,7 +47,7 @@ function wp( wpArgs ) {
 }
 
 // PHPUnit leaves both plugins inactive, and the benchmark needs them.
-wp( [ 'plugin', 'activate', 'presence-api', 'wp-real-time-collaboration' ] );
+wp( [ 'plugin', 'activate', 'presence-api', 'real-time-collaboration' ] );
 
 const forwarded = [];
 for ( const key of [ 'history', 'samples' ] ) {
