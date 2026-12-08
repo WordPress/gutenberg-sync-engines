@@ -59,7 +59,8 @@
   ],
   "packages": {
     ".": {
-      "package-name": "real-time-collaboration"
+      "package-name": "real-time-collaboration",
+      "release-as": "0.1.0"
     }
   },
   "last-release-sha": "d39c0b9d1eb23d13070c3e5c89d163ecc1d321f3"
