@@ -10,6 +10,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! function_exists( 'wp_rtc_is_enabled_setting' ) ) {
 	/**
 	 * The plugin's own on/off setting for real-time collaboration.

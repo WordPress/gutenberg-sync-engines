@@ -5,6 +5,10 @@
  * @package gutenberg
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_Intent_Log_Rich_Text' ) ) {
 
 	/**

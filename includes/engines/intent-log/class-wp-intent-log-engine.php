@@ -5,6 +5,10 @@
  * @package gutenberg
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 	/**
@@ -437,7 +441,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				unset( $this->room_state[ $room ] );
 				return new WP_Error(
 					'rest_sync_storage_error',
-					__( 'Failed to store sync update.', 'gutenberg' ),
+					__( 'Failed to store sync update.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
 			}
@@ -625,7 +629,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( ! $stored ) {
 					return new WP_Error(
 						'rest_sync_storage_error',
-						__( 'Failed to store sync update.', 'gutenberg' ),
+						__( 'Failed to store sync update.', 'real-time-collaboration' ),
 						array( 'status' => 500 )
 					);
 				}
@@ -690,7 +694,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( ! $stored ) {
 						return new WP_Error(
 							'rest_sync_storage_error',
-							__( 'Failed to store sync update.', 'gutenberg' ),
+							__( 'Failed to store sync update.', 'real-time-collaboration' ),
 							array( 'status' => 500 )
 						);
 					}
@@ -904,7 +908,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( ! $stored ) {
 						return new WP_Error(
 							'rest_sync_storage_error',
-							__( 'Failed to store sync update.', 'gutenberg' ),
+							__( 'Failed to store sync update.', 'real-time-collaboration' ),
 							array( 'status' => 500 )
 						);
 					}
@@ -998,7 +1002,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( ! $stored ) {
 					return new WP_Error(
 						'rest_sync_storage_error',
-						__( 'Failed to store sync update.', 'gutenberg' ),
+						__( 'Failed to store sync update.', 'real-time-collaboration' ),
 						array( 'status' => 500 )
 					);
 				}
@@ -1107,7 +1111,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( ! $stored ) {
 						return new WP_Error(
 							'rest_sync_storage_error',
-							__( 'Failed to store sync update.', 'gutenberg' ),
+							__( 'Failed to store sync update.', 'real-time-collaboration' ),
 							array( 'status' => 500 )
 						);
 					}
@@ -2449,7 +2453,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			) {
 				return new WP_Error(
 					'rest_sync_storage_error',
-					__( 'Failed to store the room genesis snapshot.', 'gutenberg' ),
+					__( 'Failed to store the room genesis snapshot.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
 			}
@@ -2457,7 +2461,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if ( ! $this->add_row( $room, 0, self::UPDATE_TYPE_SNAPSHOT, array( 'doc' => $genesis ) ) ) {
 				return new WP_Error(
 					'rest_sync_storage_error',
-					__( 'Failed to store the room genesis snapshot.', 'gutenberg' ),
+					__( 'Failed to store the room genesis snapshot.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
 			}

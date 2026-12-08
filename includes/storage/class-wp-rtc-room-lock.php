@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 	/**
 	 * A per-room advisory lock built the way WordPress Core builds locks.
@@ -201,7 +205,7 @@ if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 
 			return new WP_Error(
 				'rest_sync_room_busy',
-				__( 'The room is busy processing another request. Retry shortly.', 'gutenberg' ),
+				__( 'The room is busy processing another request. Retry shortly.', 'real-time-collaboration' ),
 				array( 'status' => 503 )
 			);
 		}

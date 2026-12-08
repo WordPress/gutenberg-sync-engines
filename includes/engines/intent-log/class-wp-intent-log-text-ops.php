@@ -5,6 +5,10 @@
  * @package gutenberg
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 use Automattic\Delta\Delta;
 use Automattic\Delta\EncodingException;
 use Automattic\Delta\Utf16;

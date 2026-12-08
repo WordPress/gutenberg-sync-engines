@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! interface_exists( 'WP_RTC_Tab_List_Backend' ) ) {
 	/**
 	 * A per-tab store for the editor tabs open on a room, plugged in via

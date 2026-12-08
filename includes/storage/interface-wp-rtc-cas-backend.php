@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! interface_exists( 'WP_RTC_CAS_Backend' ) ) {
 	/**
 	 * A substitute compare-and-swap implementation (e.g. Redis), plugged

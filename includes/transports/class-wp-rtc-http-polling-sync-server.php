@@ -320,7 +320,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return new WP_Error(
 				'rest_cannot_edit',
-				__( 'You do not have permission to perform this action', 'gutenberg' ),
+				__( 'You do not have permission to perform this action', 'real-time-collaboration' ),
 				array( 'status' => rest_authorization_required_code() )
 			);
 		}
@@ -336,7 +336,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 			if ( $this->is_client_id_owned_by_another_user( $room, $client_id, $wp_user_id ) ) {
 				return new WP_Error(
 					'rest_cannot_edit',
-					__( 'Client ID is already in use by another user.', 'gutenberg' ),
+					__( 'Client ID is already in use by another user.', 'real-time-collaboration' ),
 					array( 'status' => 403 )
 				);
 			}
@@ -352,7 +352,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 				'rest_cannot_edit',
 				sprintf(
 					/* translators: %s: Comma-separated list of room names. */
-					__( 'You do not have permission to sync one or more entities: %s.', 'gutenberg' ),
+					__( 'You do not have permission to sync one or more entities: %s.', 'real-time-collaboration' ),
 					implode( ', ', $forbidden_rooms )
 				),
 				array(
@@ -381,7 +381,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 		if ( is_string( $body ) && strlen( $body ) > self::MAX_BODY_SIZE ) {
 			return new WP_Error(
 				'rest_sync_body_too_large',
-				__( 'Request body is too large.', 'gutenberg' ),
+				__( 'Request body is too large.', 'real-time-collaboration' ),
 				array( 'status' => 413 )
 			);
 		}
@@ -769,7 +769,7 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 			'rest_sync_engine_mismatch',
 			sprintf(
 				/* translators: 1: Room identifier. 2: Sync engine identifier. */
-				__( 'Sync engine mismatch for room %1$s: the room requires engine %2$s.', 'gutenberg' ),
+				__( 'Sync engine mismatch for room %1$s: the room requires engine %2$s.', 'real-time-collaboration' ),
 				$room,
 				$engine->get_slug() . ' v' . $engine->get_protocol_version()
 			),
