@@ -36,7 +36,7 @@ grep -qFx "Stable tag: ${VERSION}" readme.txt \
 npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
 
 # git grep exits 1 when nothing matches, which pipefail would turn into a silent failure.
-{ git grep -lz 'n\.e\.x\.t' -- . ':!gutenberg' ':!.github' ':!bin/sync-versions.sh' ':!AGENTS.md' || true; } \
+{ git grep -lz 'n\.e\.x\.t' -- . ':!gutenberg' ':!.github' ':!CHANGELOG.md' ':!bin/sync-versions.sh' ':!AGENTS.md' || true; } \
 	| while IFS= read -r -d '' file; do
 		sed -i.bak "s/n\.e\.x\.t/${VERSION}/g" "$file"
 		rm -f "${file}.bak"
