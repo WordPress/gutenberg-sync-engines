@@ -4,7 +4,7 @@
  * Description: Access the WordPress collaboration working copy through MCP.
  * Requires at least: 7.0
  * Requires PHP: 7.4
- * Requires Plugins: wp-real-time-collaboration
+ * Requires Plugins: real-time-collaboration
  * License: GPL-2.0-or-later
  *
  * @package WPRealTimeCollaboration
