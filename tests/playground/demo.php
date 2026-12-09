@@ -1,8 +1,8 @@
 <?php
 /**
- * Playground demo: two people already in a post, one of whom keeps writing.
+ * Playground demo: a Presence Scene puts two people in a post, and they write into it while it is open.
  *
- * The blueprint copies this file into mu-plugins. It is not part of the plugin.
+ * The blueprint copies this file and `scenes/` into mu-plugins, beside Presence API's scene demo helper. It is not part of the plugin.
  *
  * @package WPRealTimeCollaboration
  */
@@ -11,155 +11,103 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const RTC_DEMO_PEOPLE = array(
-	'priya'  => 'Priya Patel',
-	'marcus' => 'Marcus Lee',
+add_filter(
+	'wp_presence_scene_libraries',
+	static function ( $folders ) {
+		$folders[] = __DIR__ . '/rtc-playground-scenes';
+		return $folders;
+	}
 );
 
-const RTC_DEMO_LINES = array(
-	'Priya: I can book the meeting room for Thursday afternoon.',
-	'Priya: Marcus, could you bring the printed handouts?',
-	'Priya: Lunch is sorted, sandwiches arrive at noon.',
-	'Priya: Let us keep the first session to forty minutes.',
-	'Priya: I will send the calendar invite once this is final.',
-	'Priya: Anything missing? Add it right here.',
-);
-
-/**
- * Creates the demo people and post once, and returns the post ID.
- *
- * @return int The demo post, or 0 when it cannot be created.
- */
-function rtc_demo_post_id() {
-	$post_id = (int) get_option( 'rtc_demo_post' );
-	if ( $post_id && get_post( $post_id ) ) {
-		return $post_id;
-	}
-
-	foreach ( RTC_DEMO_PEOPLE as $login => $name ) {
-		if ( ! username_exists( $login ) ) {
-			wp_insert_user(
-				array(
-					'user_login'   => $login,
-					'user_pass'    => wp_generate_password(),
-					'user_email'   => $login . '@example.com',
-					'display_name' => $name,
-					'role'         => 'editor',
-				)
-			);
-		}
-	}
-
-	$post_id = wp_insert_post(
-		array(
-			'post_title'   => 'Team offsite plan',
-			'post_status'  => 'draft',
-			'post_author'  => 1,
-			'post_content' => "<!-- wp:paragraph -->\n<p>Here is the plan for next week. Add your notes anywhere, everyone in this post sees them as you type.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Agenda</h2>\n<!-- /wp:heading -->\n\n<!-- wp:list -->\n<ul class=\"wp-block-list\"><!-- wp:list-item -->\n<li>Welcome and goals</li>\n<!-- /wp:list-item -->\n\n<!-- wp:list-item -->\n<li>Roadmap review</li>\n<!-- /wp:list-item -->\n\n<!-- wp:list-item -->\n<li>Planning for the next quarter</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->\n\n<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Notes</h2>\n<!-- /wp:heading -->",
-		)
-	);
-	update_option( 'rtc_demo_post', (int) $post_id );
-	update_option( 'rtc_demo_lines_written', 0 );
-	return (int) $post_id;
-}
-
-/**
- * Keeps both demo people present in the post, the way an open editor tab would.
- */
-function rtc_demo_refresh_presence() {
-	$post_id = rtc_demo_post_id();
-	if ( ! $post_id || ! function_exists( 'wp_set_presence' ) || ! function_exists( 'wp_presence_post_room' ) ) {
-		return;
-	}
-	$room = wp_presence_post_room( $post_id );
-	foreach ( array_keys( RTC_DEMO_PEOPLE ) as $login ) {
-		$user = get_user_by( 'login', $login );
-		if ( ! $user ) {
-			continue;
-		}
-		wp_set_presence(
-			$room,
-			'wp-rtc-' . ( 1000 + $user->ID ),
-			array(
-				'collaboratorInfo' => array(
-					'id'          => $user->ID,
-					'name'        => $user->display_name,
-					'slug'        => $user->user_nicename,
-					'avatar_urls' => rest_get_avatar_urls( $user ),
-					'browserType' => 'Chrome',
-					'enteredAt'   => time() * 1000,
-				),
-			),
-			array(
-				'user_id'  => $user->ID,
-				'date_gmt' => gmdate( 'Y-m-d H:i:s' ),
-			)
+add_filter(
+	'wp_presence_scene_steps',
+	static function ( $steps ) {
+		$steps['typeLive'] = array(
+			'callback' => 'rtc_demo_type_live',
+			'fields'   => array( 'post', 'text' ),
+			'label'    => '%1$s types into %2$s while it is open',
 		);
+		return $steps;
 	}
-}
+);
+
+add_action( 'wp_presence_scene_actor_beat', 'rtc_demo_keep_present', 10, 2 );
 
 /**
- * Adds Priya's next line to the post, merged into the open editors, at most every eight seconds.
+ * Adds a paragraph to the open post through the merge a server-side writer uses (docs/protocol.md).
+ *
+ * @param WP_Presence_Scene_Actor $actor  The actor, who is the current user.
+ * @param array                   $fields The post ID and the text.
+ *
+ * @throws RuntimeException When the post has no room to merge with, or the save fails.
  */
-function rtc_demo_write_next_line() {
-	$written = (int) get_option( 'rtc_demo_lines_written' );
-	if ( $written >= count( RTC_DEMO_LINES ) || get_transient( 'rtc_demo_wait' ) ) {
-		return;
-	}
-	set_transient( 'rtc_demo_wait', 1, 8 );
-
-	$post_id = rtc_demo_post_id();
-	$priya   = get_user_by( 'login', 'priya' );
-	if ( ! $post_id || ! $priya ) {
-		return;
-	}
-
-	$visitor = get_current_user_id();
-	wp_set_current_user( $priya->ID );
-
-	$request = new WP_REST_Request( 'GET', '/wp/v2/posts/' . $post_id );
+function rtc_demo_type_live( $actor, array $fields ) {
+	$request = new WP_REST_Request( 'GET', '/wp/v2/posts/' . $fields['post'] );
 	$request->set_param( 'context', 'edit' );
 	$request->set_param( '_fields', 'collaboration' );
 	$room = rest_do_request( $request )->get_data();
 
-	if ( isset( $room['collaboration']['seq'], $room['collaboration']['content'] ) ) {
-		$line = esc_html( RTC_DEMO_LINES[ $written ] );
-		wp_update_post(
-			array(
-				'ID'                  => $post_id,
-				'post_content'        => $room['collaboration']['content'] . "\n\n<!-- wp:paragraph -->\n<p>{$line}</p>\n<!-- /wp:paragraph -->",
-				'intent_log_base_seq' => (int) $room['collaboration']['seq'],
-			)
-		);
-		update_option( 'rtc_demo_lines_written', $written + 1 );
+	if ( ! isset( $room['collaboration']['seq'], $room['collaboration']['content'] ) ) {
+		throw new RuntimeException( 'The post has no room to merge with.' );
 	}
 
-	wp_set_current_user( $visitor );
+	$text   = esc_html( $fields['text'] );
+	$result = wp_update_post(
+		array(
+			'ID'                  => $fields['post'],
+			'post_content'        => $room['collaboration']['content'] . "\n\n<!-- wp:paragraph -->\n<p>{$text}</p>\n<!-- /wp:paragraph -->",
+			'intent_log_base_seq' => (int) $room['collaboration']['seq'],
+		),
+		true
+	);
+
+	if ( is_wp_error( $result ) ) {
+		throw new RuntimeException( esc_html( $result->get_error_message() ) );
+	}
 }
 
-add_action( 'wp_loaded', 'rtc_demo_refresh_presence' );
-
-// Priya only writes while someone has the post open, which is when the editor polls.
-add_filter(
-	'rest_pre_dispatch',
-	static function ( $result, $server, $request ) {
-		if ( '/wp-rtc/v1/updates' === $request->get_route() ) {
-			rtc_demo_write_next_line();
-		}
-		return $result;
-	},
-	10,
-	3
-);
-
-// `?rtc_demo` opens the demo post.
-add_action(
-	'admin_init',
-	static function () {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( isset( $_GET['rtc_demo'] ) ) {
-			wp_safe_redirect( get_edit_post_link( rtc_demo_post_id(), 'raw' ) );
-			exit;
-		}
+/**
+ * Sends the presence state an open editor tab sends, on each Heartbeat of an actor who has a post open.
+ *
+ * @param WP_Presence_Scene_Actor $actor  The actor, who is the current user.
+ * @param array                   $client The screen and post they have open.
+ */
+function rtc_demo_keep_present( $actor, array $client ) {
+	if ( ! $client['post'] ) {
+		return;
 	}
-);
+
+	$room   = wp_presence_post_room( $client['post'] );
+	$engine = ( new WP_RTC_Engine_Registry( wp_rtc_get_storage() ) )->get_engine_for_room( $room );
+	$user   = wp_get_current_user();
+	if ( ! $engine ) {
+		return;
+	}
+
+	$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
+	$request->set_body_params(
+		array(
+			'rooms' => array(
+				array(
+					'room'            => $room,
+					'client_id'       => 1000 + $user->ID,
+					'after'           => 0,
+					'engine'          => $engine->get_slug(),
+					'engine_protocol' => $engine->get_protocol_version(),
+					'awareness'       => array(
+						'collaboratorInfo' => array(
+							'id'          => $user->ID,
+							'name'        => $user->display_name,
+							'slug'        => $user->user_nicename,
+							'avatar_urls' => rest_get_avatar_urls( $user ),
+							'browserType' => 'Chrome',
+							'enteredAt'   => strtotime( $user->user_registered . ' UTC' ) * 1000,
+						),
+					),
+					'updates'         => array(),
+				),
+			),
+		)
+	);
+	rest_do_request( $request );
+}
