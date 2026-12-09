@@ -41,12 +41,12 @@ jobs:
           find staged/real-time-collaboration -path '*/gutenberg' -prune -o -name '*.php' -print0 \
             | xargs -0 -n1 -P 4 php -l > /dev/null
 
-      # The publish job only rewrites this one URL, so any other plugin must come from WordPress.org.
+      # The publish job only rewrites this one URL, so any other plugin must come from WordPress.org, or be Presence Scenes, which has no listing of its own.
       - name: Check the blueprint's shape
         run: |
           jq -e '
             (.steps | map(select(.step == "installPlugin" and .pluginData.resource == "url" and (.pluginData.url | endswith("/real-time-collaboration.zip")))) | length == 1)
-            and (.steps | map(select(.step == "installPlugin" and .pluginData.resource != "url")) | all(.pluginData.resource == "wordpress.org/plugins"))
+            and (.steps | map(select(.step == "installPlugin" and .pluginData.resource != "url")) | all(.pluginData.resource == "wordpress.org/plugins" or (.pluginData.resource == "git:directory" and .pluginData.url == "https://github.com/WordPress/presence-api" and .pluginData.path == "plugins/presence-scenes")))
           ' blueprint.json > /dev/null
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
