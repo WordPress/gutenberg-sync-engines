@@ -58,6 +58,17 @@ jobs:
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern real-time-collaboration.zip --dir build
           unzip -q build/real-time-collaboration.zip -d build
+      # The deploy skips a version .org already has, so a zip tagged there under the wrong version could not be replaced by a later run.
+      - name: Check the zip is the version the tag names
+        env:
+          VERSION: ${{ steps.inputs.outputs.version }}
+        run: |
+          HEADER="$(sed -n 's/^ \* Version: *//p' build/real-time-collaboration/real-time-collaboration.php)"
+          STABLE="$(sed -n 's/^Stable tag: *//p' build/real-time-collaboration/readme.txt)"
+          if [ "$HEADER" != "$VERSION" ] || [ "$STABLE" != "$VERSION" ]; then
+            echo "::error::The tag names $VERSION, but the zip's plugin header says '$HEADER' and its readme.txt says '$STABLE'."
+            exit 1
+          fi
       - name: Deploy to WordPress.org Plugin Directory
         uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2 # stable
         with:
