@@ -794,6 +794,18 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		expect( moved ).toEqual( { selectionStart: end, selectionEnd: end } );
 	} );
 
+	it( 'does not rebuild the document for rows that hold no undo or redo', () => {
+		// A document that cannot be read: applying a row to it would throw.
+		const unreadable = null as unknown as EngineDocument;
+
+		expect(
+			moveSelection( caret( 11 ), [ putBack( 'peer-1' ) ], ids, {
+				isUndoRow: () => false,
+				shown: unreadable,
+			} )?.selectionStart?.offset
+		).toBe( 11 );
+	} );
+
 	it( 'follows an undo and a redo that are shown together', () => {
 		const withoutSecond = edit( shown, 'remove_block', { syncId: 'p2' } );
 		const [ bringBack ] = deriveInverses(

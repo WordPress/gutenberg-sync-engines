@@ -565,9 +565,13 @@ export function moveSelection(
 	}
 
 	// The documents around each of the person's own undo or redo rows.
+	// Rows after the last of them are not applied: nothing reads their
+	// documents, and most writes to the editor have no such row at all.
+	const isUndoRow = rows.map( ( row ) => own?.isUndoRow( row ) ?? false );
+	const lastUndoRow = isUndoRow.lastIndexOf( true );
 	let doc = own?.shown ?? null;
-	const undoSteps = rows.map( ( row ) => {
-		if ( ! own || ! doc ) {
+	const undoSteps = rows.map( ( row, index ) => {
+		if ( ! doc || index > lastUndoRow ) {
 			return null;
 		}
 
@@ -575,7 +579,7 @@ export function moveSelection(
 
 		doc = applyIntent( before, row ).doc;
 
-		return own.isUndoRow( row ) ? { before, after: doc } : null;
+		return isUndoRow[ index ] ? { before, after: doc } : null;
 	} );
 
 	const { selectionStart: start, selectionEnd: end } = selection;
