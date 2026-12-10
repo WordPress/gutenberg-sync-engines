@@ -21,7 +21,7 @@ add_action(
 			'block-edits/apply-intents',
 			array(
 				'label'               => 'Read or edit a collaborative post',
-				'description'         => 'Omit intents to read the live block tree, syncIds, versions and baseSeq. Send native RTC v4 intents to edit the working copy. Check the verdict of each edit. Saving the post is a separate WordPress action.',
+				'description'         => 'Omit intents to read the live block tree, syncIds, versions and baseSeq. Send native RTC v5 intents to edit the working copy. Check the verdict of each edit. Saving the post is a separate WordPress action.',
 				'category'            => 'site',
 				'input_schema'        => array(
 					'type'                 => 'object',
@@ -61,11 +61,11 @@ add_action(
 									),
 									'type'     => array(
 										'type'        => 'string',
-										'description' => 'RTC v4: edit_text, set_text, set_attr, remove_attr, set_property, insert_block, remove_block, move_block, split_block, merge_blocks, transform_block.',
+										'description' => 'RTC v5: edit_text, set_text, set_attr, remove_attr, set_property, insert_block, remove_block, move_block, split_block, merge_blocks, transform_block.',
 									),
 									'payload'  => array( 'type' => 'object' ),
 								),
-								'description' => 'Native v4 envelope. Use a fresh intentId per edit and reuse it on retry. For edit_text, payload takes syncId, field and UTF-16 delta ops; a keep or an insert step can carry attributes to change formats. Optional txnId groups consecutive intents.',
+								'description' => 'Native v5 envelope. Use a fresh intentId per edit and reuse it on retry. For edit_text, payload takes syncId, field and UTF-16 delta ops; a keep or an insert step can carry attributes to change formats. Optional txnId groups consecutive intents.',
 							),
 						),
 					),
@@ -128,7 +128,7 @@ function apply_intents( $input ) {
 						'client_id'       => $input['client_id'],
 						'afterRowId'      => $cursor,
 						'engine'          => 'intent-log',
-						'engine_protocol' => 4,
+						'engine_protocol' => 5,
 						'awareness'       => null,
 						'updates'         => $updates,
 					),

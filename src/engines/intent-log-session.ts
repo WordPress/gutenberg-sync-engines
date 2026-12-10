@@ -54,7 +54,7 @@ export const INTENT_LOG_ENGINE_SLUG = 'intent-log';
  * Protocol version of the intent-log engine. Must match
  * WP_Intent_Log_Engine::PROTOCOL_VERSION on the PHP side.
  */
-export const INTENT_LOG_ENGINE_PROTOCOL = 4;
+export const INTENT_LOG_ENGINE_PROTOCOL = 5;
 
 export { INTENT_LOG_UPDATE_TYPES };
 export type {

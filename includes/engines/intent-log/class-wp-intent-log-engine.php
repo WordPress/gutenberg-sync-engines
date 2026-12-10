@@ -86,7 +86,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		/**
 		 * Engine protocol version. Version 4 replaced the three text edits
 		 * (`insert_text`, `delete_text`, `replace_text`) with one,
-		 * `edit_text`, whose payload is a list of Delta steps.
+		 * `edit_text`, whose payload is a list of Delta steps. Version 5
+		 * renamed row types, fields and verdicts (`held`, `discarded`,
+		 * `decided`, `authorTabId`, `seenVersion`, `set_text`), made a
+		 * format change a step of `edit_text`, and removed `format_text`.
 		 *
 		 * A room remembers the number it was written with (see
 		 * PROTOCOL_META_KEY). A room written with a lower number is started
@@ -95,7 +98,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @since 7.2.0
 		 * @var int
 		 */
-		const PROTOCOL_VERSION = 4;
+		const PROTOCOL_VERSION = 5;
 
 		/**
 		 * Room-meta key that holds the protocol version a room was written

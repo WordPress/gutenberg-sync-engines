@@ -32,7 +32,7 @@ is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
 
 ```json
 { "rooms": [ { "room": "postType/post:123", "client_id": 12345, "afterRowId": 987654,
-               "engine": "intent-log", "engine_protocol": 4, "awareness": {},
+               "engine": "intent-log", "engine_protocol": 5, "awareness": {},
                "updates": [ { "type": "intent", "data": "…" } ],
                "presence_token": "…", "debug": false } ],
   "advisory": { "seq": 7 } }
@@ -81,7 +81,7 @@ marked "client".
 
 | Engine | Type | Sent by | Holds |
 | --- | --- | --- | --- |
-| intent-log (protocol 4) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
+| intent-log (protocol 5) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
 | | `snapshot` | server | A full copy of the document: the first version and later checkpoints. |
 | | `held` | server | An edit held for review. |
 | | `discarded` | server | A marker that an edit was thrown away. |
@@ -90,7 +90,15 @@ marked "client".
 
 Protocol 3 added `seq` and made `engine_protocol` required.
 
-Protocol 4 changed how text edits are sent and combined:
+Protocol 5 gave row types, fields and results the names on this page
+(`held`, `discarded`, `decided`, `authorTabId`, `seenVersion`,
+`set_text`), made a format change a step of a text edit, and stopped
+sending what the other side already has. A room written with a lower
+number is started again from the saved post, and a tab that speaks a
+lower number is refused with the 409 above.
+
+Protocol 4 changed how text edits are sent and combined. The list
+describes them as protocol 5 sends them:
 
 - **One text edit.** `edit_text { syncId, field, ops }` replaces
   `insert_text`, `delete_text` and `replace_text`. `ops` is a list of

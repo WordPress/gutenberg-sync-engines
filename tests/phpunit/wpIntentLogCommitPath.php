@@ -2087,7 +2087,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 
 		( new WP_Intent_Log_Engine( $storage ) )->get_updates_since( $room, 101, 0, array() );
 
-		$this->assertSame( 4, WP_Intent_Log_Engine::PROTOCOL_VERSION );
+		$this->assertSame( 5, WP_Intent_Log_Engine::PROTOCOL_VERSION );
 		$this->assertSame( WP_Intent_Log_Engine::PROTOCOL_VERSION, $storage->get_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY ) );
 		$this->assertSame( WP_Intent_Log_Engine::SLUG, $storage->get_room_engine( $room ) );
 	}
