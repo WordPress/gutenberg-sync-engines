@@ -1935,16 +1935,11 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		}
 	} );
 
-	/*
-	 * A redo puts the caret behind the text it brings back, as the editor
-	 * does without collaboration. The next letter lands after that text.
-	 */
 	test( 'the caret is behind the text a redo brings back', async ( {
 		collaborationUtils,
 		requestUtils,
 		editor,
 	} ) => {
-		// An undo waits until the server has answered the edit.
 		test.setTimeout( 120_000 );
 
 		const post = await requestUtils.createPost( {
@@ -1966,7 +1961,6 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		await page1.keyboard.press( 'End' );
 		await page1.keyboard.type( ' ab', { delay: 50 } );
 
-		// The other editor shows the text once the server has it.
 		await expect(
 			editor2.canvas.locator( '[data-type="core/paragraph"]' ).first()
 		).toHaveText( 'Hello world ab', { timeout: 20000 } );
@@ -1983,18 +1977,12 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			timeout: 20000,
 		} );
 
-		// The person types without touching the caret.
 		await page1.keyboard.type( 'X' );
 		await expect( paragraph ).toHaveText( 'Hello world abX', {
 			timeout: 20000,
 		} );
 	} );
 
-	/*
-	 * An undo that removes the block the caret is in puts the caret at the
-	 * end of the block before, and the redo puts it into the block it
-	 * brings back.
-	 */
 	test( 'the caret follows an undo that removes its block and the redo that brings the block back', async ( {
 		collaborationUtils,
 		requestUtils,
@@ -2029,7 +2017,6 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		await page1.keyboard.press( 'ControlOrMeta+z' );
 		await expect( paragraphs ).toHaveCount( 1, { timeout: 20000 } );
 
-		// The caret is at the end of the paragraph that is left.
 		await expect( async () => {
 			const caret = await page1.evaluate( () => {
 				const blockEditor = (
@@ -2063,7 +2050,6 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		await page1.keyboard.press( 'ControlOrMeta+Shift+z' );
 		await expect( paragraphs ).toHaveCount( 2, { timeout: 20000 } );
 
-		// The person types without touching the caret.
 		await page1.keyboard.type( 'X' );
 		await expect( paragraphs.nth( 1 ) ).toHaveText( 'X', {
 			timeout: 20000,

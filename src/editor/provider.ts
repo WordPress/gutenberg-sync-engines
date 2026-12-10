@@ -205,11 +205,6 @@ interface RecordState {
 	restartFrom: EngineDocument | null;
 	/** The editor's selection after the last batch. */
 	selection?: EditorSelection;
-	/**
-	 * An undo ran and the editor does not show its result yet, noted
-	 * because an undo that takes edits back before the server saw them
-	 * leaves no row to move the caret through.
-	 */
 	undoPending: boolean;
 	/** True while a local batch is being applied to the session. */
 	capturing: boolean;
@@ -1487,8 +1482,6 @@ export function createIntentLogProvider(
 					return false;
 				}
 
-				// The session can write to the editor before the call
-				// returns, and that write clears the mark again.
 				state.undoPending = true;
 
 				const undone = undo.undo( state.session );

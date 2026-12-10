@@ -959,24 +959,12 @@ describe( 'provider: undo', () => {
 		expect( serverText( 'p1' ) ).toBe( 'Oneabc' );
 	} );
 
-	/**
-	 * A caret in a paragraph's content.
-	 *
-	 * @param clientId The paragraph.
-	 * @param offset   Where the caret is.
-	 * @return The selection.
-	 */
 	const caretAt = ( clientId: string, offset: number ) => {
 		const end = { clientId, attributeKey: 'content', offset };
 
 		return { selectionStart: end, selectionEnd: end };
 	};
 
-	/**
-	 * Types " ab" at the end of "One", as one undo step.
-	 *
-	 * @param tab The tab.
-	 */
 	const typeAtEnd = ( tab: Tab ) =>
 		tab.edit(
 			[
@@ -992,12 +980,6 @@ describe( 'provider: undo', () => {
 			caretAt( 'c-1', 6 )
 		);
 
-	/**
-	 * Presses Enter at the end of the last paragraph, "Two": an empty
-	 * paragraph appears and the caret moves into it.
-	 *
-	 * @param tab The tab.
-	 */
 	const pressEnter = ( tab: Tab ) =>
 		tab.edit(
 			[

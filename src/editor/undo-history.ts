@@ -49,7 +49,6 @@ interface Step {
 	members: StepMember[];
 	/** Whether the next batch starts a new step. */
 	closed: boolean;
-	/** Whether the step holds the reverse edits of an undo or a redo. */
 	reverse?: boolean;
 	/**
 	 * Set while an undo or redo of this step waits for the server's
@@ -113,13 +112,6 @@ export interface UndoHistory {
 	/** Redoes the step of a record that was undone last. */
 	redo: ( session: IntentLogSession ) => boolean;
 
-	/**
-	 * Whether an edit is one this history sent to undo or redo a step,
-	 * which the caret follows when the editor shows it.
-	 *
-	 * @param session  The record's session.
-	 * @param intentId The edit's id.
-	 */
 	isReverseEdit: ( session: IntentLogSession, intentId: string ) => boolean;
 
 	/** Closes the current step of every record. */
@@ -152,9 +144,6 @@ export function createUndoHistory(): UndoHistory {
 		Step,
 		{ history: RecordHistory; target: Step }
 	>();
-	// The session whose reverse edits are being made right now, with the
-	// edits its editor had not shown before, kept because the session tells
-	// the editor of each reverse edit before this history learns its id.
 	const reversing = new Map< IntentLogSession, Set< string > >();
 
 	/**

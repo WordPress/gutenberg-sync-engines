@@ -227,34 +227,16 @@ interface TextPlace {
 	offset: number;
 }
 
-/**
- * What following the person's own undo and redo needs.
- */
 export interface OwnUndoRows {
-	/** Whether a row is an edit this tab sent to undo or redo a step. */
 	isUndoRow: ( row: IntentEnvelope ) => boolean;
-	/** The document the editor shows, which the rows apply on top of. */
 	shown: EngineDocument;
 }
 
-/**
- * One of the person's own undo or redo rows: the document before it and
- * the document after it.
- */
 interface UndoStep {
 	before: EngineDocument;
 	after: EngineDocument;
 }
 
-/**
- * The place a caret goes to when an undo removes the block it is in: the
- * end of the block before, or else the start of the block after.
- *
- * @param doc       The document before the block is removed.
- * @param removedId The removed block.
- * @param field     The field the caret was in.
- * @return The place, or null when neither neighbour has that field.
- */
 function placeBeside(
 	doc: EngineDocument,
 	removedId: string,
@@ -285,15 +267,6 @@ function placeBeside(
 	return null;
 }
 
-/**
- * Moves a place through a block the person's own undo or redo removes or
- * brings back.
- *
- * @param place The place, in the document before the row.
- * @param row   The row.
- * @param step  The documents around the row.
- * @return The place after the row, or null when the row is no such edit.
- */
 function movePlaceWithBlock(
 	place: TextPlace,
 	row: IntentEnvelope,
@@ -340,14 +313,6 @@ function movePlaceWithBlock(
 	return null;
 }
 
-/**
- * Where a text edit leaves off: behind the last text it puts in, or where
- * it last took text out.
- *
- * @param ops The steps of the edit.
- * @return The position in the text after the edit, or null when the edit
- *         changes formats only.
- */
 function endOfChange( ops: TextOp[] ): number | null {
 	let at = 0;
 	let end: number | null = null;
@@ -401,8 +366,6 @@ function movePlace(
 			return withBlock;
 		}
 
-		// The caret goes to the text the undo or redo changes, wherever
-		// it was, as it does without collaboration.
 		const end =
 			'edit_text' === row.type && isValidOps( payload.ops )
 				? endOfChange( payload.ops )
@@ -530,7 +493,6 @@ function moveSelectionEnd(
 		field: end.attributeKey,
 		offset: end.offset,
 	};
-	// The person's own undo or redo puts its text in front of the caret.
 	const moved = rows.reduce(
 		( place, row, index ) =>
 			movePlace(
@@ -578,13 +540,6 @@ function moveSelectionEnd(
  * their text. A selected range does not grow around someone else's text:
  * its start moves past text put in exactly there, and its end stays.
  *
- * The person's own undo and redo move the caret as the editor does
- * without collaboration: to the text they change, into a block they bring
- * back, and to the block before when they remove the block it is in.
- *
- *   before "|Hello world", redo puts " ab" back at the end
- *   after  "Hello world ab|": the caret moved from 0 to 14
- *
  * A selection outside a text, or in a block that someone else removed, is
  * returned as it is.
  *
@@ -609,8 +564,6 @@ export function moveSelection(
 		return undefined;
 	}
 
-	// The documents around each of the person's own undo or redo rows,
-	// built only up to the last such row because nothing reads the rest.
 	const isUndoRow = rows.map( ( row ) => own?.isUndoRow( row ) ?? false );
 	const lastUndoRow = isUndoRow.lastIndexOf( true );
 	let doc = own?.shown ?? null;
@@ -684,8 +637,6 @@ function moveSelectionEndByText(
 		?.text;
 
 	if ( undefined !== oldText && ! getBlock( after, syncId ) ) {
-		// The caret's block is gone, so the caret goes beside where it
-		// was when that block is still there.
 		const beside = placeBeside( before, syncId, end.attributeKey );
 		const clientId =
 			beside && getBlock( after, beside.syncId )
@@ -740,9 +691,7 @@ function moveSelectionEndByText(
  * Moves the person's selection by comparing the text before and after: a
  * guess, for the two cases where the edits in between are not known,
  * which are a session that jumped to a newer whole copy of the document
- * and an undo that took edits back before the server saw them. A caret
- * whose block is gone goes to the end of the block before it, or else to
- * the start of the block after it.
+ * and an undo that took edits back before the server saw them.
  *
  * @param selection The editor's selection.
  * @param before    The document the editor showed.

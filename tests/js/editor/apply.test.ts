@@ -700,7 +700,6 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		payload,
 	} );
 
-	// Every row whose id starts with "undo" is the person's own.
 	const own = ( document: EngineDocument ) => ( {
 		isUndoRow: ( candidate: IntentEnvelope ) =>
 			candidate.intentId.startsWith( 'undo' ),
@@ -830,8 +829,6 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 	} );
 
 	it( 'puts the caret into a block a redo brings back', () => {
-		// The editor shows the document without the second paragraph, and
-		// the redo is the reverse of the edit that removed it.
 		const withoutSecond = edit( shown, 'remove_block', { syncId: 'p2' } );
 		const [ bringBack ] = deriveInverses(
 			row( 'removal', 'remove_block', { syncId: 'p2' } ),
@@ -850,7 +847,6 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 	} );
 
 	it( 'does not rebuild the document for rows that hold no undo or redo', () => {
-		// A document that cannot be read: applying a row to it would throw.
 		const unreadable = null as unknown as EngineDocument;
 
 		expect(
