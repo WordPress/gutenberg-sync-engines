@@ -46,10 +46,12 @@ jobs:
           fi
           printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
           printf 'version=%s\n' "${TAG#v}" >> "$GITHUB_OUTPUT"
+      # The plugin's files come from the zip, so the deploy reads only the directory assets from the repository.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: refs/tags/${{ steps.inputs.outputs.tag }}
+          sparse-checkout: .wordpress-org
       # Deploys the zip the release already carries, so .org gets the same files as GitHub without a second 40-minute Gutenberg build.
       - name: Unpack the release zip
         env:
