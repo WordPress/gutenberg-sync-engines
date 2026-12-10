@@ -578,11 +578,9 @@ function moveSelectionEnd(
  * their text. A selected range does not grow around someone else's text:
  * its start moves past text put in exactly there, and its end stays.
  *
- * The person's own undo and redo are followed the way the editor does
- * without collaboration. The caret goes to the text they change, wherever
- * it was: behind text they put back, and to where they take text out. It
- * goes into a block they bring back, and to the block before when they
- * remove the block it is in.
+ * The person's own undo and redo move the caret as the editor does
+ * without collaboration: to the text they change, into a block they bring
+ * back, and to the block before when they remove the block it is in.
  *
  *   before "|Hello world", redo puts " ab" back at the end
  *   after  "Hello world ab|": the caret moved from 0 to 14
@@ -611,9 +609,8 @@ export function moveSelection(
 		return undefined;
 	}
 
-	// The documents around each of the person's own undo or redo rows.
-	// Rows after the last of them are not applied: nothing reads their
-	// documents, and most writes to the editor have no such row at all.
+	// The documents around each of the person's own undo or redo rows,
+	// built only up to the last such row because nothing reads the rest.
 	const isUndoRow = rows.map( ( row ) => own?.isUndoRow( row ) ?? false );
 	const lastUndoRow = isUndoRow.lastIndexOf( true );
 	let doc = own?.shown ?? null;
@@ -687,8 +684,8 @@ function moveSelectionEndByText(
 		?.text;
 
 	if ( undefined !== oldText && ! getBlock( after, syncId ) ) {
-		// The caret's block is gone. The caret goes beside where it was,
-		// when that block is still there.
+		// The caret's block is gone, so the caret goes beside where it
+		// was when that block is still there.
 		const beside = placeBeside( before, syncId, end.attributeKey );
 		const clientId =
 			beside && getBlock( after, beside.syncId )
@@ -741,13 +738,11 @@ function moveSelectionEndByText(
 
 /**
  * Moves the person's selection by comparing the text before and after: a
- * guess, for the two cases where the edits in between are not known. The
- * session jumped to a newer whole copy of the document and never received
- * the rows that led to it, or an undo took the person's edits back before
- * the server saw them, which leaves no row.
- *
- * A caret whose block is gone goes to the end of the block before it, or
- * else to the start of the block after it.
+ * guess, for the two cases where the edits in between are not known,
+ * which are a session that jumped to a newer whole copy of the document
+ * and an undo that took edits back before the server saw them. A caret
+ * whose block is gone goes to the end of the block before it, or else to
+ * the start of the block after it.
  *
  * @param selection The editor's selection.
  * @param before    The document the editor showed.

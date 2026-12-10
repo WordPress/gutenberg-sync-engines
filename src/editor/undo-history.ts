@@ -114,9 +114,8 @@ export interface UndoHistory {
 	redo: ( session: IntentLogSession ) => boolean;
 
 	/**
-	 * Whether an edit is one this history sent to undo or redo a step. The
-	 * editor has not shown such an edit when it is made, and the caret
-	 * follows it when it is shown.
+	 * Whether an edit is one this history sent to undo or redo a step,
+	 * which the caret follows when the editor shows it.
 	 *
 	 * @param session  The record's session.
 	 * @param intentId The edit's id.
@@ -154,8 +153,8 @@ export function createUndoHistory(): UndoHistory {
 		{ history: RecordHistory; target: Step }
 	>();
 	// The session whose reverse edits are being made right now, with the
-	// edits its editor had not shown before. The session tells the editor
-	// of each reverse edit before this history learns the edit's id.
+	// edits its editor had not shown before, kept because the session tells
+	// the editor of each reverse edit before this history learns its id.
 	const reversing = new Map< IntentLogSession, Set< string > >();
 
 	/**

@@ -206,9 +206,9 @@ interface RecordState {
 	/** The editor's selection after the last batch. */
 	selection?: EditorSelection;
 	/**
-	 * An undo ran and the editor does not show its result yet. An undo
-	 * that takes edits back before the server saw them leaves no row to
-	 * move the caret through.
+	 * An undo ran and the editor does not show its result yet, noted
+	 * because an undo that takes edits back before the server saw them
+	 * leaves no row to move the caret through.
 	 */
 	undoPending: boolean;
 	/** True while a local batch is being applied to the session. */
