@@ -205,6 +205,12 @@ interface RecordState {
 	restartFrom: EngineDocument | null;
 	/** The editor's selection after the last batch. */
 	selection?: EditorSelection;
+	/**
+	 * An undo ran and the editor does not show its result yet. An undo
+	 * that takes edits back before the server saw them leaves no row to
+	 * move the caret through.
+	 */
+	undoPending: boolean;
 	/** True while a local batch is being applied to the session. */
 	capturing: boolean;
 	/**
@@ -645,25 +651,24 @@ export function createIntentLogProvider(
 			if ( changed ) {
 				edits.blocks = after;
 
-				// After a reset the rows in between are not known, so
-				// the caret is placed by comparing the two texts.
-				const moved = state.resetPending
-					? moveSelectionByText(
-							state.selection,
-							shown.doc,
-							doc,
-							state.ids
-					  )
-					: moveSelection(
-							state.selection,
-							session.getUnshown(),
-							state.ids,
-							{
+				// After a reset the rows in between are not known, and an
+				// undo of edits the server never saw leaves none, so the
+				// caret is placed by comparing the two texts.
+				const unshown = session.getUnshown();
+				const moved =
+					state.resetPending ||
+					( state.undoPending && 0 === unshown.length )
+						? moveSelectionByText(
+								state.selection,
+								shown.doc,
+								doc,
+								state.ids
+						  )
+						: moveSelection( state.selection, unshown, state.ids, {
 								isUndoRow: ( row ) =>
 									undo.isReverseEdit( session, row.intentId ),
 								shown: shown.doc,
-							}
-					  );
+						  } );
 
 				if ( moved && moved !== state.selection ) {
 					edits.selection = moved;
@@ -681,6 +686,7 @@ export function createIntentLogProvider(
 		}
 
 		state.resetPending = false;
+		state.undoPending = false;
 		setShown( state, doc, session.getSeq() );
 
 		if ( Object.keys( edits ).length > 0 ) {
@@ -1207,6 +1213,7 @@ export function createIntentLogProvider(
 				seedBlocks: null,
 				restartFrom: null,
 				capturing: false,
+				undoPending: false,
 				resetPending: false,
 				pushTimer: null,
 				forcePush: false,
@@ -1476,7 +1483,21 @@ export function createIntentLogProvider(
 			undo: ( kind, name, recordId ) => {
 				const state = stateOf( kind, name, recordId );
 
-				return !! state && undo.undo( state.session );
+				if ( ! state ) {
+					return false;
+				}
+
+				// The session can write to the editor before the call
+				// returns, and that write clears the mark again.
+				state.undoPending = true;
+
+				const undone = undo.undo( state.session );
+
+				if ( ! undone ) {
+					state.undoPending = false;
+				}
+
+				return undone;
 			},
 			redo: ( kind, name, recordId ) => {
 				const state = stateOf( kind, name, recordId );

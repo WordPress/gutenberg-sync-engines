@@ -638,6 +638,31 @@ function moveSelectionEndByText(
 
 	const oldText = getBlock( before, syncId )?.fields[ end.attributeKey ]
 		?.text;
+
+	if ( undefined !== oldText && ! getBlock( after, syncId ) ) {
+		// The caret's block is gone. The caret goes beside where it was,
+		// when that block is still there.
+		const beside = placeBeside( before, syncId, end.attributeKey );
+		const clientId =
+			beside && getBlock( after, beside.syncId )
+				? ids.getClientId( beside.syncId )
+				: undefined;
+
+		if ( ! beside || undefined === clientId ) {
+			return end;
+		}
+
+		return {
+			...end,
+			clientId,
+			offset: Math.min(
+				beside.offset,
+				getBlock( after, beside.syncId )?.fields[ beside.field ]?.text
+					.length ?? 0
+			),
+		};
+	}
+
 	const newText = getBlock( after, syncId )?.fields[ end.attributeKey ]?.text;
 
 	if ( undefined === oldText || undefined === newText ) {
@@ -669,9 +694,13 @@ function moveSelectionEndByText(
 
 /**
  * Moves the person's selection by comparing the text before and after: a
- * guess, for the one case where the edits in between are not known. The
+ * guess, for the two cases where the edits in between are not known. The
  * session jumped to a newer whole copy of the document and never received
- * the rows that led to it.
+ * the rows that led to it, or an undo took the person's edits back before
+ * the server saw them, which leaves no row.
+ *
+ * A caret whose block is gone goes to the end of the block before it, or
+ * else to the start of the block after it.
  *
  * @param selection The editor's selection.
  * @param before    The document the editor showed.

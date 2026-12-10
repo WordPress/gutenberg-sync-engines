@@ -830,3 +830,56 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		} );
 	} );
 } );
+
+describe( 'moving the selection by comparing two texts, when its block is gone', () => {
+	const ids = createBlockIdentityTable();
+
+	ids.link( 'c-1', 'p1' );
+	ids.link( 'c-2', 'p2' );
+	ids.link( 'c-3', 'p3' );
+
+	const before = createDocument( [
+		{ syncId: 'p1', blockType: 'core/paragraph', text: 'One' },
+		{ syncId: 'p2', blockType: 'core/paragraph', text: 'Two' },
+		{ syncId: 'p3', blockType: 'core/paragraph', text: 'Three' },
+	] );
+	const without = ( ...syncIds: string[] ) =>
+		syncIds.reduce(
+			( doc, syncId ) => edit( doc, 'remove_block', { syncId } ),
+			before
+		);
+
+	it( 'puts the caret at the end of the block before', () => {
+		const end = { clientId: 'c-1', attributeKey: 'content', offset: 3 };
+
+		expect(
+			moveSelectionByText(
+				caret( 1, 'c-2' ),
+				before,
+				without( 'p2' ),
+				ids
+			)
+		).toEqual( { selectionStart: end, selectionEnd: end } );
+	} );
+
+	it( 'puts the caret at the start of the block after when there is none before', () => {
+		const end = { clientId: 'c-2', attributeKey: 'content', offset: 0 };
+
+		expect(
+			moveSelectionByText( caret( 1 ), before, without( 'p1' ), ids )
+		).toEqual( { selectionStart: end, selectionEnd: end } );
+	} );
+
+	it( 'leaves the caret alone when the blocks beside it are gone too', () => {
+		const selection = caret( 1, 'c-2' );
+
+		expect(
+			moveSelectionByText(
+				selection,
+				before,
+				without( 'p1', 'p2', 'p3' ),
+				ids
+			)
+		).toBe( selection );
+	} );
+} );
