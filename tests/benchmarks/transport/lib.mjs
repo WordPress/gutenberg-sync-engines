@@ -254,7 +254,7 @@ export async function configureSettings( page, engine, transport ) {
 	if ( ! ( await transportSelect.count() ) ) {
 		throw new Error(
 			'Settings → Collaboration screen not found. Are the gutenberg ' +
-				'and wp-real-time-collaboration plugins active on ' +
+				'and real-time-collaboration plugins active on ' +
 				`${ BASE }?`
 		);
 	}
@@ -326,7 +326,7 @@ export async function ensureCollaborationEnabled( page ) {
 	if ( 200 !== status || ! data ) {
 		throw new Error(
 			`GET /wp/v2/settings returned ${ status }. Is the ` +
-				`wp-real-time-collaboration plugin active on ${ BASE }?`
+				`real-time-collaboration plugin active on ${ BASE }?`
 		);
 	}
 	if ( data[ COLLABORATION_SETTING ] ) {

@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<ruleset name="WP Real-Time Collaboration">
+<ruleset name="Real-Time Collaboration">
 	<description>PHP coding standards, mirroring wordpress-develop.</description>
 
 	<!-- What to scan. -->
@@ -73,7 +73,7 @@
 	<rule ref="WordPress.WP.I18n">
 		<properties>
 			<property name="text_domain" type="array">
-				<element value="wp-real-time-collaboration"/>
+				<element value="real-time-collaboration"/>
 				<element value="gutenberg"/>
 				<element value="default"/>
 			</property>

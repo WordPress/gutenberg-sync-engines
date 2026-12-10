@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 
 	/**
@@ -27,7 +31,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * Option holding the on/off switch for real-time collaboration.
 		 * Unset means on. wp_rtc_is_enabled_setting() reads it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const ENABLED_OPTION = 'wp_rtc_enabled';
@@ -45,7 +49,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * its backup. A site can set another default in code (see
 		 * `wp_rtc_get_default_transport_slug()`).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const TRANSPORT_DEFAULT = 'websocket';
@@ -183,8 +187,8 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 */
 		public static function transport_choices(): array {
 			$labels  = array(
-				'http-polling' => __( 'Short-polling', 'wp-real-time-collaboration' ),
-				'websocket'    => __( 'WebSocket (default)', 'wp-real-time-collaboration' ),
+				'http-polling' => __( 'Short-polling', 'real-time-collaboration' ),
+				'websocket'    => __( 'WebSocket (default)', 'real-time-collaboration' ),
 			);
 			$choices = array();
 
@@ -213,20 +217,20 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				self::DELIVERY_POLLING        => array(
 					'transport'   => 'http-polling',
 					'advisory'    => '',
-					'label'       => __( 'Polling', 'wp-real-time-collaboration' ),
-					'description' => __( 'The editor polls the server on an interval.', 'wp-real-time-collaboration' ),
+					'label'       => __( 'Polling', 'real-time-collaboration' ),
+					'description' => __( 'The editor polls the server on an interval.', 'real-time-collaboration' ),
 				),
 				self::DELIVERY_POLLING_WEBRTC => array(
 					'transport'   => 'http-polling',
 					'advisory'    => self::ADVISORY_WEBRTC,
-					'label'       => __( 'Polling with a WebRTC advisory channel', 'wp-real-time-collaboration' ),
-					'description' => __( 'Peers connect to each other to share announcements and poll for updates only when needed. WebRTC connectivity is not guaranteed. Peers fall back to polling on failure.', 'wp-real-time-collaboration' ),
+					'label'       => __( 'Polling with a WebRTC advisory channel', 'real-time-collaboration' ),
+					'description' => __( 'Peers connect to each other to share announcements and poll for updates only when needed. WebRTC connectivity is not guaranteed. Peers fall back to polling on failure.', 'real-time-collaboration' ),
 				),
 				self::DELIVERY_WEBSOCKET      => array(
 					'transport'   => 'websocket',
 					'advisory'    => self::ADVISORY_WEBRTC,
-					'label'       => __( 'WebSocket, with polling as the backup (default)', 'wp-real-time-collaboration' ),
-					'description' => __( 'Updates are exchanged over a persistent socket connection to the sync daemon. A tab polls until its socket opens and whenever the socket is down. A site with no sync daemon address set does not try the socket: its tabs poll, with a WebRTC advisory channel.', 'wp-real-time-collaboration' ),
+					'label'       => __( 'WebSocket, with polling as the backup (default)', 'real-time-collaboration' ),
+					'description' => __( 'Updates are exchanged over a persistent socket connection to the sync daemon. A tab polls until its socket opens and whenever the socket is down. A site with no sync daemon address set does not try the socket: its tabs poll, with a WebRTC advisory channel.', 'real-time-collaboration' ),
 				),
 			);
 		}
@@ -267,8 +271,8 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 */
 		public function add_menu(): void {
 			add_options_page(
-				__( 'Collaboration', 'wp-real-time-collaboration' ),
-				__( 'Collaboration', 'wp-real-time-collaboration' ),
+				__( 'Collaboration', 'real-time-collaboration' ),
+				__( 'Collaboration', 'real-time-collaboration' ),
 				'manage_options',
 				self::PAGE,
 				array( $this, 'render_page' )
@@ -289,7 +293,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				self::ENABLED_OPTION,
 				array(
 					'type'              => 'boolean',
-					'description'       => __( 'Whether real-time collaboration is switched on', 'wp-real-time-collaboration' ),
+					'description'       => __( 'Whether real-time collaboration is switched on', 'real-time-collaboration' ),
 					'sanitize_callback' => 'rest_sanitize_boolean',
 					'show_in_rest'      => true,
 					'default'           => true,
@@ -324,7 +328,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				self::ADVISORY_OPTION,
 				array(
 					'type'              => 'string',
-					'description'       => __( 'Advisory channel between editor tabs (webrtc-advisory or empty for off)', 'wp-real-time-collaboration' ),
+					'description'       => __( 'Advisory channel between editor tabs (webrtc-advisory or empty for off)', 'real-time-collaboration' ),
 					'sanitize_callback' => array( $this, 'sanitize_advisory' ),
 					'show_in_rest'      => true,
 					'default'           => self::ADVISORY_DEFAULT,
@@ -335,7 +339,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				self::WEBSOCKET_URL_OPTION,
 				array(
 					'type'              => 'string',
-					'description'       => __( 'WebSocket transport server URL (ws:// or wss://; empty for the default host and port)', 'wp-real-time-collaboration' ),
+					'description'       => __( 'WebSocket transport server URL (ws:// or wss://; empty for the default host and port)', 'real-time-collaboration' ),
 					'sanitize_callback' => array( __CLASS__, 'sanitize_websocket_url' ),
 					'show_in_rest'      => true,
 					'default'           => '',
@@ -346,7 +350,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				self::POLLING_INTERVAL_OPTION,
 				array(
 					'type'              => 'integer',
-					'description'       => __( 'HTTP short-polling interval in seconds, 1 to 25 (0 = the default of 5)', 'wp-real-time-collaboration' ),
+					'description'       => __( 'HTTP short-polling interval in seconds, 1 to 25 (0 = the default of 5)', 'real-time-collaboration' ),
 					'sanitize_callback' => array( $this, 'sanitize_polling_interval' ),
 					'show_in_rest'      => true,
 					'default'           => self::POLLING_INTERVAL_DEFAULT,
@@ -357,7 +361,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				self::AWARENESS_INTERVAL_OPTION,
 				array(
 					'type'              => 'integer',
-					'description'       => __( 'Block presence interval in seconds, 0 to 120 (0 = the built-in live cursors)', 'wp-real-time-collaboration' ),
+					'description'       => __( 'Block presence interval in seconds, 0 to 120 (0 = the built-in live cursors)', 'real-time-collaboration' ),
 					'sanitize_callback' => array( $this, 'sanitize_awareness_interval' ),
 					'show_in_rest'      => true,
 					'default'           => 0,
@@ -425,12 +429,12 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 			// One untitled section: the field labels are the headings.
 			add_settings_section( 'wp_rtc_main', '', '__return_null', self::PAGE );
 			$fields = array(
-				array( self::ENABLED_OPTION, __( 'Real-time collaboration', 'wp-real-time-collaboration' ), 'render_enabled_field' ),
-				array( self::DELIVERY_FIELD, __( 'Transport', 'wp-real-time-collaboration' ), 'render_delivery_field' ),
-				array( self::WEBSOCKET_URL_OPTION, __( 'WebSocket server', 'wp-real-time-collaboration' ), 'render_websocket_url_field' ),
-				array( self::POLLING_INTERVAL_OPTION, __( 'Polling interval', 'wp-real-time-collaboration' ), 'render_polling_interval_field' ),
-				array( self::AWARENESS_INTERVAL_OPTION, __( 'Awareness interval', 'wp-real-time-collaboration' ), 'render_awareness_interval_field' ),
-				array( 'wp_rtc_unsaved_information', __( 'Unsaved changes', 'wp-real-time-collaboration' ), 'render_unsaved_field' ),
+				array( self::ENABLED_OPTION, __( 'Real-time collaboration', 'real-time-collaboration' ), 'render_enabled_field' ),
+				array( self::DELIVERY_FIELD, __( 'Transport', 'real-time-collaboration' ), 'render_delivery_field' ),
+				array( self::WEBSOCKET_URL_OPTION, __( 'WebSocket server', 'real-time-collaboration' ), 'render_websocket_url_field' ),
+				array( self::POLLING_INTERVAL_OPTION, __( 'Polling interval', 'real-time-collaboration' ), 'render_polling_interval_field' ),
+				array( self::AWARENESS_INTERVAL_OPTION, __( 'Awareness interval', 'real-time-collaboration' ), 'render_awareness_interval_field' ),
+				array( 'wp_rtc_unsaved_information', __( 'Unsaved changes', 'real-time-collaboration' ), 'render_unsaved_field' ),
 			);
 			foreach ( $fields as list( $id, $label, $renderer ) ) {
 				add_settings_field( $id, $label, array( $this, $renderer ), self::PAGE, 'wp_rtc_main' );
@@ -443,7 +447,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * The hidden field makes an unticked box arrive as "0". Without it
 		 * the form would not post the option at all.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return void
 		 */
@@ -452,8 +456,8 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				'<input type="hidden" name="%1$s" value="0" /><label><input type="checkbox" name="%1$s" id="%1$s" value="1" %2$s /> %3$s</label><p class="description">%4$s</p>',
 				esc_attr( self::ENABLED_OPTION ),
 				checked( wp_rtc_is_enabled_setting(), true, false ),
-				esc_html__( 'Let several people edit the same post at the same time.', 'wp-real-time-collaboration' ),
-				esc_html__( 'When this is off, the editor uses the usual post lock, and the settings below have no effect.', 'wp-real-time-collaboration' )
+				esc_html__( 'Let several people edit the same post at the same time.', 'real-time-collaboration' ),
+				esc_html__( 'When this is off, the editor uses the usual post lock, and the settings below have no effect.', 'real-time-collaboration' )
 			);
 		}
 
@@ -485,7 +489,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 					esc_html(
 						sprintf(
 							/* translators: %s: the transport slug the constant names. */
-							__( 'The WP_COLLABORATION_TRANSPORT constant supplies "%s" as the default. Saving a choice above overrides it.', 'wp-real-time-collaboration' ),
+							__( 'The WP_COLLABORATION_TRANSPORT constant supplies "%s" as the default. Saving a choice above overrides it.', 'real-time-collaboration' ),
 							WP_COLLABORATION_TRANSPORT
 						)
 					)
@@ -505,9 +509,9 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				'<input type="number" min="1" max="25" step="1" name="%1$s" id="%1$s" value="%2$d" class="small-text" /> %3$s<p class="description">%4$s</p>',
 				esc_attr( self::POLLING_INTERVAL_OPTION ),
 				(int) self::polling_interval(),
-				esc_html__( 'seconds', 'wp-real-time-collaboration' ),
+				esc_html__( 'seconds', 'real-time-collaboration' ),
 				wp_kses(
-					__( 'How often a tab asks WordPress for changes, in seconds (1 to 25; the default is <code>5</code>). It applies only while another editor is present whom the tab cannot reach directly through the channel between tabs. When it can reach every editor, it asks only when told to. A background tab asks every 25 seconds.', 'wp-real-time-collaboration' ),
+					__( 'How often a tab asks WordPress for changes, in seconds (1 to 25; the default is <code>5</code>). It applies only while another editor is present whom the tab cannot reach directly through the channel between tabs. When it can reach every editor, it asks only when told to. A background tab asks every 25 seconds.', 'real-time-collaboration' ),
 					array( 'code' => array() )
 				)
 			);
@@ -589,7 +593,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 			$effective = class_exists( 'WP_WebSocket_Sync_Transport' ) ? WP_WebSocket_Sync_Transport::get_socket_url() : '';
 			$this->render_url_input( self::WEBSOCKET_URL_OPTION, self::websocket_url(), $effective );
 			echo '<p class="description">' . wp_kses(
-				__( 'The address of the PHP sync daemon for edits and presence. The proxy must forward WordPress login cookies (use <code>wss://</code> behind TLS in production). If empty, the daemon\'s own host and port are used when either is defined: <code>WP_RTC_WEBSOCKET_HOST</code> and <code>WP_RTC_WEBSOCKET_PORT</code>. If this field is empty and neither is defined, the editor takes the site to have no daemon: it does not try the socket, and polls. The <code>wp_rtc_websocket_url</code> filter overrides this field and makes it read-only.', 'wp-real-time-collaboration' ),
+				__( 'The address of the PHP sync daemon for edits and presence. The proxy must forward WordPress login cookies (use <code>wss://</code> behind TLS in production). If empty, the daemon\'s own host and port are used when either is defined: <code>WP_RTC_WEBSOCKET_HOST</code> and <code>WP_RTC_WEBSOCKET_PORT</code>. If this field is empty and neither is defined, the editor takes the site to have no daemon: it does not try the socket, and polls. The <code>wp_rtc_websocket_url</code> filter overrides this field and makes it read-only.', 'real-time-collaboration' ),
 				array( 'code' => array() )
 			) . '</p>';
 			$this->show_row_for( self::WEBSOCKET_URL_OPTION, array( self::DELIVERY_WEBSOCKET ) );
@@ -616,7 +620,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				esc_attr( $value ),
 				esc_attr( $effective ),
 				has_filter( 'wp_rtc_websocket_url' ) && self::WEBSOCKET_URL_OPTION === $name ? 'readonly' : '',
-				esc_html__( 'Test', 'wp-real-time-collaboration' )
+				esc_html__( 'Test', 'real-time-collaboration' )
 			);
 		}
 
@@ -698,10 +702,10 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		/**
 		 * Explains how the shared working copy is kept.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		public function render_unsaved_field(): void {
-			echo '<p>' . esc_html__( 'Changes received by the server are kept when editors leave or lose their connection. The next editor continues from the shared working copy. Save or publish to update the post.', 'wp-real-time-collaboration' ) . '</p>';
+			echo '<p>' . esc_html__( 'Changes received by the server are kept when editors leave or lose their connection. The next editor continues from the shared working copy. Save or publish to update the post.', 'real-time-collaboration' ) . '</p>';
 		}
 
 		/**
@@ -716,8 +720,8 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				'<input type="number" min="0" max="%5$d" step="1" name="%1$s" id="%1$s" value="%2$d" class="small-text" /> %3$s<p class="description">%4$s</p>',
 				esc_attr( self::AWARENESS_INTERVAL_OPTION ),
 				(int) self::awareness_interval(),
-				esc_html__( 'seconds', 'wp-real-time-collaboration' ),
-				esc_html__( '0 keeps the built-in live cursors. Any other value, up to 120 seconds, replaces cursors with block presence. Once per interval, each editor shares the block they are in, and others see an outline and an avatar on that block. Use this on connections too slow for cursors.', 'wp-real-time-collaboration' ),
+				esc_html__( 'seconds', 'real-time-collaboration' ),
+				esc_html__( '0 keeps the built-in live cursors. Any other value, up to 120 seconds, replaces cursors with block presence. Once per interval, each editor shares the block they are in, and others see an outline and an avatar on that block. Use this on connections too slow for cursors.', 'real-time-collaboration' ),
 				(int) self::AWARENESS_INTERVAL_MAX
 			);
 		}
@@ -735,7 +739,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 			}
 			echo '<div class="wrap">';
 			echo '<h1>' . esc_html( get_admin_page_title() ) . '</h1>';
-			echo '<p>' . esc_html__( 'Choose how editors exchange changes and how often they share their position in the post.', 'wp-real-time-collaboration' ) . '</p>';
+			echo '<p>' . esc_html__( 'Choose how editors exchange changes and how often they share their position in the post.', 'real-time-collaboration' ) . '</p>';
 
 			/*
 			 * The switch on this screen works through a filter that
@@ -747,7 +751,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 			if ( ! $collaboration_enabled && wp_rtc_is_enabled_setting() ) {
 				printf(
 					'<div class="notice notice-warning"><p>%1$s</p></div>',
-					esc_html__( 'Real-time collaboration is switched on here, but the editor on this site does not support it, so these settings have no effect yet. It needs a version of the Gutenberg plugin that lets another plugin switch collaboration on.', 'wp-real-time-collaboration' )
+					esc_html__( 'Real-time collaboration is switched on here, but the editor on this site does not support it, so these settings have no effect yet. It needs a version of the Gutenberg plugin that lets another plugin switch collaboration on.', 'real-time-collaboration' )
 				);
 			}
 
@@ -805,14 +809,14 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				$collaboration_enabled ? 'true' : 'false',
 				wp_json_encode(
 					array(
-						'testing'  => __( 'Connecting…', 'wp-real-time-collaboration' ),
-						'disabled' => __( 'Turn on real-time collaboration first.', 'wp-real-time-collaboration' ),
+						'testing'  => __( 'Connecting…', 'real-time-collaboration' ),
+						'disabled' => __( 'Turn on real-time collaboration first.', 'real-time-collaboration' ),
 						/* translators: %s: the WebSocket URL tested. */
-						'timeout'  => __( 'No answer from %s within five seconds.', 'wp-real-time-collaboration' ),
+						'timeout'  => __( 'No answer from %s within five seconds.', 'real-time-collaboration' ),
 						/* translators: %s: the WebSocket URL tested. */
-						'refused'  => __( 'Could not connect to %s from this browser.', 'wp-real-time-collaboration' ),
+						'refused'  => __( 'Could not connect to %s from this browser.', 'real-time-collaboration' ),
 						/* translators: %s: the WebSocket URL tested. */
-						'ok'       => __( 'Connected to %s.', 'wp-real-time-collaboration' ),
+						'ok'       => __( 'Connected to %s.', 'real-time-collaboration' ),
 					)
 				)
 			);

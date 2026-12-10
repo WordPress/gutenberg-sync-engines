@@ -114,7 +114,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 					'query'   => array(),
 				);
 			}
-			public function send_http_response( int $status_code, string $reason, string $body = '' ): void {
+			public function send_http_response( int $status_code, string $reason, string $body = '', string $content_type = 'text/plain' ): void {
 				$this->response = array( $status_code, $reason );
 			}
 		};

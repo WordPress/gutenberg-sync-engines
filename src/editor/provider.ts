@@ -1295,7 +1295,7 @@ export function createIntentLogProvider(
 				 */
 				// eslint-disable-next-line no-console
 				console.error(
-					'[wp-real-time-collaboration] Real-time sync stopped with unsent changes:',
+					'[real-time-collaboration] Real-time sync stopped with unsent changes:',
 					updates.map( ( update ) => update.type )
 				);
 				showError(

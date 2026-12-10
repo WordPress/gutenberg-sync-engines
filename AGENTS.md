@@ -5,27 +5,9 @@ and the rules. What the plugin is and how it behaves is in `README.md`
 and `docs/` (start at `docs/README.md`). A room, below, is one post's
 shared editing session.
 
-## Language
-
-- IMPORTANT: Write clear, short sentences as if explaining things to a
-  less-technical friend. Avoid all technical jargon and self-invented
-  terms. Do not use abstract structural metaphors or shorthand arrow
-  chains.
-- Practice "BLUF": Bottom Line Up Front. Start with the main point or
-  conclusion, then provide supporting details.
-- Be as concise as possible without omitting essential information.
-- Before posting something for external consumption, run the draft past
-  a fresh subagent instructed to flag jargon and follow these language
-  rules. Use a model that is skilled at summarizing.
-- If a word is defined in `docs/glossary.md`, it is one of our invented
-  words and belongs in code and design pages, not in an issue's title,
-  problem, or example (`CONTRIBUTING.md` has the rule). Code
-  identifiers in backticks are always fine, and this file and the
-  docs may use a glossary word once it is explained nearby.
-
 ## Repo layout
 
-- `wp-real-time-collaboration.php` — plugin entry.
+- `real-time-collaboration.php` — plugin entry.
 - `includes/` — server PHP: `server/` (what Gutenberg used to provide:
   the engine and transport contracts and registries, room names and
   permissions, routes, the settings printed for the browser, the on/off
@@ -34,28 +16,10 @@ shared editing session.
   `admin/` (the settings screen), `storage/` (tables, room lock),
   `presence/` (who is here, the advisory channel), `diagnostics/`,
   `lib/delta-php/` (the Delta library's PHP port, a pinned copy).
-- `src/` — client TypeScript; `src/index.ts` builds
-  `build/wp-rtc.js`: `engines/` (the intent-log core, its session,
-  and the comparison of two documents), `replica/` (one room's state in
-  the browser: the documents and the one list of everything the server
-  has not answered; see `docs/room-state.md`),
-  `registry/` (the plugin's own transport and engine registries,
-  connection errors, and the types an engine and a transport share),
-  `transports/{http-polling,websocket,advisory}/`,
-  `awareness/`, `review/` (the conflict review cards
-  and dialogs; see `docs/conflict-review.md`),
-  `editor/` (the only folder that talks to the editor.
-  `gutenberg-contract.ts`: every non-public thing the plugin relies on
-  from Gutenberg goes here. `register.ts` hands the engine to core-data.
-  `provider.ts` is the object core-data calls for loads, edits, saves
-  and undo. `capture.ts`, `identity.ts` and `text-change.ts` turn
-  core-data's edit batches into engine edits, `apply.ts` builds editor
-  blocks from the document, `load.ts` matches blocks when a post opens,
-  `post-fields.ts` syncs the title, terms and meta, `block-types.ts`
-  reads block type definitions, `undo-history.ts`,
-  `review-decisions.ts` and `collections.ts` hold undo, review
-  decisions and the list rooms), `debug/inspector.ts`. A lint rule
-  limits `@wordpress/*` imports outside `editor/` (`.eslintrc.js`).
+- `src/` — client TypeScript, built to `build/wp-rtc.js`. Only
+  `editor/` talks to the editor, and `editor/gutenberg-contract.ts`
+  holds everything non-public the plugin relies on from Gutenberg; a
+  lint rule limits `@wordpress/*` imports elsewhere (`.eslintrc.js`).
 - `gutenberg/` — a copy of Gutenberg's `try/sync-engines-intent` branch,
   source only, pinned by `gutenberg-pin.json` (`commit`, `trunk`, and
   `tree`, which must equal `git rev-parse HEAD:gutenberg`). The plugin
@@ -71,7 +35,8 @@ shared editing session.
   (Playwright specs, config, fixture plugins, launchers in `bin/`),
   `benchmarks/`, `debugging/`, `fuzzer/`, `tools/`; each of the last
   four has a README.
-- `bin/` — `build-plugin-zip.sh` and `release.mjs` (humans only).
+- `bin/` — `build-plugin-zip.sh` and `sync-versions.sh`, which the
+  release workflow runs.
 - `blueprint.json` / `blueprint.local.json` — Playground blueprints.
 - `examples/wpvip/` — the WPVIP host adapter for the PHP sync daemon.
 
@@ -169,7 +134,7 @@ Test traps:
   daemon suite started next fails with `Error: 'collaboration' is not a
   registered wp command.` Reactivate both first (this plugin requires
   the Presence API, so activating it alone fails):
-  `npx @wordpress/env --config .wp-env.tests.json run cli wp plugin activate presence-api wp-real-time-collaboration`.
+  `npx @wordpress/env --config .wp-env.tests.json run cli wp plugin activate presence-api real-time-collaboration`.
 - `test:php` and `test:e2e` need the running TESTS env with the Gutenberg copy
   built, and e2e needs `npx playwright install chromium` once. If the
   tests site is not on `:8889`, pass `WP_BASE_URL`. If ANOTHER
@@ -382,10 +347,10 @@ before a big change. A durable lesson from an issue goes here.
   which Gutenberg prints (false in the site editor).
 - The built Gutenberg copy's JS lands at `gutenberg/build/scripts/<pkg>/`.
 - A checkout in a folder with any name other than
-  `wp-real-time-collaboration` (a git worktree, for example) is mounted
+  `real-time-collaboration` (a git worktree, for example) is mounted
   twice: `.wp-env.json` lists `.` in `plugins`, which mounts it under
   the folder's name, AND maps `.` to
-  `wp-content/plugins/wp-real-time-collaboration`. A checkout whose
+  `wp-content/plugins/real-time-collaboration`. A checkout whose
   folder has that name is mounted once. Activating both copies is a
   fatal `Cannot redeclare wp_rtc_bootstrap()`. Keep the
   DIRECTORY-NAME copy active: `wp-env start` re-activates it on every
@@ -403,11 +368,10 @@ before a big change. A durable lesson from an issue goes here.
 
 ## Commits / PRs
 
-- **`CHANGELOG.md` records significant changes only** (a new feature,
-  setting or extension point, or behavior that changes), under
-  **Unreleased**, as part of the change itself, one or two sentences
-  with the issue linked. Not bug fixes, tests, tooling, refactors or
-  docs; the release script lists every merged commit anyway.
+- **Title every pull request as a conventional commit** (`feat:`,
+  `fix:`, `docs:` and so on), since release-please writes
+  `CHANGELOG.md` from the squashed titles. Do not edit
+  `CHANGELOG.md` by hand.
 - **A change to a default, an option name, a filter, a transport slug,
   a REST route or a row type updates the settings screen's text
   (`includes/admin/class-wp-rtc-settings.php`) or
@@ -423,25 +387,9 @@ before a big change. A durable lesson from an issue goes here.
   follows the checkout's git config; do not turn it off.
 - Do **not** open PRs, push to shared branches, or take other
   outward-facing actions unless the user names that specific action.
-- **Releasing is human-only.** Never run `npm run release`, trigger a
-  release workflow, push a `release/*` branch, tag, or bump the version.
-  Use `@since n.e.x.t` in new code.
+- **Releasing is human-only.** Never merge a release-please pull
+  request, tag, or bump the version. Use `@since n.e.x.t` in new code.
 
-## Issues and the loop
+## Issues
 
-Open work lives in GitHub Issues (`gh issue list --label "agent:ready"`).
-A new issue needs two things: what happened, and what you expected. It
-arrives labelled `agent:needs shaping`. An agent investigates and
-rewrites it into the shape in `.github/ISSUE_TEMPLATE/shaped-issue.md`
-(what happens now, an example with numbered steps, what should happen,
-how we will know it is done, notes), then moves the label to
-`agent:ready`. An `agent:in progress` label means someone claimed it
-(add the label and assign yourself in one step, and release it when
-you stop); `agent:held` means it cannot move and a comment says
-what it needs.
-
-Notes about what one cycle did go on the issue as a comment;
-a durable lesson goes in the Traps section of this file.
-
-One issue is one thing. Do not hard-wrap issue bodies: GitHub shows
-every newline, so one paragraph is one line.
+Issues follow `CONTRIBUTING.md`. A durable lesson from one goes in Traps above.

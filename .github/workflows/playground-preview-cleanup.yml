@@ -1,0 +1,38 @@
+name: Playground Preview Cleanup
+
+# Deletes the preview branches of closed pull requests on a schedule, since a forked pull request's close event gets only a read-only token.
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Delete previews of closed pull requests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GH_REPO}/git/matching-refs/heads/preview-pr-" --paginate --jq '.[].ref | ltrimstr("refs/heads/")' \
+            | while read -r branch; do
+              pr="${branch#preview-pr-}"
+              [[ "$pr" =~ ^[1-9][0-9]*$ ]] || continue
+              if [ "$(gh api "repos/${GH_REPO}/pulls/${pr}" --jq '.state')" = 'closed' ]; then
+                echo "Deleting ${branch}."
+                gh api --method DELETE "repos/${GH_REPO}/git/refs/heads/${branch}" --silent
+              fi
+            done

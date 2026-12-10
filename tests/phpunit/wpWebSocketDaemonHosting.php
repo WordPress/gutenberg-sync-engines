@@ -422,7 +422,7 @@ class Tests_Collaboration_WpWebSocketDaemonHosting extends WP_UnitTestCase {
 			public function has_pending_writes(): bool {
 				return false;
 			}
-			public function send_http_response( int $status_code, string $reason, string $body = '' ): void {
+			public function send_http_response( int $status_code, string $reason, string $body = '', string $content_type = 'text/plain' ): void {
 				$this->response = array( $status_code, $body );
 			}
 			public function close(): void {

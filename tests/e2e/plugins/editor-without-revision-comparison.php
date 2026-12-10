@@ -3,7 +3,7 @@
  * Plugin Name: Gutenberg Test Plugin, Editor Without Revision Comparison
  * Description: E2E fixture: makes the editor look like a standalone Gutenberg's, which does not export the revision comparison the conflict review dialogs are built on. It removes those names from the editor package's private APIs before the plugin script reads them, so the dialogs must fall back to their plain text comparison. Active only during the test that opens a conflict card without the revision comparison.
  * Version: 0.0.0-fixture
- * Author: WP Real-Time Collaboration e2e fixtures
+ * Author: Real-Time Collaboration e2e fixtures
  * License: GPL-2.0-or-later
  *
  * @package WPRealTimeCollaboration

@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 
 	/**
@@ -146,6 +150,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			require_once $engines . 'intent-log/class-wp-intent-log-planner.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-rich-text.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-engine.php';
+			require_once $engines . 'intent-log/class-wp-intent-log-document-diff.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-base-seq-preflight.php';
 
 			$transports = WP_RTC_PATH . 'includes/transports/';
@@ -236,7 +241,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 		/**
 		 * Hands the tab list to the Presence API when it is available.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param WP_RTC_Tab_List_Backend|null $backend The backend so far.
 		 * @return WP_RTC_Tab_List_Backend|null Backend to use.
@@ -420,7 +425,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 				return;
 			}
 			echo '<div class="notice notice-error"><p>';
-			echo esc_html__( 'WP Real-Time Collaboration could not create its collaboration storage tables (the database user may lack the CREATE TABLE privilege). Real-time collaboration is running on the slower post-meta storage until they exist; run "wp collaboration storage install" once the privilege is granted.', 'wp-real-time-collaboration' );
+			echo esc_html__( 'Real-Time Collaboration could not create its collaboration storage tables (the database user may lack the CREATE TABLE privilege). Real-time collaboration is running on the slower post-meta storage until they exist; run "wp collaboration storage install" once the privilege is granted.', 'real-time-collaboration' );
 			echo '</p></div>';
 		}
 	}

@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! interface_exists( 'WP_RTC_Lock_Backend' ) ) {
 	/**
 	 * A substitute room-lock implementation (e.g. memcached, Redis),

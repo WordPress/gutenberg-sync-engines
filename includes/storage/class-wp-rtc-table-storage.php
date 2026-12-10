@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- This class IS the storage layer: every query against the plugin's tables lives here. Update rows and engine bookkeeping never go through an object cache (rooms hold unsaved collaborative content; reads must see every write); only presence and the two write-once room keys do, and only on a host with a persistent cache (see the class docblock).
 
 if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
@@ -336,7 +340,7 @@ if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
 		 * Starting a transaction ends one that is already open on the
 		 * connection, so a batch must not be started inside another.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 *
@@ -351,7 +355,7 @@ if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
 		/**
 		 * Stores the writes made since `begin_batch()`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 *
@@ -366,7 +370,7 @@ if ( ! class_exists( 'WP_RTC_Table_Storage' ) ) {
 		/**
 		 * Throws away the writes made since `begin_batch()`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 */

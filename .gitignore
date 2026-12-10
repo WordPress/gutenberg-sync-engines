@@ -18,7 +18,7 @@
 
 # Release packaging output (npm run plugin-zip)
 /dist
-/wp-real-time-collaboration.zip
+/real-time-collaboration.zip
 
 # One-command benchmark runner output (npm run bench)
 /bench-results

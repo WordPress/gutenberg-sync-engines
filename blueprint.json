@@ -1,6 +1,6 @@
 {
   "$schema": "https://playground.wordpress.net/blueprint-schema.json",
-  "landingPage": "/wp-admin/post-new.php",
+  "landingPage": "/wp-admin/edit.php?presence_scene=team-offsite",
   "login": true,
   "steps": [
     {
@@ -17,11 +17,47 @@
       "step": "installPlugin",
       "pluginData": {
         "resource": "url",
-        "url": "https://github.com/Automattic/wp-real-time-collaboration/releases/latest/download/wp-real-time-collaboration.zip",
-        "caption": "Downloading WP Real-Time Collaboration (latest release, bundles Gutenberg)"
+        "url": "https://github.com/WordPress/real-time-collaboration/releases/latest/download/real-time-collaboration.zip",
+        "caption": "Downloading Real-Time Collaboration (latest release, bundles Gutenberg)"
       },
       "options": {
         "activate": true
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "git:directory",
+        "url": "https://github.com/WordPress/presence-api",
+        "ref": "main",
+        "path": "plugins/presence-scenes"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/mu-plugins/rtc-playground-demo.php",
+      "data": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/WordPress/real-time-collaboration/trunk/tests/playground/demo.php"
+      }
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/mu-plugins/rtc-playground-scenes/team-offsite.json",
+      "data": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/WordPress/real-time-collaboration/trunk/tests/playground/scenes/team-offsite.json"
+      }
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/mu-plugins/scene-demo-helper.php",
+      "data": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/WordPress/presence-api/main/tests/e2e/scene-demo-helper.php"
       }
     },
     {

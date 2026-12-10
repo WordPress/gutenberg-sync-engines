@@ -3,8 +3,12 @@
  * WP_RTC_Connection class
  *
  * @package WPRealTimeCollaboration
- * @since n.e.x.t
+ * @since 0.0.3
  */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 
@@ -20,14 +24,14 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 	 *
 	 * The one subclass is WP_WebSocket_Connection (RFC 6455).
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 * @access private
 	 */
 	abstract class WP_RTC_Connection {
 		/**
 		 * Maximum size (in bytes) of an HTTP request head.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var int
 		 */
 		const MAX_REQUEST_HEAD_SIZE = 16384; // 16 KB.
@@ -35,14 +39,14 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Maximum queued output per connection, in bytes (8 MiB).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		const MAX_WRITE_BUFFER_SIZE = 8388608;
 
 		/**
 		 * Underlying stream resource.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var resource
 		 */
 		private $stream;
@@ -50,7 +54,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Buffered bytes read from the socket, not yet consumed.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		private string $read_buffer = '';
@@ -58,7 +62,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Buffered bytes waiting to be written to the socket.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		private string $write_buffer = '';
@@ -66,7 +70,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Whether the framing handshake has completed.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var bool
 		 */
 		private bool $is_open = false;
@@ -74,7 +78,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Whether the connection has been closed.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var bool
 		 */
 		private bool $is_closed = false;
@@ -82,7 +86,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Constructor.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param resource $stream Accepted client stream (non-blocking).
 		 */
@@ -94,7 +98,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Gets the underlying stream resource.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return resource Stream resource.
 		 */
@@ -105,7 +109,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Whether the framing handshake has completed.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool True once the connection is ready to carry traffic.
 		 */
@@ -116,7 +120,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Whether the connection has been closed.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool True if closed.
 		 */
@@ -127,7 +131,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Whether bytes are waiting to be flushed to the socket.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool True if the write buffer is non-empty.
 		 */
@@ -138,7 +142,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Marks the framing handshake complete.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		protected function mark_open(): void {
 			$this->is_open = true;
@@ -147,7 +151,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Reads available bytes from the socket into the buffer.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool False when the peer closed the connection.
 		 */
@@ -156,6 +160,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 				return false;
 			}
 
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- A socket, not a file.
 			$data = fread( $this->stream, 65536 );
 
 			if ( false === $data ) {
@@ -177,7 +182,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		 * The request head is stripped as it is parsed, so whatever follows
 		 * it (the client's first frames) is what this returns.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return string Buffered bytes.
 		 */
@@ -188,7 +193,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Consumes bytes already in the read buffer.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int $length Number of bytes to take.
 		 * @return string The consumed bytes, or '' when fewer are buffered.
@@ -210,7 +215,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		 * The head ends at the blank line; what follows it stays buffered
 		 * for the framing to read.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return array{method: string, path: string, query: array<string, string>, headers: array<string, string>}|null|WP_Error
 		 *         Parsed request, null when the head is incomplete, or WP_Error on a malformed one.
@@ -270,15 +275,16 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		 * Sends a complete plain HTTP response, for answers given before
 		 * the handshake: a health check, a rejection.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
-		 * @param int    $status_code HTTP status code.
-		 * @param string $reason      HTTP reason phrase.
-		 * @param string $body        Response body.
+		 * @param int    $status_code  HTTP status code.
+		 * @param string $reason       HTTP reason phrase.
+		 * @param string $body         Response body.
+		 * @param string $content_type Content-Type of the body.
 		 */
-		public function send_http_response( int $status_code, string $reason, string $body = '' ): void {
+		public function send_http_response( int $status_code, string $reason, string $body = '', string $content_type = 'text/plain' ): void {
 			$response = sprintf( "HTTP/1.1 %d %s\r\n", $status_code, $reason )
-				. "Content-Type: text/plain\r\n"
+				. 'Content-Type: ' . $content_type . "\r\n"
 				. "Cache-Control: no-store\r\n"
 				. 'Content-Length: ' . strlen( $body ) . "\r\n"
 				. "Connection: close\r\n\r\n"
@@ -293,7 +299,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		 * The daemon calls this on its ping tick. The name is the generic
 		 * one; the framing writes the bytes its own protocol uses for it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		final public function send_keepalive(): void {
 			$this->send_ping();
@@ -302,7 +308,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Queues bytes for writing and attempts an immediate flush.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $data Bytes to write.
 		 */
@@ -322,7 +328,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Flushes as much of the write buffer as the socket accepts.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return bool False if the connection failed while writing.
 		 */
@@ -333,7 +339,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 
 			// Intentional silencing: a peer disconnect mid-write raises a
 			// warning; the false return value is handled below.
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- A socket, not a file.
 			$written = @fwrite( $this->stream, $this->write_buffer );
 
 			if ( false === $written ) {
@@ -349,7 +355,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Closes the underlying stream.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 */
 		public function close(): void {
 			if ( $this->is_closed ) {
@@ -362,7 +368,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 			$this->is_open      = false;
 
 			if ( is_resource( $this->stream ) ) {
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- A socket, not a file.
 				@fclose( $this->stream );
 			}
 		}
@@ -370,7 +376,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Completes the framing handshake for a parsed request.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $request Parsed request head.
 		 * @param array $context Framing context, for values the daemon has
@@ -382,7 +388,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Every complete inbound message the client has sent.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @return array<int, array<string, mixed>>|WP_Error Messages, or WP_Error on a protocol violation.
 		 */
@@ -391,7 +397,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		/**
 		 * Delivers one application payload to the client.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $payload UTF-8 text payload.
 		 */
@@ -402,7 +408,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		 *
 		 * Reached through send_keepalive(), which is what the daemon calls.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $payload Optional payload, where the framing has one.
 		 */
@@ -412,7 +418,7 @@ if ( ! class_exists( 'WP_RTC_Connection' ) ) {
 		 * Ends the connection, carrying a close code and reason where the
 		 * framing has them.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int    $code   Close status code.
 		 * @param string $reason Optional close reason.

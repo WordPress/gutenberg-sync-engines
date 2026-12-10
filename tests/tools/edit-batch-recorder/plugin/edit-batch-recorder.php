@@ -4,7 +4,7 @@
  * Description: Test-only. Turns collaboration on and registers a sync provider that only records what Gutenberg sends it. See tests/tools/edit-batch-recorder/README.md.
  * Version: 0.0.1
  *
- * @package wp-real-time-collaboration
+ * @package real-time-collaboration
  */
 
 // Turn collaboration on without the Gutenberg experiment.

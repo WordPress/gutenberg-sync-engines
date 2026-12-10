@@ -30,7 +30,7 @@ import {
 } from './wire';
 
 const FILTER = 'sync.providers';
-const NAMESPACE = 'wp-real-time-collaboration/collections-test';
+const NAMESPACE = 'real-time-collaboration/collections-test';
 
 let wire: WireServer;
 let links: WireLink[] = [];

@@ -1311,7 +1311,7 @@ export function createReplica(
 		doubledAfterReset++;
 		// eslint-disable-next-line no-console
 		console.warn(
-			'[wp-real-time-collaboration] An edit was sent again after a reset, and the server had stored it already. Its text may be there twice.',
+			'[real-time-collaboration] An edit was sent again after a reset, and the server had stored it already. Its text may be there twice.',
 			intentId
 		);
 	}

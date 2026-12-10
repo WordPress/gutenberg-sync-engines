@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Atomic_Option' ) ) {
 	/**
 	 * A tiny compare-and-swap primitive backed by one options-table row.

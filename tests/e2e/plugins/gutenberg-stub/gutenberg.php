@@ -3,7 +3,7 @@
  * Plugin Name: Gutenberg
  * Description: E2E stand-in for a standalone Gutenberg install. The tests environment mounts this directory at wp-content/plugins/gutenberg, so activating it reproduces a site where Gutenberg was already installed before this plugin. Inactive except during the standalone-gutenberg-precedence spec.
  * Version: 0.0.0-stub
- * Author: WP Real-Time Collaboration e2e fixtures
+ * Author: Real-Time Collaboration e2e fixtures
  * License: GPL-2.0-or-later
  *
  * @package WPRealTimeCollaboration

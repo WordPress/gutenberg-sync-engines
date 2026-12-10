@@ -1,0 +1,172 @@
+name: Playground Preview Publish
+
+# Hosts the zip Playground Preview built and comments a launch link on the pull request, with a base-repository token that the build never sees.
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["Playground Preview"]
+    types: [completed]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  actions: read
+  pull-requests: write
+
+jobs:
+  publish:
+    if: >
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      # The base repository's blueprint, never the pull request's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: blueprint.json
+          sparse-checkout-cone-mode: false
+
+      - name: Download the zip from the triggering run
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const list = await github.rest.actions.listWorkflowRunArtifacts({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.payload.workflow_run.id,
+            });
+            const found = list.data.artifacts.find(a => a.name === 'real-time-collaboration');
+            if (!found) {
+              core.setFailed('Required artifact "real-time-collaboration" not found on workflow run.');
+              return;
+            }
+            const dl = await github.rest.actions.downloadArtifact({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              artifact_id: found.id,
+              archive_format: 'zip',
+            });
+            fs.writeFileSync(`${process.env.RUNNER_TEMP}/artifact.zip`, Buffer.from(dl.data));
+
+      - name: Resolve the pull request
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TRUSTED_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          TRUSTED_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          TRUSTED_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          # pull_requests is empty for fork PRs; matching repo, branch and SHA keeps another PR at this commit from claiming the run.
+          readarray -t _prs < <(
+            gh api "repos/${GH_REPO}/pulls?state=open&per_page=100" --paginate \
+              --jq '.[] | select(.head.sha == env.TRUSTED_HEAD_SHA and .head.repo.full_name == env.TRUSTED_HEAD_REPO and .head.ref == env.TRUSTED_HEAD_BRANCH) | .number'
+          )
+          PR_NUMBER="${_prs[0]:-}"
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::notice::No open pull request at head SHA $TRUSTED_HEAD_SHA; nothing to publish."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "PR_NUMBER=$PR_NUMBER"
+            echo "HEAD_SHA=$TRUSTED_HEAD_SHA"
+          } >> "$GITHUB_ENV"
+
+      # Copies exactly the one expected entry out by name, so a crafted artifact cannot write anything else.
+      - name: Extract the zip
+        if: ${{ steps.meta.outputs.skipped != 'true' }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/artifact.zip"
+          if [[ "$(unzip -Z1 "$archive")" != 'real-time-collaboration.zip' ]]; then
+            echo "Refusing to publish: the artifact does not contain exactly real-time-collaboration.zip."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/assets"
+          unzip -p "$archive" real-time-collaboration.zip > "$RUNNER_TEMP/assets/real-time-collaboration.zip"
+          unzip -tq "$RUNNER_TEMP/assets/real-time-collaboration.zip"
+
+      # Release assets send no CORS header and raw.githubusercontent.com does; a throwaway repo keeps the zip out of the history everyone clones.
+      - name: Publish the zip to the preview branch
+        if: ${{ steps.meta.outputs.skipped != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          BRANCH="preview-pr-${PR_NUMBER}"
+          mkdir -p "preview/${HEAD_SHA}"
+          cp "$RUNNER_TEMP/assets/real-time-collaboration.zip" "preview/${HEAD_SHA}/"
+          cd preview
+          git init -q -b "$BRANCH"
+          git add -A
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm "Playground preview for PR #${PR_NUMBER} at ${HEAD_SHA}"
+          git push -q --force \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "$BRANCH"
+
+      - name: Build the Playground link
+        id: playground
+        if: ${{ steps.meta.outputs.skipped != 'true' }}
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ZIP_URL="https://raw.githubusercontent.com/${REPO}/preview-pr-${PR_NUMBER}/${HEAD_SHA}/real-time-collaboration.zip"
+          for _ in $(seq 30); do
+            curl -sfI -o /dev/null "$ZIP_URL" && break
+            sleep 2
+          done
+          curl -sfI -o /dev/null "$ZIP_URL" || { echo "The zip never appeared at $ZIP_URL"; exit 1; }
+          BLUEPRINT=$(jq --arg url "$ZIP_URL" '
+            .steps |= map(
+              if .step == "installPlugin" and .pluginData.resource == "url" and (.pluginData.url | endswith("/real-time-collaboration.zip"))
+              then .pluginData.url = $url | .pluginData.caption = "Downloading Real-Time Collaboration (this pull request, bundles Gutenberg)"
+              else . end
+            )
+          ' blueprint.json)
+          echo "url=https://playground.wordpress.net/#$(printf '%s' "$BLUEPRINT" | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+      - name: Post or update the sticky comment
+        if: ${{ steps.meta.outputs.skipped != 'true' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ env.PR_NUMBER }}
+          HEAD_SHA: ${{ env.HEAD_SHA }}
+          PLAYGROUND_URL: ${{ steps.playground.outputs.url }}
+        with:
+          script: |
+            const marker = '<!-- real-time-collaboration:playground-preview -->';
+            const fullSha = process.env.HEAD_SHA;
+            const commitUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/commit/${fullSha}`;
+            const prNumber = parseInt(process.env.PR_NUMBER, 10);
+            const badge = 'https://img.shields.io/badge/Launch-3858E9?style=for-the-badge&logo=wordpress&logoColor=white';
+            const body = [
+              marker,
+              '### 🛝 WordPress Playground',
+              '',
+              `Built from <a href="${commitUrl}"><samp>${fullSha.slice(0, 7)}</samp></a>`,
+              '',
+              `[![Launch Real-Time Collaboration](${badge})](${process.env.PLAYGROUND_URL})`,
+              '',
+            ].join('\n');
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+              per_page: 100,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner: context.repo.owner, repo: context.repo.repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: prNumber, body });
+            }

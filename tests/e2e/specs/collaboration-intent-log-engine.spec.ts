@@ -3,6 +3,7 @@
  */
 import { test, expect } from '../config/collaboration-fixtures';
 import {
+	accessibilityErrors,
 	CONFLICT_CARD,
 	decideConflictCards,
 	findConflictCard,
@@ -958,10 +959,21 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			{ page: page2, editor: editor2 }
 		);
 
-		await findConflictCard( [
+		const found = await findConflictCard( [
 			{ page: page1, editor },
 			{ page: page2, editor: editor2 },
 		] );
+
+		expect(
+			await accessibilityErrors( found.page, [
+				'iframe[name="editor-canvas"]',
+				'.block-editor-warning',
+			] )
+		).toEqual( [] );
+		await openConflictDialog( found.page, found.editor.canvas );
+		expect(
+			await accessibilityErrors( found.page, '[role="dialog"]' )
+		).toEqual( [] );
 	} );
 
 	/*

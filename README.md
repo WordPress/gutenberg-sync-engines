@@ -1,48 +1,38 @@
-# WP Real-Time Collaboration
+# Real-Time Collaboration
 
-An exploratory WordPress plugin for trying out **server-aware** real-time
-collaboration in Gutenberg. It provides one sync **engine**, intent-log
+[![CI](https://github.com/WordPress/real-time-collaboration/actions/workflows/ci.yml/badge.svg)](https://github.com/WordPress/real-time-collaboration/actions/workflows/ci.yml)
+
+A WordPress plugin for **server-aware** real-time collaboration in
+Gutenberg. It provides one sync **engine**, intent-log
 (how the server merges edits from several people), and two
 **transports** (how updates move between the editor and WordPress). The
 transport is selected from a settings screen.
 
-**This plugin is experimental.** Real-time
-collaboration was removed from WordPress 7.0, and the concerns behind
-that decision call for a change in direction: collaboration should run
-through WordPress, with Core in control. The reasoning is explored in
-[Moving to a server-aware approach for collaboration](https://make.wordpress.org/core/2026/09/18/moving-to-a-server-aware-approach-for-collaboration/).
+[Moving to a server-aware approach for collaboration](https://make.wordpress.org/core/2026/09/18/moving-to-a-server-aware-approach-for-collaboration/)
+explains why collaboration should run through WordPress, with Core in
+control.
 
 ## Where this plugin came from
 
-This plugin was created from the `gutenberg-sync-engines` plugin at
-commit `9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5`. It replaces that
-plugin for intent-log work. The other engines and the server-sent
-events transports stayed behind.
-
-- **The two plugins cannot be active on one site at the same time.**
-  They declare the same PHP functions, so activating the second one is
-  a fatal error. Deactivate `gutenberg-sync-engines` first.
-- **A site that ran the old plugin with another engine keeps its old
-  rooms.** A room is one post's shared editing session, and it remembers
-  the engine that first wrote it. Such a room refuses an intent-log tab
-  with an HTTP 409.
+This repository was `gutenberg-sync-engines`, a comparison of three sync
+engines, kept at the `three-engine-comparison` tag. The plugin continues
+from commit `9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5` with intent-log
+alone and without the server-sent events transports.
 
 ## Requirements
 
-WordPress 7.0 and the
+WordPress 7.1 and the
 [Presence API](https://wordpress.org/plugins/presence-api/) plugin, which
-must be active before this plugin can be activated. The wp-env
-environments and both Playground blueprints install it.
+the plugins screen offers to install with one click.
 
 ## Install and try it
 
-1. Install and activate the Presence API.
-2. Install the plugin zip and activate it. Build the zip with
+1. Install the plugin zip and activate it. Build the zip with
    `npm run plugin-zip`, or take one from the
-   [releases page](https://github.com/Automattic/wp-real-time-collaboration/releases/latest).
+   [releases page](https://github.com/WordPress/real-time-collaboration/releases/latest).
    Activation creates the storage tables and switches real-time
    collaboration on.
-3. Open the same post in two browsers as two users and type. Changes
+2. Open the same post in two browsers as two users and type. Changes
    appear in the other window within seconds, each window shows the
    other person's avatar, and when both change the same paragraph at
    once a review panel offers to restore or dismiss the change that was

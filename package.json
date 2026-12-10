@@ -1,7 +1,7 @@
 {
-  "name": "wp-real-time-collaboration",
-  "version": "0.0.2",
-  "description": "Pluggable real-time collaboration engines and transports for the Gutenberg collaborative-editing framework.",
+  "name": "real-time-collaboration",
+  "version": "0.1.1",
+  "description": "Server-aware real-time collaboration for the block editor.",
   "license": "GPL-2.0-or-later",
   "private": true,
   "engines": {
@@ -9,6 +9,7 @@
     "npm": ">=11.16.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@jest/globals": "^29.7.0",
     "@playwright/test": "^1.62.1",
     "@wordpress/api-fetch": "^7.51.0",
@@ -44,7 +45,7 @@
     "lint:js:fix": "npm run lint:js -- --fix",
     "lint:docs": "node tests/tools/doc-lint.mjs",
     "lint:php": "composer lint",
-    "playground": "wp-playground-cli server --mount=.:/wordpress/wp-content/plugins/wp-real-time-collaboration --blueprint=blueprint.local.json --login --workers=1",
+    "playground": "wp-playground-cli server --mount=.:/wordpress/wp-content/plugins/real-time-collaboration --blueprint=blueprint.local.json --login --workers=1",
     "plugin-zip": "bash bin/build-plugin-zip.sh",
     "preplayground": "test -f build/wp-rtc.js -a -d gutenberg/build || { echo \"playground: build first (npm run build; cd gutenberg && npm ci --ignore-scripts && npm run build)\" >&2; exit 1; }",
     "pretest:e2e": "rimraf gutenberg/node_modules/@playwright/test gutenberg/node_modules/playwright",
@@ -53,7 +54,6 @@
     "redis:project": "node -e 'require(\"@wordpress/env/lib/config\").loadConfig(process.cwd(), process.env.WP_RTC_WP_ENV_CONFIG || \".wp-env.json\").then(c => console.log(require(\"node:path\").basename(c.workDirectoryPath))).catch(e => { console.error(e.message); process.exitCode = 1; })'",
     "redis:start": "REDIS_PROJECT=$(npm run --silent redis:project) && REDIS_NAME=\"$REDIS_PROJECT-redis\" && (docker start \"$REDIS_NAME\" 2>/dev/null || docker run -d --rm --name \"$REDIS_NAME\" --network \"${REDIS_PROJECT}_default\" --network-alias sync-redis redis:7.4-alpine redis-server --save \"\" --appendonly no) && REDIS_ATTEMPTS=0 && until docker exec \"$REDIS_NAME\" redis-cli ping; do REDIS_ATTEMPTS=$((REDIS_ATTEMPTS + 1)); [ \"$REDIS_ATTEMPTS\" -lt 15 ] || exit 1; sleep 1; done",
     "redis:stop": "REDIS_PROJECT=$(npm run --silent redis:project) && REDIS_NAME=\"$REDIS_PROJECT-redis\" && docker info >/dev/null && if docker container inspect \"$REDIS_NAME\" >/dev/null 2>&1; then docker stop \"$REDIS_NAME\"; fi",
-    "release": "node bin/release.mjs",
     "rtc:http": "node ./tests/e2e/bin/rtc-dev.mjs --mode=http",
     "rtc:ws": "node ./tests/e2e/bin/rtc-dev.mjs --mode=websockets",
     "start": "wp-scripts start",
@@ -62,7 +62,7 @@
     "test:js": "wp-scripts test-unit-js",
     "test:sweep": "node --no-warnings tests/tools/sweep.js",
     "test:vectors": "node tests/tools/check-vectors.mjs",
-    "test:php": "wp-env --config .wp-env.tests.json run cli --env-cwd=wp-content/plugins/wp-real-time-collaboration vendor/bin/phpunit",
+    "test:php": "wp-env --config .wp-env.tests.json run cli --env-cwd=wp-content/plugins/real-time-collaboration vendor/bin/phpunit",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

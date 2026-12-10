@@ -1,16 +1,14 @@
-# Contributing to WP Real-Time Collaboration
+# Contributing to Real-Time Collaboration
 
-Thank you for your interest in contributing. This plugin is
-experimental: settings, filters and stored data can change or go away
-between versions. Setup and tests are covered in the
-[README](README.md#development).
+Thank you for your interest in contributing. Setup and tests are
+covered in the [README](README.md#development).
 
 ## Coding standards
 
 All code must follow the
 [WordPress Coding Standards and best practices](https://developer.wordpress.org/coding-standards/).
 
-- **WordPress**: The minimum required version is 7.0.
+- **WordPress**: The minimum required version is 7.1.
 - **PHP**: The minimum required version is 7.4.
 
 ## Guidelines
@@ -44,6 +42,16 @@ Open work lives in GitHub Issues.
   newline, so one paragraph is one line.
 - `agent:in progress` means someone has claimed the issue.
   `agent:held` means it cannot move, and a comment says what it needs.
+
+## Pull requests
+
+Start the title with a [conventional commit](https://www.conventionalcommits.org/)
+type, such as `feat:`, `fix:` or `docs:`, because release-please writes
+the changelog from the squashed titles.
+
+Whoever merges pastes props-bot's `Co-authored-by` lines at the bottom
+of the squash commit message, which is what credits everyone on
+WordPress.org.
 
 ## Use of AI Tools
 

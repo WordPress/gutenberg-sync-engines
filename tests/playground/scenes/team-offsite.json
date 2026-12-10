@@ -1,0 +1,17 @@
+{
+	"apiVersion": 1,
+	"name": "team-offsite",
+	"title": "Team offsite",
+	"cast": [ "editor", "editor" ],
+	"steps": [
+		{ "at": 0, "actor": 1, "step": "write", "title": "Team offsite plan" },
+		{ "at": 0, "actor": 2, "step": "open", "post": "Team offsite plan" },
+		{ "at": 10, "actor": 1, "step": "typeLive", "post": "Team offsite plan", "text": "Here is the plan for next week. Add your notes anywhere." },
+		{ "at": 20, "actor": 2, "step": "typeLive", "post": "Team offsite plan", "text": "I can book the meeting room for Thursday afternoon." },
+		{ "at": 30, "actor": 1, "step": "typeLive", "post": "Team offsite plan", "text": "Could someone bring the printed handouts?" },
+		{ "at": 40, "actor": 2, "step": "typeLive", "post": "Team offsite plan", "text": "Lunch is sorted, sandwiches arrive at noon." },
+		{ "at": 50, "actor": 1, "step": "typeLive", "post": "Team offsite plan", "text": "Let us keep the first session to forty minutes." },
+		{ "at": 60, "actor": 2, "step": "typeLive", "post": "Team offsite plan", "text": "I will send the calendar invite once this is final." },
+		{ "at": 900, "actor": "cast", "step": "leave" }
+	]
+}

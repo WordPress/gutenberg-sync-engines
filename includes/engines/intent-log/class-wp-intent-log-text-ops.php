@@ -5,6 +5,10 @@
  * @package gutenberg
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 use Automattic\Delta\Delta;
 use Automattic\Delta\EncodingException;
 use Automattic\Delta\Utf16;
@@ -45,7 +49,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 	 * shared vectors in `tests/phpunit/test-vectors/text-ops.json` are the
 	 * contract.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.0.3
 	 * @access private
 	 */
 	class WP_Intent_Log_Text_Ops {
@@ -53,7 +57,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * The largest whole number JavaScript holds exactly
 		 * (`Number.MAX_SAFE_INTEGER`).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var int
 		 */
 		const MAX_SAFE_INTEGER = 9007199254740991;
@@ -62,7 +66,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * Length of a text in UTF-16 units. Same as `text.length` in
 		 * JavaScript: an emoji counts as 2.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $text UTF-8 text.
 		 * @return int Length in UTF-16 units.
@@ -82,7 +86,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * in UTF-16 units is the same as a position in bytes, and PHP's own
 		 * string functions give the answer at once. Most text is like this.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $text UTF-8 text.
 		 * @return bool Whether the text is plain ASCII.
@@ -99,7 +103,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * one, the half is replaced with "?", so the part keeps the length
 		 * JavaScript gives it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $text  UTF-8 text.
 		 * @param int      $start Start position.
@@ -147,7 +151,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * hold half of a surrogate pair, so this checks that the text is
 		 * valid UTF-8.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $text Text.
 		 * @return bool Whether the text is well formed.
@@ -161,7 +165,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * surrogate pair in JavaScript, four bytes in UTF-8). Only such a
 		 * character can be cut in two.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $text UTF-8 text.
 		 * @return bool Whether the text has such a character.
@@ -173,7 +177,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * Whether a position cuts one character (a surrogate pair) in two.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $text  UTF-8 text.
 		 * @param int    $index Position in UTF-16 units.
@@ -195,7 +199,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * Whether a value is a whole number above zero.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param mixed $value Candidate length.
 		 * @return bool Whether it is a length.
@@ -302,7 +306,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * replaces, and no keep at the end unless it changes formats. Says
 		 * nothing about a text: see misfit().
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param mixed $ops Candidate steps.
 		 * @return bool Whether the steps are well formed.
@@ -365,7 +369,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * Why the steps cannot be applied to a text, or null when they can.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $ops  Steps.
 		 * @param string $text The text they would be applied to.
@@ -587,7 +591,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * Inserted text has exactly the formats its step names. It does not
 		 * take the formats of the text around it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $field Field (by reference). Changed only when the
 		 *                     steps fit.
@@ -637,7 +641,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * The library's steps as PHP arrays. The library hands back objects.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param Delta $delta A Delta.
 		 * @return array Steps.
@@ -861,7 +865,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * format, whichever of the two the server accepted first. The
 		 * library alone would leave the typed text as its author sent it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $mine         The edit to move.
 		 * @param array $theirs       The edit it moves around.
@@ -884,7 +888,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * end of a format range. A position inside removed text lands where
 		 * the removed text began.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $ops         The edit.
 		 * @param int   $index       The position, in the text before the edit.
@@ -903,7 +907,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * insert has `start === end`. A delete has no text. A rewrite has
 		 * both.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $ops Steps.
 		 * @return array Changes, left to right. Each is array( 'start' =>
@@ -954,7 +958,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 *     WP_Intent_Log_Text_Ops::change_ops( 4, 5, 'fast' );
 		 *     // array( array( 'retain' => 4 ), array( 'insert' => 'fast' ), array( 'delete' => 5 ) )
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param int    $start    Position of the change.
 		 * @param int    $removed  Units removed there.
@@ -1030,7 +1034,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * How many units of the text an edit reads: everything up to the
 		 * end of its last change.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $ops Steps.
 		 * @return int Length.
@@ -1051,7 +1055,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * How much longer (or shorter, when negative) an edit makes the
 		 * text.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $ops Steps.
 		 * @return int Inserted units minus removed units.
@@ -1071,7 +1075,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * Whether a position lies strictly inside text an edit removes.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $ops   The edit.
 		 * @param int   $index The position, in the text before the edit.
@@ -1100,7 +1104,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * are not. Two plain deletes that share text merge: both people
 		 * wanted that text gone.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $mine   The edit being decided.
 		 * @param array $theirs The edit the server accepted first.
@@ -1146,7 +1150,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * Cuts an edit at a position where the text is split into two
 		 * blocks.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $ops                     The edit.
 		 * @param int   $index                   The cut, in the text before
@@ -1221,7 +1225,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * Moves an edit to the right by `$offset` units: the same edit on a
 		 * text that has `$offset` more units in front.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $ops    The edit.
 		 * @param int   $offset Units in front.
@@ -1240,7 +1244,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * Joins two edits of one text into one: `$first` touches only the
 		 * first `$join` units, and `$second` only what follows them.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $first  The edit of the front part.
 		 * @param array $second The edit of the rest, already moved by `$join`.

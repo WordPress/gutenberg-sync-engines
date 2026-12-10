@@ -5,6 +5,10 @@
  * @package gutenberg
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 	/**
@@ -99,7 +103,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * beside the engine lineage, and goes away with the room when the
 		 * room is reset.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string
 		 */
 		const PROTOCOL_META_KEY = 'intent_log_protocol';
@@ -109,7 +113,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * stored row of one of these types marks a room this version cannot
 		 * read.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var string[]
 		 */
 		const REMOVED_EDIT_TYPES = array( 'insert_text', 'delete_text', 'replace_text', 'format_text' );
@@ -119,7 +123,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * is_usable_payload_parts()). An edit gets one more part for each
 		 * split of its text that it had not seen.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var int
 		 */
 		const MAX_PAYLOAD_PARTS = 64;
@@ -225,7 +229,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * The newest position of a room after this request's commit, keyed
 		 * by room. The read half of the same request sends it as `seq`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 * @var array<string, int>
 		 */
 		private array $head_seq_stash = array();
@@ -404,7 +408,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * snapshot. A failure in the middle must not leave half of them
 		 * stored, because the sender tries the whole request again.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room         Room identifier.
 		 * @param int    $client_id    Client identifier.
@@ -437,7 +441,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				unset( $this->room_state[ $room ] );
 				return new WP_Error(
 					'rest_sync_storage_error',
-					__( 'Failed to store sync update.', 'gutenberg' ),
+					__( 'Failed to store sync update.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
 			}
@@ -448,7 +452,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		/**
 		 * Whether a commit to this room runs as one batch of writes.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room Room identifier.
 		 * @return bool Whether the storage offers batches and they are on.
@@ -469,7 +473,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			 * starting one ends the other. The plugin's own PHPUnit
 			 * suite does that: WordPress runs each test in a transaction.
 			 *
-			 * @since n.e.x.t
+			 * @since 0.0.3
 			 *
 			 * @param bool   $enabled Default true.
 			 * @param string $room    Room identifier.
@@ -605,7 +609,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * also reach the author's tab before the answer does, and settle
 		 * the edit there before the tab has recovered its text.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room      Room identifier.
 		 * @param int    $client_id Client identifier.
@@ -630,7 +634,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( ! $stored ) {
 					return new WP_Error(
 						'rest_sync_storage_error',
-						__( 'Failed to store sync update.', 'gutenberg' ),
+						__( 'Failed to store sync update.', 'real-time-collaboration' ),
 						array( 'status' => 500 )
 					);
 				}
@@ -652,7 +656,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * late-arriving copy of the intent, and same-batch copies drop
 		 * in the settled filter below.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room      Room identifier.
 		 * @param int    $client_id Client identifier.
@@ -695,7 +699,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( ! $stored ) {
 						return new WP_Error(
 							'rest_sync_storage_error',
-							__( 'Failed to store sync update.', 'gutenberg' ),
+							__( 'Failed to store sync update.', 'real-time-collaboration' ),
 							array( 'status' => 500 )
 						);
 					}
@@ -737,7 +741,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *   and its positions would count the sender's row twice. It is
 		 *   refused as `stale-base`.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intents       Usable edits, from decode_updates().
 		 * @param array $state         Room state.
@@ -808,7 +812,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * content as ordinary intents under the RESTORER's capability, so
 		 * approval semantics need no separate machinery.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array[] $units Units of edits.
 		 * @return array{array[], array[]} Units to combine, units to hold.
@@ -841,7 +845,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * A function that gives the document at a position of a loaded
 		 * room, replayed from the nearest document it already has.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $state Room state.
 		 * @return callable Position => document.
@@ -877,7 +881,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * row shape as the planner's set-aside edits, so replay, retention
 		 * and review decisions treat them alike.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $room              Room identifier.
 		 * @param int      $client_id         Client identifier.
@@ -909,7 +913,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( ! $stored ) {
 						return new WP_Error(
 							'rest_sync_storage_error',
-							__( 'Failed to store sync update.', 'gutenberg' ),
+							__( 'Failed to store sync update.', 'real-time-collaboration' ),
 							array( 'status' => 500 )
 						);
 					}
@@ -931,7 +935,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * Stores what the planner decided: accepted edits, set-aside edits
 		 * and markers for the ones thrown away.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $room      Room identifier.
 		 * @param int      $client_id Client identifier.
@@ -1006,7 +1010,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( ! $stored ) {
 					return new WP_Error(
 						'rest_sync_storage_error',
-						__( 'Failed to store sync update.', 'gutenberg' ),
+						__( 'Failed to store sync update.', 'real-time-collaboration' ),
 						array( 'status' => 500 )
 					);
 				}
@@ -1037,7 +1041,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * numbers for the debug section of the answer when the tab asked
 		 * for it (the read half of the same request attaches them).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string  $room              Room identifier.
 		 * @param array   $context           Transport context (debug opt-in).
@@ -1096,7 +1100,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * may decide it (see may_decide()). A refused decision leaves
 		 * the proposal open.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string $room        Room identifier.
 		 * @param int    $client_id   Client identifier.
@@ -1131,7 +1135,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( ! $stored ) {
 						return new WP_Error(
 							'rest_sync_storage_error',
-							__( 'Failed to store sync update.', 'gutenberg' ),
+							__( 'Failed to store sync update.', 'real-time-collaboration' ),
 							array( 'status' => 500 )
 						);
 					}
@@ -1145,7 +1149,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		/**
 		 * Builds the answer: one verdict per row, in the order sent.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array[] $answers             One entry per row, from decode_updates().
 		 * @param array   $state               Room state after the commit.
@@ -1248,7 +1252,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * - `refused`: a complete refusal. A row with no readable id is
 		 *   named by `row`, its place in the request counted from 0.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $updates  Typed updates as sent.
 		 * @param string $author_tab_id The sender, stamped on every edit.
@@ -1424,7 +1428,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * it that way. Only a text edit can have parts. Each part must be
 		 * a valid payload of a text edit.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $intent The decoded edit.
 		 * @return bool Whether the parts are usable.
@@ -1461,7 +1465,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * `unfiltered_html` may approve it. Dismissing it throws the held
 		 * edit away, which its author may also do.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $proposal   The open item: `reason` and `authorTabId`.
 		 * @param string $decision `restored` (approve) or `dismissed`.
@@ -1492,7 +1496,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * of each child (see `is_valid_payload()`). This check runs before
 		 * it, so it makes no assumption about either.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param mixed $block The block as sent.
 		 * @return bool Whether the body can be stored.
@@ -1538,7 +1542,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * Whether `text` and `formats`, where present, are a string and a
 		 * list of `{ start, end, format }` ranges.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $field A field of an inserted block, or the block
 		 *                     itself for the short form.
@@ -1573,7 +1577,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * mark of a room written before edits carried their position. A
 		 * text search, so a tab's first read of a long room stays cheap.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array[] $rows Stored rows (`type`, `data`).
 		 * @return bool Whether such an edit is among them.
@@ -1596,7 +1600,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * the room's first document is stored. A storage that keeps no room
 		 * meta cannot tell, and its rooms are read as they are.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string  $room Room identifier.
 		 * @param array[] $rows The room's stored rows, or the first of them.
@@ -1614,7 +1618,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		/**
 		 * The id a row carries under a key, when it is a non-empty string.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array  $decoded The row's decoded data.
 		 * @param string $key     The key that holds the id.
@@ -2176,7 +2180,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * The document at a position inside a loaded room's history,
 		 * replayed from the nearest stored snapshot at or before it.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param array $state Room state from load_room().
 		 * @param int   $seq   A position from `base_seq` to the head.
@@ -2228,6 +2232,43 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 			$doc = self::document_at_seq( $state, (int) $state['base_seq'] + count( $state['log'] ) );
 
+			return self::serialize_document( $doc );
+		}
+
+		/**
+		 * The room's newest document as post content, with the position it
+		 * is at. Both come from one read of the room, so they belong
+		 * together: a writer that changes this content and names this
+		 * position as its base is compared with exactly what it read.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param string $room Room identifier.
+		 * @return array{seq: int, content: string}|null The position and the
+		 *               content, or null when the room cannot be loaded.
+		 */
+		public function head_content( string $room ): ?array {
+			$state = $this->load_room( $room );
+			if ( is_wp_error( $state ) || ! is_array( $state['genesis'] ?? null ) ) {
+				return null;
+			}
+			$seq = (int) $state['base_seq'] + count( $state['log'] );
+
+			return array(
+				'seq'     => $seq,
+				'content' => self::serialize_document( self::document_at_seq( $state, $seq ) ),
+			);
+		}
+
+		/**
+		 * Writes an engine document as serialized block content.
+		 *
+		 * @since 0.0.3
+		 *
+		 * @param array $doc Engine document.
+		 * @return string Serialized block content.
+		 */
+		private static function serialize_document( array $doc ): string {
 			$serialized = array();
 			foreach ( $doc['root'] as $block ) {
 				$serialized[] = serialize_block( self::to_serializable_block( $block ) );
@@ -2505,7 +2546,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			) {
 				return new WP_Error(
 					'rest_sync_storage_error',
-					__( 'Failed to store the room genesis snapshot.', 'gutenberg' ),
+					__( 'Failed to store the room genesis snapshot.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
 			}
@@ -2513,7 +2554,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if ( ! $this->add_row( $room, 0, self::UPDATE_TYPE_SNAPSHOT, array( 'doc' => $genesis ) ) ) {
 				return new WP_Error(
 					'rest_sync_storage_error',
-					__( 'Failed to store the room genesis snapshot.', 'gutenberg' ),
+					__( 'Failed to store the room genesis snapshot.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
 			}

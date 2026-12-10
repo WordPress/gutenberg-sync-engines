@@ -1,16 +1,16 @@
 <?php
 /**
- * Plugin Name:       WP Real-Time Collaboration
- * Plugin URI:        https://github.com/Automattic/wp-real-time-collaboration
- * Description:       Pluggable real-time collaboration engines and transports for the Gutenberg collaborative-editing framework. Without this plugin active, real-time collaboration is effectively disabled.
- * Requires at least: 7.0
+ * Plugin Name:       Real-Time Collaboration
+ * Plugin URI:        https://github.com/WordPress/real-time-collaboration
+ * Description:       Server-aware real-time collaboration for the block editor.
+ * Requires at least: 7.1
  * Requires PHP:      7.4
  * Requires Plugins:  presence-api
- * Version:           0.0.2
+ * Version:           0.1.1
  * Author:            WordPress Contributors
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain:       wp-real-time-collaboration
+ * Text Domain:       real-time-collaboration
  *
  * @package WPRealTimeCollaboration
  */
@@ -118,7 +118,7 @@ register_activation_hook( __FILE__, 'wp_rtc_activate' );
 
 /*
  * In a git worktree, wp-env mounts this plugin TWICE (under the checkout's
- * directory name and as wp-real-time-collaboration), and both copies can end up
+ * directory name and as real-time-collaboration), and both copies can end up
  * activated — wp-env re-activates its plugins list on every start. Loading
  * a second copy used to be a fatal redeclare; instead, let the first loaded
  * copy win and make any other mount a no-op. (The bootstrap declaration
@@ -130,7 +130,7 @@ if ( function_exists( 'wp_rtc_bootstrap' ) ) {
 	return;
 }
 
-define( 'WP_RTC_VERSION', '0.0.2' );
+define( 'WP_RTC_VERSION', '0.1.1' );
 define( 'WP_RTC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'WP_RTC_URL', plugin_dir_url( __FILE__ ) );
 define( 'WP_RTC_FILE', __FILE__ );
@@ -151,7 +151,7 @@ if ( ! function_exists( 'wp_rtc_load_bundled_gutenberg' ) ) {
 	 * The standalone-Gutenberg check must read the active-plugins options, not
 	 * just look for loaded symbols: a checkout folder whose name sorts BEFORE
 	 * 'gutenberg/gutenberg.php' in the active-plugins list (the old
-	 * 'gutenberg-sync-engines/…' did; 'wp-real-time-collaboration/…' sorts after) makes
+	 * 'gutenberg-sync-engines/…' did; 'real-time-collaboration/…' sorts after) makes
 	 * this plugin load first, and loading the bundled copy while a standalone
 	 * Gutenberg is about to load would fatal with duplicate declarations. (Corollary:
 	 * activating a standalone Gutenberg while the bundled copy is already

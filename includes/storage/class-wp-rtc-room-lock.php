@@ -5,6 +5,10 @@
  * @package WPRealTimeCollaboration
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 	/**
 	 * A per-room advisory lock built the way WordPress Core builds locks.
@@ -90,7 +94,7 @@ if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 		 * table prefix, so sites that share a database do not share
 		 * locks, and a hash keeps its length bounded.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @global wpdb $wpdb WordPress database abstraction object.
 		 *
@@ -109,7 +113,7 @@ if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 		 * The lock cannot be taken twice, also not by one process. A
 		 * caller that already holds the room's lock must not use this.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.0.3
 		 *
 		 * @param string   $room         Room identifier.
 		 * @param callable $work         The work. Its result is returned.
@@ -148,7 +152,7 @@ if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 			/**
 			 * Limits lock waits. The socket daemon uses zero to keep serving peers.
 			 *
-			 * @since n.e.x.t
+			 * @since 0.0.3
 			 * @param float $wait_seconds Maximum wait in seconds.
 			 * @param string $name Lock name.
 			 */
@@ -201,7 +205,7 @@ if ( ! class_exists( 'WP_RTC_Room_Lock' ) ) {
 
 			return new WP_Error(
 				'rest_sync_room_busy',
-				__( 'The room is busy processing another request. Retry shortly.', 'gutenberg' ),
+				__( 'The room is busy processing another request. Retry shortly.', 'real-time-collaboration' ),
 				array( 'status' => 503 )
 			);
 		}
