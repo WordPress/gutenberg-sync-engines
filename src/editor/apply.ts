@@ -16,6 +16,7 @@ import type {
 	EngineBlock,
 	EngineDocument,
 	IntentEnvelope,
+	TextOp,
 } from '../engines/intent-log/engine-types';
 import {
 	engineBlockToBlock,
@@ -340,6 +341,32 @@ function movePlaceWithBlock(
 }
 
 /**
+ * Where a text edit leaves off: behind the last text it puts in, or where
+ * it last took text out.
+ *
+ * @param ops The steps of the edit.
+ * @return The position in the text after the edit, or null when the edit
+ *         changes formats only.
+ */
+function endOfChange( ops: TextOp[] ): number | null {
+	let at = 0;
+	let end: number | null = null;
+
+	for ( const op of ops ) {
+		if ( 'retain' in op ) {
+			at += op.retain;
+		} else if ( 'insert' in op ) {
+			at += op.insert.length;
+			end = at;
+		} else {
+			end = at;
+		}
+	}
+
+	return end;
+}
+
+/**
  * Moves a place in a text through one row: an edit the editor is about to
  * show.
  *
@@ -360,10 +387,12 @@ function movePlace(
 	if ( row.payloadParts ) {
 		// One part per block and field. At most one touches the place.
 		return payloadPartIntents( row ).reduce(
-			( moved, part ) => movePlace( moved, part, stayBefore ),
+			( moved, part ) => movePlace( moved, part, stayBefore, undoStep ),
 			place
 		);
 	}
+
+	const payload: Record< string, unknown > = row.payload;
 
 	if ( undoStep ) {
 		const withBlock = movePlaceWithBlock( place, row, undoStep );
@@ -371,9 +400,26 @@ function movePlace(
 		if ( withBlock ) {
 			return withBlock;
 		}
-	}
 
-	const payload: Record< string, unknown > = row.payload;
+		// The caret goes to the text the undo or redo changes, wherever
+		// it was, as it does without collaboration.
+		const end =
+			'edit_text' === row.type && isValidOps( payload.ops )
+				? endOfChange( payload.ops )
+				: null;
+
+		if (
+			null !== end &&
+			'string' === typeof payload.syncId &&
+			'string' === typeof payload.field
+		) {
+			return {
+				syncId: payload.syncId,
+				field: payload.field,
+				offset: end,
+			};
+		}
+	}
 	const inField = ( syncId: unknown ): boolean =>
 		syncId === place.syncId && payload.field === place.field;
 
@@ -533,12 +579,13 @@ function moveSelectionEnd(
  * its start moves past text put in exactly there, and its end stays.
  *
  * The person's own undo and redo are followed the way the editor does
- * without collaboration. The caret goes behind text they put back at it,
- * into a block they bring back, and to the block before when they remove
- * the block it is in.
+ * without collaboration. The caret goes to the text they change, wherever
+ * it was: behind text they put back, and to where they take text out. It
+ * goes into a block they bring back, and to the block before when they
+ * remove the block it is in.
  *
- *   before "Hello world|", redo puts " ab" back at the caret
- *   after  "Hello world ab|": the caret moved from 11 to 14
+ *   before "|Hello world", redo puts " ab" back at the end
+ *   after  "Hello world ab|": the caret moved from 0 to 14
  *
  * A selection outside a text, or in a block that someone else removed, is
  * returned as it is.

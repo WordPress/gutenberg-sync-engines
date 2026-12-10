@@ -726,6 +726,61 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		expect( moved?.selectionEnd?.offset ).toBe( 14 );
 	} );
 
+	it( 'brings the caret from elsewhere to the text a redo puts back', () => {
+		const fromSameBlock = moveSelection(
+			caret( 2 ),
+			[ putBack( 'undo-1' ) ],
+			ids,
+			own( shown )
+		);
+		const fromOtherBlock = moveSelection(
+			caret( 0, 'c-2' ),
+			[ putBack( 'undo-1' ) ],
+			ids,
+			own( shown )
+		);
+		const end = { clientId: 'c-1', attributeKey: 'content', offset: 14 };
+
+		expect( fromSameBlock?.selectionStart ).toEqual( end );
+		expect( fromOtherBlock ).toEqual( {
+			selectionStart: end,
+			selectionEnd: end,
+		} );
+	} );
+
+	it( 'brings the caret to where an undo takes text out', () => {
+		const takeOut = row( 'undo-1', 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 5 }, { delete: 6 } ],
+		} );
+		const moved = moveSelection(
+			caret( 0, 'c-2' ),
+			[ takeOut ],
+			ids,
+			own( shown )
+		);
+
+		expect( moved?.selectionStart ).toEqual( {
+			clientId: 'c-1',
+			attributeKey: 'content',
+			offset: 5,
+		} );
+	} );
+
+	it( 'leaves the caret where it is when an undo changes formats only', () => {
+		const selection = caret( 2 );
+		const unbold = row( 'undo-1', 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 5, attributes: { strong: null } } ],
+		} );
+
+		expect(
+			moveSelection( selection, [ unbold ], ids, own( shown ) )
+		).toBe( selection );
+	} );
+
 	it( 'still keeps the caret in front of text someone else adds right at it', () => {
 		const moved = moveSelection(
 			caret( 11 ),
