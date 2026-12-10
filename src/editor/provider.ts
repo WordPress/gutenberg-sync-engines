@@ -657,7 +657,12 @@ export function createIntentLogProvider(
 					: moveSelection(
 							state.selection,
 							session.getUnshown(),
-							state.ids
+							state.ids,
+							{
+								isUndoRow: ( row ) =>
+									undo.isReverseEdit( session, row.intentId ),
+								shown: shown.doc,
+							}
 					  );
 
 				if ( moved && moved !== state.selection ) {

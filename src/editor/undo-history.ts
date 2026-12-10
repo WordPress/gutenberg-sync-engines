@@ -49,6 +49,8 @@ interface Step {
 	members: StepMember[];
 	/** Whether the next batch starts a new step. */
 	closed: boolean;
+	/** Whether the step holds the reverse edits of an undo or a redo. */
+	reverse?: boolean;
 	/**
 	 * Set while an undo or redo of this step waits for the server's
 	 * answers: the step on the other stack that will get the reverse
@@ -111,6 +113,16 @@ export interface UndoHistory {
 	/** Redoes the step of a record that was undone last. */
 	redo: ( session: IntentLogSession ) => boolean;
 
+	/**
+	 * Whether an edit is one this history sent to undo or redo a step. The
+	 * editor has not shown such an edit when it is made, and the caret
+	 * follows it when it is shown.
+	 *
+	 * @param session  The record's session.
+	 * @param intentId The edit's id.
+	 */
+	isReverseEdit: ( session: IntentLogSession, intentId: string ) => boolean;
+
 	/** Closes the current step of every record. */
 	stopCapturing: () => void;
 
@@ -141,6 +153,10 @@ export function createUndoHistory(): UndoHistory {
 		Step,
 		{ history: RecordHistory; target: Step }
 	>();
+	// The session whose reverse edits are being made right now, with the
+	// edits its editor had not shown before. The session tells the editor
+	// of each reverse edit before this history learns the edit's id.
+	const reversing = new Map< IntentLogSession, Set< string > >();
 
 	/**
 	 * Whether the server answered every edit of a step, and every accepted
@@ -221,11 +237,20 @@ export function createUndoHistory(): UndoHistory {
 		const { session } = history;
 		const envelopes: IntentEnvelope[] = [];
 
-		// The reverse edits of one step go out together: edits made
-		// together reach the server in one request.
-		session.together( () => {
-			envelopes.push( ...reverseEdits( history, step ) );
-		} );
+		reversing.set(
+			session,
+			new Set( session.getUnshown().map( ( row ) => row.intentId ) )
+		);
+
+		try {
+			// The reverse edits of one step go out together: edits made
+			// together reach the server in one request.
+			session.together( () => {
+				envelopes.push( ...reverseEdits( history, step ) );
+			} );
+		} finally {
+			reversing.delete( session );
+		}
 
 		return envelopes;
 	};
@@ -368,7 +393,7 @@ export function createUndoHistory(): UndoHistory {
 		}
 
 		if ( isSettled( step ) ) {
-			const target: Step = { members: [], closed: true };
+			const target: Step = { members: [], closed: true, reverse: true };
 			const sent = finish( history, step, target );
 
 			if ( sent ) {
@@ -394,7 +419,12 @@ export function createUndoHistory(): UndoHistory {
 		}
 
 		// Some answers are still on their way. Finish when they are in.
-		const target: Step = { members: [], closed: true, waitingFor: step };
+		const target: Step = {
+			members: [],
+			closed: true,
+			reverse: true,
+			waitingFor: step,
+		};
 
 		to.push( target );
 		step.closed = true;
@@ -603,6 +633,16 @@ export function createUndoHistory(): UndoHistory {
 			return move( history, history.redo, history.undo );
 		},
 
+		isReverseEdit( session, intentId ) {
+			const shownBefore = reversing.get( session );
+
+			if ( shownBefore ) {
+				return ! shownBefore.has( intentId );
+			}
+
+			return true === byIntentId.get( intentId )?.step.reverse;
+		},
+
 		stopCapturing() {
 			for ( const history of histories.values() ) {
 				const top = history.undo.at( -1 );
@@ -624,6 +664,7 @@ export function createUndoHistory(): UndoHistory {
 			byIntentId.clear();
 			cancelled.clear();
 			waitingSteps.clear();
+			reversing.clear();
 		},
 	};
 }

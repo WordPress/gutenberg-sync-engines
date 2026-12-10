@@ -1,7 +1,12 @@
 /**
  * Internal dependencies
  */
-import { getBlock } from '../engines/intent-log/document.js';
+import {
+	getBlock,
+	locateBlock,
+	subtreeContains,
+} from '../engines/intent-log/document.js';
+import { applyIntent } from '../engines/intent-log/reducer.js';
 import {
 	isValid as isValidOps,
 	movePosition,
@@ -222,6 +227,119 @@ interface TextPlace {
 }
 
 /**
+ * What following the person's own undo and redo needs.
+ */
+export interface OwnUndoRows {
+	/** Whether a row is an edit this tab sent to undo or redo a step. */
+	isUndoRow: ( row: IntentEnvelope ) => boolean;
+	/** The document the editor shows, which the rows apply on top of. */
+	shown: EngineDocument;
+}
+
+/**
+ * One of the person's own undo or redo rows: the document before it and
+ * the document after it.
+ */
+interface UndoStep {
+	before: EngineDocument;
+	after: EngineDocument;
+}
+
+/**
+ * The place a caret goes to when an undo removes the block it is in: the
+ * end of the block before, or else the start of the block after.
+ *
+ * @param doc       The document before the block is removed.
+ * @param removedId The removed block.
+ * @param field     The field the caret was in.
+ * @return The place, or null when neither neighbour has that field.
+ */
+function placeBeside(
+	doc: EngineDocument,
+	removedId: string,
+	field: string
+): TextPlace | null {
+	const location = locateBlock( doc, removedId );
+
+	if ( ! location ) {
+		return null;
+	}
+
+	const previous = location.siblings[ location.index - 1 ];
+
+	if ( previous?.fields[ field ] ) {
+		return {
+			syncId: previous.syncId,
+			field,
+			offset: previous.fields[ field ].text.length,
+		};
+	}
+
+	const next = location.siblings[ location.index + 1 ];
+
+	if ( next?.fields[ field ] ) {
+		return { syncId: next.syncId, field, offset: 0 };
+	}
+
+	return null;
+}
+
+/**
+ * Moves a place through a block the person's own undo or redo removes or
+ * brings back.
+ *
+ * @param place The place, in the document before the row.
+ * @param row   The row.
+ * @param step  The documents around the row.
+ * @return The place after the row, or null when the row is no such edit.
+ */
+function movePlaceWithBlock(
+	place: TextPlace,
+	row: IntentEnvelope,
+	step: UndoStep
+): TextPlace | null {
+	const payload: Record< string, unknown > = row.payload;
+
+	if ( 'remove_block' === row.type && 'string' === typeof payload.syncId ) {
+		const removed = getBlock( step.before, payload.syncId );
+
+		if ( ! removed || ! subtreeContains( removed, place.syncId ) ) {
+			return null;
+		}
+
+		return placeBeside( step.before, payload.syncId, place.field );
+	}
+
+	if ( 'insert_block' === row.type ) {
+		const spec = payload.block as { syncId?: unknown } | undefined;
+		const inserted =
+			'string' === typeof spec?.syncId
+				? getBlock( step.after, spec.syncId )
+				: null;
+
+		if ( ! inserted ) {
+			return null;
+		}
+
+		const field = inserted.fields[ place.field ]
+			? place.field
+			: Object.keys( inserted.fields )[ 0 ];
+
+		if ( undefined === field ) {
+			return null;
+		}
+
+		return {
+			syncId: inserted.syncId,
+			field,
+			offset: inserted.fields[ field ].text.length,
+		};
+	}
+
+	return null;
+}
+
+/**
  * Moves a place in a text through one row: an edit the editor is about to
  * show.
  *
@@ -229,12 +347,15 @@ interface TextPlace {
  * @param row        The row.
  * @param stayBefore When the row inserts text exactly at the place: true
  *                   keeps the place in front of that text.
+ * @param undoStep   Set when the row is the person's own undo or redo:
+ *                   the documents around it.
  * @return The place in the document after the row.
  */
 function movePlace(
 	place: TextPlace,
 	row: IntentEnvelope,
-	stayBefore: boolean
+	stayBefore: boolean,
+	undoStep: UndoStep | null = null
 ): TextPlace {
 	if ( row.payloadParts ) {
 		// One part per block and field. At most one touches the place.
@@ -242,6 +363,14 @@ function movePlace(
 			( moved, part ) => movePlace( moved, part, stayBefore ),
 			place
 		);
+	}
+
+	if ( undoStep ) {
+		const withBlock = movePlaceWithBlock( place, row, undoStep );
+
+		if ( withBlock ) {
+			return withBlock;
+		}
 	}
 
 	const payload: Record< string, unknown > = row.payload;
@@ -324,13 +453,16 @@ function movePlace(
  * @param rows       The rows, in order.
  * @param ids        The id table.
  * @param stayBefore See movePlace().
+ * @param undoSteps  For each row, the documents around it when it is the
+ *                   person's own undo or redo, and null otherwise.
  * @return The selection end for the new document.
  */
 function moveSelectionEnd(
 	end: SelectionEnd | undefined,
 	rows: IntentEnvelope[],
 	ids: BlockIdentityTable,
-	stayBefore: boolean
+	stayBefore: boolean,
+	undoSteps: Array< UndoStep | null >
 ): SelectionEnd | undefined {
 	if (
 		! end ||
@@ -352,12 +484,23 @@ function moveSelectionEnd(
 		field: end.attributeKey,
 		offset: end.offset,
 	};
+	// The person's own undo or redo puts its text in front of the caret.
 	const moved = rows.reduce(
-		( place, row ) => movePlace( place, row, stayBefore ),
+		( place, row, index ) =>
+			movePlace(
+				place,
+				row,
+				undoSteps[ index ] ? false : stayBefore,
+				undoSteps[ index ]
+			),
 		start
 	);
 
-	if ( moved.syncId === start.syncId && moved.offset === start.offset ) {
+	if (
+		moved.syncId === start.syncId &&
+		moved.field === start.field &&
+		moved.offset === start.offset
+	) {
 		return end;
 	}
 
@@ -369,7 +512,12 @@ function moveSelectionEnd(
 		return end;
 	}
 
-	return { ...end, clientId, offset: moved.offset };
+	return {
+		...end,
+		clientId,
+		attributeKey: moved.field,
+		offset: moved.offset,
+	};
 }
 
 /**
@@ -384,8 +532,16 @@ function moveSelectionEnd(
  * their text. A selected range does not grow around someone else's text:
  * its start moves past text put in exactly there, and its end stays.
  *
- * A selection outside a text, or in a block that is gone, is returned as
- * it is.
+ * The person's own undo and redo are followed the way the editor does
+ * without collaboration. The caret goes behind text they put back at it,
+ * into a block they bring back, and to the block before when they remove
+ * the block it is in.
+ *
+ *   before "Hello world|", redo puts " ab" back at the caret
+ *   after  "Hello world ab|": the caret moved from 11 to 14
+ *
+ * A selection outside a text, or in a block that someone else removed, is
+ * returned as it is.
  *
  * @param selection The editor's selection.
  * @param rows      What the editor has not shown yet, in order, each as it
@@ -393,17 +549,34 @@ function moveSelectionEnd(
  *                  `getUnshown` of the session).
  * @param ids       The id table. It must know the blocks of the document
  *                  the editor is about to show.
+ * @param own       Which rows are the person's own undo or redo, and the
+ *                  document the editor shows.
  * @return The selection to hand to the editor with the new blocks, or
  *         undefined when there was none.
  */
 export function moveSelection(
 	selection: EditorSelection | undefined,
 	rows: IntentEnvelope[],
-	ids: BlockIdentityTable
+	ids: BlockIdentityTable,
+	own?: OwnUndoRows
 ): EditorSelection | undefined {
 	if ( ! selection ) {
 		return undefined;
 	}
+
+	// The documents around each of the person's own undo or redo rows.
+	let doc = own?.shown ?? null;
+	const undoSteps = rows.map( ( row ) => {
+		if ( ! own || ! doc ) {
+			return null;
+		}
+
+		const before = doc;
+
+		doc = applyIntent( before, row ).doc;
+
+		return own.isUndoRow( row ) ? { before, after: doc } : null;
+	} );
 
 	const { selectionStart: start, selectionEnd: end } = selection;
 	const isRange =
@@ -412,8 +585,14 @@ export function moveSelection(
 		( start.clientId !== end.clientId ||
 			start.attributeKey !== end.attributeKey ||
 			start.offset !== end.offset );
-	const selectionStart = moveSelectionEnd( start, rows, ids, ! isRange );
-	const selectionEnd = moveSelectionEnd( end, rows, ids, true );
+	const selectionStart = moveSelectionEnd(
+		start,
+		rows,
+		ids,
+		! isRange,
+		undoSteps
+	);
+	const selectionEnd = moveSelectionEnd( end, rows, ids, true, undoSteps );
 
 	if ( selectionStart === start && selectionEnd === end ) {
 		return selection;

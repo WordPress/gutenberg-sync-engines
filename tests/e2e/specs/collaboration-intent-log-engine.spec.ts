@@ -1934,4 +1934,140 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			} ).toPass( { timeout: 20000 } );
 		}
 	} );
+
+	/*
+	 * A redo puts the caret behind the text it brings back, as the editor
+	 * does without collaboration. The next letter lands after that text.
+	 */
+	test( 'the caret is behind the text a redo brings back', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		// An undo waits until the server has answered the edit.
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Redo Caret Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Hello world</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2 } = collaborationUtils;
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		await page1.keyboard.press( 'End' );
+		await page1.keyboard.type( ' ab', { delay: 50 } );
+
+		// The other editor shows the text once the server has it.
+		await expect(
+			editor2.canvas.locator( '[data-type="core/paragraph"]' ).first()
+		).toHaveText( 'Hello world ab', { timeout: 20000 } );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'Hello world', {
+			timeout: 20000,
+		} );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+Shift+z' );
+		await expect( paragraph ).toHaveText( 'Hello world ab', {
+			timeout: 20000,
+		} );
+
+		// The person types without touching the caret.
+		await page1.keyboard.type( 'X' );
+		await expect( paragraph ).toHaveText( 'Hello world abX', {
+			timeout: 20000,
+		} );
+	} );
+
+	/*
+	 * An undo that removes the block the caret is in puts the caret at the
+	 * end of the block before, and the redo puts it into the block it
+	 * brings back.
+	 */
+	test( 'the caret follows an undo that removes its block and the redo that brings the block back', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Undo Block Caret Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Hello world</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2 } = collaborationUtils;
+		const page1 = editor.page;
+		const paragraphs = editor.canvas.locator(
+			'[data-type="core/paragraph"]'
+		);
+
+		await paragraphs.first().click();
+		await page1.keyboard.press( 'End' );
+		await page1.keyboard.press( 'Enter' );
+
+		await expect(
+			editor2.canvas.locator( '[data-type="core/paragraph"]' )
+		).toHaveCount( 2, { timeout: 20000 } );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraphs ).toHaveCount( 1, { timeout: 20000 } );
+
+		// The caret is at the end of the paragraph that is left.
+		await expect( async () => {
+			const caret = await page1.evaluate( () => {
+				const blockEditor = (
+					window as unknown as {
+						wp: {
+							data: {
+								select: ( store: string ) => {
+									getSelectionStart: () => {
+										clientId?: string;
+										offset?: number;
+									};
+									getBlockOrder: () => string[];
+								};
+							};
+						};
+					}
+				 ).wp.data.select( 'core/block-editor' );
+				const start = blockEditor.getSelectionStart();
+
+				return {
+					inFirstBlock:
+						start.clientId === blockEditor.getBlockOrder()[ 0 ],
+					offset: start.offset,
+				};
+			} );
+
+			expect( caret ).toEqual( { inFirstBlock: true, offset: 11 } );
+		} ).toPass( { timeout: 20000 } );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+Shift+z' );
+		await expect( paragraphs ).toHaveCount( 2, { timeout: 20000 } );
+
+		// The person types without touching the caret.
+		await page1.keyboard.type( 'X' );
+		await expect( paragraphs.nth( 1 ) ).toHaveText( 'X', {
+			timeout: 20000,
+		} );
+		await expect( paragraphs.first() ).toHaveText( 'Hello world' );
+	} );
 } );

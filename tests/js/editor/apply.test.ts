@@ -20,6 +20,7 @@ import {
 	moveSelectionByText,
 } from '../../../src/editor/apply';
 import { createBlockIdentityTable } from '../../../src/editor/identity';
+import { deriveInverses } from '../../../src/engines/intent-log-undo';
 
 /**
  * Applies one edit to a document.
@@ -672,5 +673,148 @@ describe( 'moving the selection by comparing two texts, after a reset', () => {
 		expect(
 			moveSelectionByText( undefined, before, before, ids )
 		).toBeUndefined();
+	} );
+} );
+
+describe( 'moving the selection through the person’s own undo and redo', () => {
+	const ids = createBlockIdentityTable();
+
+	ids.link( 'c-1', 'p1' );
+	ids.link( 'c-2', 'p2' );
+
+	const shown = createDocument( [
+		{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello world' },
+		{ syncId: 'p2', blockType: 'core/paragraph', text: '' },
+	] );
+
+	const row = (
+		intentId: string,
+		type: string,
+		payload: Record< string, unknown >
+	): IntentEnvelope => ( {
+		intentId,
+		authorTabId: 'u1c11',
+		baseSeq: 0,
+		txnId: null,
+		type,
+		payload,
+	} );
+
+	// Every row whose id starts with "undo" is the person's own.
+	const own = ( document: EngineDocument ) => ( {
+		isUndoRow: ( candidate: IntentEnvelope ) =>
+			candidate.intentId.startsWith( 'undo' ),
+		shown: document,
+	} );
+
+	const putBack = ( intentId: string ) =>
+		row( intentId, 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 11 }, { insert: ' ab' } ],
+		} );
+
+	it( 'puts the caret behind text a redo puts back right at it', () => {
+		const moved = moveSelection(
+			caret( 11 ),
+			[ putBack( 'undo-1' ) ],
+			ids,
+			own( shown )
+		);
+
+		expect( moved?.selectionStart?.offset ).toBe( 14 );
+		expect( moved?.selectionEnd?.offset ).toBe( 14 );
+	} );
+
+	it( 'still keeps the caret in front of text someone else adds right at it', () => {
+		const moved = moveSelection(
+			caret( 11 ),
+			[ putBack( 'peer-1' ) ],
+			ids,
+			own( shown )
+		);
+
+		expect( moved?.selectionStart?.offset ).toBe( 11 );
+	} );
+
+	it( 'puts the caret at the end of the block before when an undo removes its block', () => {
+		const moved = moveSelection(
+			caret( 0, 'c-2' ),
+			[ row( 'undo-1', 'remove_block', { syncId: 'p2' } ) ],
+			ids,
+			own( shown )
+		);
+		const end = { clientId: 'c-1', attributeKey: 'content', offset: 11 };
+
+		expect( moved ).toEqual( { selectionStart: end, selectionEnd: end } );
+	} );
+
+	it( 'puts the caret at the start of the block after when an undo removes the first block', () => {
+		const moved = moveSelection(
+			caret( 5 ),
+			[ row( 'undo-1', 'remove_block', { syncId: 'p1' } ) ],
+			ids,
+			own( shown )
+		);
+		const end = { clientId: 'c-2', attributeKey: 'content', offset: 0 };
+
+		expect( moved ).toEqual( { selectionStart: end, selectionEnd: end } );
+	} );
+
+	it( 'leaves the caret alone when someone else removes its block', () => {
+		const selection = caret( 0, 'c-2' );
+
+		expect(
+			moveSelection(
+				selection,
+				[ row( 'peer-1', 'remove_block', { syncId: 'p2' } ) ],
+				ids,
+				own( shown )
+			)
+		).toBe( selection );
+	} );
+
+	it( 'puts the caret into a block a redo brings back', () => {
+		// The editor shows the document without the second paragraph, and
+		// the redo is the reverse of the edit that removed it.
+		const withoutSecond = edit( shown, 'remove_block', { syncId: 'p2' } );
+		const [ bringBack ] = deriveInverses(
+			row( 'removal', 'remove_block', { syncId: 'p2' } ),
+			shown,
+			withoutSecond
+		);
+		const moved = moveSelection(
+			caret( 11 ),
+			[ row( 'undo-2', bringBack.type, bringBack.payload ) ],
+			ids,
+			own( withoutSecond )
+		);
+		const end = { clientId: 'c-2', attributeKey: 'content', offset: 0 };
+
+		expect( moved ).toEqual( { selectionStart: end, selectionEnd: end } );
+	} );
+
+	it( 'follows an undo and a redo that are shown together', () => {
+		const withoutSecond = edit( shown, 'remove_block', { syncId: 'p2' } );
+		const [ bringBack ] = deriveInverses(
+			row( 'removal', 'remove_block', { syncId: 'p2' } ),
+			shown,
+			withoutSecond
+		);
+		const moved = moveSelection(
+			caret( 0, 'c-2' ),
+			[
+				row( 'undo-1', 'remove_block', { syncId: 'p2' } ),
+				row( 'undo-2', bringBack.type, bringBack.payload ),
+			],
+			ids,
+			own( shown )
+		);
+
+		expect( moved?.selectionStart ).toEqual( {
+			clientId: 'c-2',
+			attributeKey: 'content',
+			offset: 0,
+		} );
 	} );
 } );
