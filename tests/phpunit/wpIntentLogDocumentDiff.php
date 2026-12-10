@@ -155,7 +155,7 @@ class Tests_Collaboration_WpIntentLogDocumentDiff extends WP_UnitTestCase {
 			array()
 		);
 		$this->assertNotWPError( $result );
-		$this->assertSame( 'applied', $result['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $result['verdicts'][0]['status'] );
 	}
 
 	/**
@@ -336,7 +336,7 @@ class Tests_Collaboration_WpIntentLogDocumentDiff extends WP_UnitTestCase {
 			str_replace( 'Second graf', 'Second <strong>bold</strong> graf', $read['content'] )
 		);
 
-		$this->assertSame( array( 'edit_text:applied', 'format_text:applied' ), self::summary( $result ) );
+		$this->assertSame( array( 'edit_text:applied', 'edit_text:applied' ), self::summary( $result ) );
 		$this->assertStringContainsString( '<p>Second <strong>bold</strong> graf</p>', $result['content'] );
 
 		// Taking the format away again turns it off.
@@ -345,7 +345,7 @@ class Tests_Collaboration_WpIntentLogDocumentDiff extends WP_UnitTestCase {
 			$result['seq'],
 			str_replace( '<strong>bold</strong>', 'bold', $result['content'] )
 		);
-		$this->assertSame( array( 'format_text:applied' ), self::summary( $plain ) );
+		$this->assertSame( array( 'edit_text:applied' ), self::summary( $plain ) );
 		$this->assertStringContainsString( '<p>Second bold graf</p>', $plain['content'] );
 	}
 
@@ -398,7 +398,7 @@ class Tests_Collaboration_WpIntentLogDocumentDiff extends WP_UnitTestCase {
 
 		$result = self::write( $post_id, 0, str_replace( 'wrold', 'world', $read['content'] ) );
 
-		$this->assertSame( array( 'edit_text:escalated' ), self::summary( $result ) );
+		$this->assertSame( array( 'edit_text:held' ), self::summary( $result ) );
 		$this->assertStringContainsString( 'Hello planet', $result['content'], 'The person\'s text stays.' );
 	}
 

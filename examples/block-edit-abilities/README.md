@@ -12,16 +12,16 @@ Call `mcp-adapter-execute-ability` with `ability_name` set to `block-edits/apply
 { "post_type": "page", "id": 123, "client_id": 83142 }
 ```
 
-The response contains `baseSeq`, `generation`, and the RTC document. Starting at `document.root`, follow each block’s `children` until `fields.content.text` matches the paragraph. Copy its `syncId`. This ID follows the block if someone moves it.
+The response contains `baseSeq`, `roomResetId`, and the RTC document. Starting at `document.root`, follow each block’s `children` until `fields.content.text` matches the paragraph. Copy its `syncId`. This ID follows the block if someone moves it.
 
-For a paragraph reading “Doors open Friday at noon.”, send the following parameters to the same ability. Use `generation`, `baseSeq`, and `syncId` from the first response. Keep your client ID and generate a new intent ID.
+For a paragraph reading “Doors open Friday at noon.”, send the following parameters to the same ability. Use `roomResetId`, `baseSeq`, and `syncId` from the first response. Keep your client ID and generate a new intent ID.
 
 ```json
 {
   "post_type": "page",
   "id": 123,
   "client_id": 83142,
-  "generation": "g42",
+  "roomResetId": "g42",
   "intents": [{
     "intentId": "330b4fe0-c22d-46b4-9aa4-a907e8b3c9f6",
     "baseSeq": 0,
@@ -37,7 +37,7 @@ For a paragraph reading “Doors open Friday at noon.”, send the following par
 
 To see a concurrent edit, have another user open the page and insert “now ” after “Doors ” between the two calls. Once their edit has synced, send the second call. The open editor should show “Doors now open Saturday at noon.”
 
-WordPress validates and merges the edits. Check `dispositions` for the result of each edit, in the order you sent them. Each result is `applied`, `escalated`, `voided`, or `unknown` and may include a reason. To retry, resend the original IDs and payloads. Omitting `intents` or sending an empty array reads the current working copy. [Native intent types and payloads](../../src/engines/intent-log/intents.js)
+WordPress validates and merges the edits. Check `verdicts` for the result of each edit, in the order you sent them. Each result is `applied`, `held`, `discarded`, or `unknown` and may include a reason. To retry, resend the original IDs and payloads. Omitting `intents` or sending an empty array reads the current working copy. [Native intent types and payloads](../../src/engines/intent-log/intents.js)
 
 ## Saving
 
@@ -45,4 +45,4 @@ An open Gutenberg editor receives accepted edits live. An agent working alone ca
 
 ## Run the demo
 
-From the repository root, install the npm dependencies and Chromium (`npx playwright install chromium`). Set `WP_URL` to the test site, `AGENT_USER` and `AGENT_APP_PASSWORD` for MCP, and `EDITOR_USER` and `EDITOR_PASSWORD` for a different account that can edit the drafts. Run `node tests/tools/mcp-editor-demo.js`. The demo creates its own drafts and moves them to the Trash when it finishes. It checks all 12 edit types, retries, overlapping edits sent for review, and the two editing scenarios above.
+From the repository root, install the npm dependencies and Chromium (`npx playwright install chromium`). Set `WP_URL` to the test site, `AGENT_USER` and `AGENT_APP_PASSWORD` for MCP, and `EDITOR_USER` and `EDITOR_PASSWORD` for a different account that can edit the drafts. Run `node tests/tools/mcp-editor-demo.js`. The demo creates its own drafts and moves them to the Trash when it finishes. It checks all 11 edit types, retries, overlapping edits sent for review, and the two editing scenarios above.

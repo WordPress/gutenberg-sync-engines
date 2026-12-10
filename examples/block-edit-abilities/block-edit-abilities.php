@@ -21,31 +21,31 @@ add_action(
 			'block-edits/apply-intents',
 			array(
 				'label'               => 'Read or edit a collaborative post',
-				'description'         => 'Omit intents to read the live block tree, syncIds, versions and baseSeq. Send native RTC v4 intents to edit the working copy. Check each disposition. Saving the post is a separate WordPress action.',
+				'description'         => 'Omit intents to read the live block tree, syncIds, versions and baseSeq. Send native RTC v5 intents to edit the working copy. Check the verdict of each edit. Saving the post is a separate WordPress action.',
 				'category'            => 'site',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'additionalProperties' => false,
 					'required'             => array( 'post_type', 'id', 'client_id' ),
 					'properties'           => array(
-						'post_type'  => array(
+						'post_type'   => array(
 							'type' => 'string',
 							'enum' => array( 'post', 'page' ),
 						),
-						'id'         => array(
+						'id'          => array(
 							'type'    => 'integer',
 							'minimum' => 1,
 						),
-						'client_id'  => array(
+						'client_id'   => array(
 							'type'        => 'integer',
 							'minimum'     => 1,
 							'description' => 'Choose a unique positive ID for this writer session and reuse it.',
 						),
-						'generation' => array(
+						'roomResetId' => array(
 							'type'        => 'string',
-							'description' => 'Echo the generation from the read to detect a room reset.',
+							'description' => 'Echo the roomResetId from the read to detect a room reset.',
 						),
-						'intents'    => array(
+						'intents'     => array(
 							'type'  => 'array',
 							'items' => array(
 								'type'        => 'object',
@@ -61,11 +61,11 @@ add_action(
 									),
 									'type'     => array(
 										'type'        => 'string',
-										'description' => 'RTC v4: edit_text, format_text, replace_attr_content, set_attr, remove_attr, set_property, insert_block, remove_block, move_block, split_block, merge_blocks, transform_block.',
+										'description' => 'RTC v5: edit_text, set_text, set_attr, remove_attr, set_property, insert_block, remove_block, move_block, split_block, merge_blocks, transform_block.',
 									),
 									'payload'  => array( 'type' => 'object' ),
 								),
-								'description' => 'Native v4 envelope. Use a fresh intentId per edit and reuse it on retry. For edit_text, payload takes syncId, field and UTF-16 delta ops. Optional txnId groups consecutive intents.',
+								'description' => 'Native v5 envelope. Use a fresh intentId per edit and reuse it on retry. For edit_text, payload takes syncId, field and UTF-16 delta ops; a keep or an insert step can carry attributes to change formats. Optional txnId groups consecutive intents.',
 							),
 						),
 					),
@@ -102,9 +102,9 @@ function apply_intents( $input ) {
 	// Refresh the storage cursor without fetching historical rows.
 	$storage->get_updates_after_cursor( $room, PHP_INT_MAX );
 	$cursor = $storage->get_cursor( $room );
-	if ( isset( $input['generation'] ) ) {
+	if ( isset( $input['roomResetId'] ) ) {
 		$transport = new \WP_RTC_HTTP_Polling_Sync_Server( $storage );
-		if ( $input['generation'] !== $transport->room_generation( $room, $cursor ) ) {
+		if ( $input['roomResetId'] !== $transport->room_generation( $room, $cursor ) ) {
 			return new \WP_Error( 'rtc_room_reset', 'Read the new room before sending edits.', array( 'status' => 409 ) );
 		}
 	}
@@ -126,9 +126,9 @@ function apply_intents( $input ) {
 					array(
 						'room'            => $room,
 						'client_id'       => $input['client_id'],
-						'after'           => $cursor,
+						'afterRowId'      => $cursor,
 						'engine'          => 'intent-log',
-						'engine_protocol' => 4,
+						'engine_protocol' => 5,
 						'awareness'       => null,
 						'updates'         => $updates,
 					),
@@ -142,10 +142,14 @@ function apply_intents( $input ) {
 	}
 	$result = $response->get_data()['rooms'][0];
 	if ( $updates ) {
-		if ( count( $result['dispositions'] ?? array() ) !== count( $updates ) ) {
+		$verdicts = edit_verdicts( $input['intents'], $result );
+		if ( null === $verdicts ) {
 			return new \WP_Error( 'rtc_incomplete_reply', 'Retry the same batch with the original intent IDs.', array( 'status' => 502 ) );
 		}
-		return array_intersect_key( $result, array_flip( array( 'dispositions', 'seq', 'generation' ) ) );
+		return array_merge(
+			array( 'verdicts' => $verdicts ),
+			array_intersect_key( $result, array_flip( array( 'headSeq', 'roomResetId' ) ) )
+		);
 	}
 
 	$engine = ( new \WP_RTC_Engine_Registry( $storage ) )->get_engine_for_room( $room );
@@ -155,8 +159,68 @@ function apply_intents( $input ) {
 		return new \WP_Error( 'rtc_read_failed', 'Could not load the working copy. Retry the read.', array( 'status' => 503 ) );
 	}
 	return array(
-		'baseSeq'    => $seq,
-		'generation' => $result['generation'] ?? null,
-		'document'   => $doc,
+		'baseSeq'     => $seq,
+		'roomResetId' => $result['roomResetId'] ?? null,
+		'document'    => $doc,
 	);
+}
+
+/**
+ * The verdict of each sent edit, in the order sent.
+ *
+ * The answer lists a verdict only for an edit that no stored row
+ * describes. An edit with a stored row is answered by that row: an
+ * `intent` row means applied, a `held` row held for review, a `discarded`
+ * row thrown away.
+ *
+ * @since n.e.x.t
+ *
+ * @param array $intents The edits as sent.
+ * @param array $result  The room's answer.
+ * @return array|null One `{ intentId, status, reason? }` per edit, or null
+ *                    when the answer does not cover every edit.
+ */
+function edit_verdicts( $intents, $result ) {
+	$by_id = array();
+	foreach ( $result['updates'] ?? array() as $row ) {
+		$data = json_decode( (string) ( $row['data'] ?? '' ), true );
+		if ( ! is_array( $data ) ) {
+			continue;
+		}
+		if ( 'intent' === $row['type'] && isset( $data['intentId'] ) ) {
+			$by_id[ $data['intentId'] ] = array(
+				'intentId' => $data['intentId'],
+				'status'   => 'applied',
+			);
+		} elseif ( 'held' === $row['type'] && isset( $data['intent']['intentId'] ) ) {
+			$by_id[ $data['intent']['intentId'] ] = array(
+				'intentId' => $data['intent']['intentId'],
+				'status'   => 'held',
+				'reason'   => $data['reason'] ?? '',
+			);
+		} elseif ( 'discarded' === $row['type'] && isset( $data['intentId'] ) ) {
+			$by_id[ $data['intentId'] ] = array(
+				'intentId' => $data['intentId'],
+				'status'   => 'discarded',
+				'reason'   => $data['reason'] ?? '',
+			);
+		}
+	}
+
+	// A verdict the answer states wins over what a row suggests.
+	foreach ( $result['verdicts'] ?? array() as $verdict ) {
+		if ( isset( $verdict['intentId'] ) ) {
+			$by_id[ $verdict['intentId'] ] = $verdict;
+		}
+	}
+
+	$verdicts = array();
+	foreach ( $intents as $intent ) {
+		if ( ! isset( $by_id[ $intent['intentId'] ] ) ) {
+			return null;
+		}
+		$verdicts[] = $by_id[ $intent['intentId'] ];
+	}
+
+	return $verdicts;
 }

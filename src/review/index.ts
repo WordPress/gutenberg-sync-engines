@@ -1,5 +1,5 @@
 /**
- * The conflict review UI: the in-canvas cards that replace a parked
+ * The conflict review UI: the in-canvas cards that replace a held
  * block's edit UI, the dialogs they open, and the sidebar panel for
  * conflicts with no block to present on. Importing this module installs
  * the `editor.BlockEdit` filter, the panel, and the stylesheet. All

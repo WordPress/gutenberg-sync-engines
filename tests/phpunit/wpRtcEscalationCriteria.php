@@ -14,7 +14,7 @@
  * - Clean workloads must never ask a human anything (rate exactly 0).
  * - Contended workloads must SURFACE conflicts on engines that have a
  *   review lane ("silently zero is a failure of honesty") — counting
- *   both escalated dispositions and partial-acceptance parked rows —
+ *   both held verdicts and partial-acceptance held rows —
  *   while staying under an upper bound (overburdening is also failure).
  *
  * @package Gutenberg
@@ -46,7 +46,7 @@ class Tests_Collaboration_WpSyncEscalationCriteria extends WP_UnitTestCase {
 
 	/**
 	 * The acceptance matrix: scenario => engine => [min, max] SURFACED
-	 * conflict rate (escalated dispositions + parked review rows, over
+	 * conflict rate (held verdicts + held review rows, over
 	 * requests). min > 0 encodes "must surface"; max encodes "must not
 	 * overburden". null skips the engine for that fixture.
 	 *
@@ -80,7 +80,7 @@ class Tests_Collaboration_WpSyncEscalationCriteria extends WP_UnitTestCase {
 				'bands'      => array(
 					// The save-centric cadence: review work must stay
 					// rare. intent-log's stale-observation residual
-					// escalates most at this cadence — tracked, bounded,
+					// holds most at this cadence — tracked, bounded,
 					// and expected to shrink as the residual is fixed
 					// (AGENTS.md).
 					'WP_Intent_Log_Engine' => array( 0.0, 0.4 ),
@@ -126,8 +126,8 @@ class Tests_Collaboration_WpSyncEscalationCriteria extends WP_UnitTestCase {
 				$this->assertSame( 0, $report['quality']['lost_work'], $label . ': lost work' );
 
 				$requests = max( 1, (int) $report['requests'] );
-				// Per-intent dispositions surface conflicts directly.
-				$surfaced = (int) ( $report['quality']['dispositions']['escalated'] ?? 0 );
+				// Per-intent verdicts surface conflicts directly.
+				$surfaced = (int) ( $report['quality']['verdicts']['held'] ?? 0 );
 				$rate     = $surfaced / $requests;
 
 				list( $min, $max ) = $band;

@@ -11,6 +11,7 @@ import { getBlock } from '../engines/intent-log/document.js';
 import { mintSyncId } from '../engines/intent-log/sync-id.js';
 import {
 	changeOps,
+	formatStepsWithin,
 	insertedText,
 	isValid as isValidOps,
 } from '../engines/intent-log/text-ops.js';
@@ -74,7 +75,7 @@ export interface ReviewDecisions extends EntityConflicts {
 	 * document, then closes it. For markup that was held for approval,
 	 * this is the approval: the new edit carries the reviewer's rights.
 	 */
-	restoreProposal: ( proposalId: string ) => void;
+	restoreProposal: ( heldEditId: string ) => void;
 }
 
 /**
@@ -251,20 +252,6 @@ function textOf( value: unknown ): string | undefined {
 }
 
 /**
- * Reads a number from an edit's payload.
- *
- * @param value The payload value.
- * @return The number, or 0.
- */
-function numberOf( value: unknown ): number {
-	if ( 'number' === typeof value ) {
-		return value;
-	}
-
-	return 0;
-}
-
-/**
  * A block spec with new lasting ids for itself and everything inside it.
  *
  * @param spec The block spec.
@@ -433,10 +420,10 @@ export function createReviewDecisions(
 		);
 	};
 
-	const restoreProposal = ( proposalId: string ) => {
+	const restoreProposal = ( heldEditId: string ) => {
 		const proposal = session
 			.getOpenProposals()
-			.find( ( open ) => open.intent.intentId === proposalId );
+			.find( ( open ) => open.intent.intentId === heldEditId );
 
 		if ( ! proposal ) {
 			return;
@@ -456,10 +443,26 @@ export function createReviewDecisions(
 		const block = doc ? getBlock( doc, syncId ) : null;
 		let restoredText: string | undefined;
 
+		let restoredFormats: ReturnType< typeof formatStepsWithin > = [];
+
 		if ( 'edit_text' === type && isValidOps( payload.ops ) ) {
 			// What the edit inserted. What it removed stays removed.
 			restoredText = insertedText( payload.ops );
-		} else if ( 'replace_attr_content' === type ) {
+
+			/*
+			 * A held format change. Markup that needs approval travels as
+			 * a format over one placeholder character: the character goes
+			 * in as plain text, and only the format that carries the
+			 * markup is held. Apply it again over the same range, cut to
+			 * the text's length.
+			 */
+			if ( block ) {
+				restoredFormats = formatStepsWithin(
+					payload.ops,
+					( block.fields[ field ]?.text ?? '' ).length
+				);
+			}
+		} else if ( 'set_text' === type ) {
 			restoredText = textOf( payload.newText );
 		}
 
@@ -492,7 +495,7 @@ export function createReviewDecisions(
 				syncId,
 				key,
 				value: payload.value,
-				observedVersion: block.attrVersions[ key ] ?? 0,
+				seenVersion: block.attrVersions[ key ] ?? 0,
 			} );
 		} else if ( 'set_property' === type && doc ) {
 			const name = textOf( payload.name ) ?? '';
@@ -500,30 +503,14 @@ export function createReviewDecisions(
 			session.author( 'set_property', {
 				name,
 				value: payload.value,
-				observedVersion: doc.propVersions?.[ name ] ?? 0,
+				seenVersion: doc.propVersions?.[ name ] ?? 0,
 			} );
-		} else if ( 'format_text' === type && block ) {
-			/*
-			 * A held format. Markup that needs approval travels as a
-			 * format over one placeholder character: the character goes in
-			 * as plain text, and only the format that carries the markup
-			 * is held. Apply it again over the same range, cut to the
-			 * text's length.
-			 */
-			const length = ( block.fields[ field ]?.text ?? '' ).length;
-			const start = Math.min( numberOf( payload.start ), length );
-			const end = Math.min( numberOf( payload.end ), length );
-
-			if ( start < end ) {
-				session.author( 'format_text', {
-					syncId,
-					field,
-					start,
-					end,
-					format: textOf( payload.format ) ?? '',
-					on: payload.on,
-				} );
-			}
+		} else if ( restoredFormats.length > 0 ) {
+			session.author( 'edit_text', {
+				syncId,
+				field,
+				ops: restoredFormats,
+			} );
 		} else if (
 			'insert_block' === type &&
 			doc &&
@@ -558,7 +545,7 @@ export function createReviewDecisions(
 			} );
 		}
 
-		session.resolveProposal( proposalId, 'restored' );
+		session.resolveProposal( heldEditId, 'accepted' );
 	};
 
 	return {
@@ -608,7 +595,7 @@ export function createReviewDecisions(
 					session.author( 'set_property', {
 						name: record.property,
 						value,
-						observedVersion:
+						seenVersion:
 							session.getDocument()?.propVersions?.[
 								record.property
 							] ?? 0,

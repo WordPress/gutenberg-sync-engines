@@ -103,7 +103,7 @@ function writer( item ) {
 		send: ( observed, edits ) =>
 			ability( {
 				...item,
-				generation: observed.generation,
+				roomResetId: observed.roomResetId,
 				client_id: clientId,
 				intents: edits.map( ( edit ) => ( {
 					intentId: randomUUID(),
@@ -138,7 +138,7 @@ async function solo( type ) {
 	const agent = writer( item );
 	const base = await agent.read();
 	const result = await agent.send( base, [ replaceFriday( base ) ] );
-	assert.equal( result.dispositions[ 0 ].status, 'applied' );
+	assert.equal( result.verdicts[ 0 ].status, 'applied' );
 	assert.equal(
 		( await agent.read() ).document.root[ 0 ].children[ 0 ].fields.content
 			.text,
@@ -196,8 +196,11 @@ async function nativeVocabulary() {
 			},
 		},
 		{
-			type: 'format_text',
-			payload: { ...field, start: 0, end: 5, format: 'strong', on: true },
+			type: 'edit_text',
+			payload: {
+				...field,
+				ops: [ { retain: 5, attributes: { strong: true } } ],
+			},
 		},
 		{
 			type: 'set_attr',
@@ -205,7 +208,7 @@ async function nativeVocabulary() {
 				syncId: paragraph.syncId,
 				key: 'align',
 				value: 'right',
-				observedVersion: 0,
+				seenVersion: 0,
 			},
 		},
 		{
@@ -213,7 +216,7 @@ async function nativeVocabulary() {
 			payload: {
 				name: 'title',
 				value: 'Shared title',
-				observedVersion: state.document.propVersions?.title ?? 0,
+				seenVersion: state.document.propVersions?.title ?? 0,
 			},
 		},
 		{
@@ -231,15 +234,15 @@ async function nativeVocabulary() {
 	].map( ( edit ) => ( { ...edit, intentId: randomUUID() } ) );
 	const receipt = await send( state, first );
 	assert.deepEqual(
-		receipt.dispositions,
+		receipt.verdicts,
 		first.map( ( edit ) => ( {
 			intentId: edit.intentId,
 			status: 'applied',
 		} ) )
 	);
 	assert.deepEqual(
-		( await send( state, first ) ).dispositions,
-		receipt.dispositions
+		( await send( state, first ) ).verdicts,
+		receipt.verdicts
 	);
 	state = await read();
 	const edited = state.document.root[ 0 ].children[ 0 ];
@@ -255,7 +258,7 @@ async function nativeVocabulary() {
 			payload: {
 				syncId: paragraph.syncId,
 				key: 'align',
-				observedVersion: edited.attrVersions.align,
+				seenVersion: edited.attrVersions.align,
 			},
 		},
 		{
@@ -284,17 +287,17 @@ async function nativeVocabulary() {
 			payload: { syncId: added, newBlockType: 'core/heading' },
 		},
 		{
-			type: 'replace_attr_content',
+			type: 'set_text',
 			payload: {
 				syncId: added,
 				field: 'content',
 				newText: 'Opening times',
-				observedVersion: 0,
+				seenVersion: 0,
 			},
 		},
 	] );
 	assert.ok(
-		structural.dispositions.every( ( row ) => row.status === 'applied' ),
+		structural.verdicts.every( ( row ) => row.status === 'applied' ),
 		JSON.stringify( structural )
 	);
 	state = await read();
@@ -318,7 +321,7 @@ async function nativeVocabulary() {
 			await send( state, [
 				{ type: 'remove_block', payload: { syncId: added } },
 			] )
-		).dispositions[ 0 ].status,
+		).verdicts[ 0 ].status,
 		'applied'
 	);
 	assert.ok(
@@ -336,8 +339,8 @@ async function nativeVocabulary() {
 			},
 		},
 	] );
-	assert.equal( missingTarget.dispositions[ 0 ].status, 'voided' );
-	assert.equal( missingTarget.dispositions[ 0 ].reason, 'missing-target' );
+	assert.equal( missingTarget.verdicts[ 0 ].status, 'discarded' );
+	assert.equal( missingTarget.verdicts[ 0 ].reason, 'missing-target' );
 
 	// A second writer rewrites the same word. Coupling an independent title change with
 	// the overlapping rewrite in a txnId should send both agent edits to review.
@@ -351,8 +354,8 @@ async function nativeVocabulary() {
 		},
 	} );
 	assert.equal(
-		( await competing.send( state, [ rewrite( 'Sunday' ) ] ) )
-			.dispositions[ 0 ].status,
+		( await competing.send( state, [ rewrite( 'Sunday' ) ] ) ).verdicts[ 0 ]
+			.status,
 		'applied'
 	);
 	const txnId = randomUUID();
@@ -364,17 +367,17 @@ async function nativeVocabulary() {
 			payload: {
 				name: 'title',
 				value: 'Held title',
-				observedVersion: state.document.propVersions?.title,
+				seenVersion: state.document.propVersions?.title,
 			},
 		},
 	] );
 	assert.deepEqual(
-		conflict.dispositions.map( ( d ) => d.status ),
-		[ 'escalated', 'escalated' ]
+		conflict.verdicts.map( ( d ) => d.status ),
+		[ 'held', 'held' ]
 	);
 	assert.equal( ( await read() ).document.props.title, 'Shared title' );
 	console.log(
-		'All 12 intent types applied through MCP. Retries were deduplicated and a conflicting transaction was held for review.'
+		'All 11 intent types applied through MCP. Retries were deduplicated and a conflicting transaction was held for review.'
 	);
 }
 
@@ -437,7 +440,7 @@ async function withEditor( browser ) {
 		)
 	);
 	const result = await agent.send( base, [ replaceFriday( base ) ] );
-	assert.equal( result.dispositions[ 0 ].status, 'applied' );
+	assert.equal( result.verdicts[ 0 ].status, 'applied' );
 	await waitUntil( async () =>
 		( await paragraph.innerText() ).includes(
 			'Doors now open Saturday at noon.'

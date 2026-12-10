@@ -113,7 +113,7 @@ function fakeSession(
 			listener?.( 1 );
 		},
 		receiveUpdates: jest.fn< ( updates: unknown[] ) => void >(),
-		receiveDispositions: jest.fn(),
+		receiveVerdicts: jest.fn(),
 		getLocalAwareness: () => ( {} ),
 		applyRemoteAwareness: jest.fn(),
 		destroy: jest.fn(),
@@ -185,7 +185,7 @@ describe( 'websocket manager', () => {
 		expect( frame.type ).toBe( 'sync' );
 		expect( frame.rooms[ 0 ] ).toMatchObject( {
 			room: 'postType/post:1',
-			after: 0,
+			afterRowId: 0,
 			client_id: 101,
 			engine: 'intent-log',
 		} );
@@ -273,7 +273,7 @@ describe( 'websocket manager', () => {
 							] )
 						),
 						updates: [ { type: 'intent', data: 'AAAA' } ],
-						end_cursor: 1,
+						lastRowId: 1,
 					},
 				],
 			} );
@@ -326,7 +326,7 @@ describe( 'websocket manager', () => {
 						] )
 					),
 					updates: [],
-					end_cursor: 1,
+					lastRowId: 1,
 				},
 			],
 		} );
@@ -355,7 +355,7 @@ describe( 'websocket manager', () => {
 				Array.from( { length: peers }, ( _, i ) => [ 101 + i, {} ] )
 			),
 			updates: [],
-			end_cursor: 1,
+			lastRowId: 1,
 		} );
 		ws.receive( {
 			type: 'sync',
@@ -398,7 +398,7 @@ describe( 'websocket manager', () => {
 					room: 'postType/post:1',
 					awareness: { 2: {} },
 					updates: [ { type: 'intent', data: 'AAAA' } ],
-					end_cursor: 7,
+					lastRowId: 7,
 				},
 			],
 		} );
@@ -418,7 +418,7 @@ describe( 'websocket manager', () => {
 			session as unknown as { emitLocal: ( u: unknown ) => void }
 		 ).emitLocal( { type: 'intent', data: 'BBBB' } );
 		const frame = JSON.parse( ws.sent.at( -1 ) as string );
-		expect( frame.rooms[ 0 ].after ).toBe( 7 );
+		expect( frame.rooms[ 0 ].afterRowId ).toBe( 7 );
 		expect( frame.rooms[ 0 ].updates ).toEqual( [
 			{ type: 'intent', data: 'BBBB' },
 		] );
@@ -560,7 +560,7 @@ describe( 'websocket manager', () => {
 							room: 'postType/post:1',
 							awareness: {},
 							updates: [],
-							end_cursor: 7,
+							lastRowId: 7,
 						},
 					],
 				} );
@@ -609,7 +609,7 @@ describe( 'websocket manager', () => {
 				const frame = JSON.parse( ws2.sent[ 0 ] );
 				expect( frame.rooms[ 0 ] ).toMatchObject( {
 					room: 'postType/post:1',
-					after: 12,
+					afterRowId: 12,
 					updates: [
 						{ type: 'update', data: 'QQ==' },
 						{ type: 'update', data: 'AA==' },
@@ -641,7 +641,7 @@ describe( 'websocket manager', () => {
 				await Promise.resolve();
 				const ws = FakeWebSocket.instances[ 0 ];
 				ws.open();
-				ws.close(); // Parked at cursor 0.
+				ws.close(); // Held at cursor 0.
 				expect( mockPolling.registerRoom ).toHaveBeenCalledTimes( 1 );
 
 				// Reconnect opens, but the release is slow and the socket
@@ -709,14 +709,14 @@ describe( 'websocket manager', () => {
 					'postType/post:1'
 				);
 				expect( JSON.parse( ws.sent[ 0 ] ).rooms[ 0 ] ).toMatchObject( {
-					after: 4,
+					afterRowId: 4,
 				} );
 			} finally {
 				jest.useRealTimers();
 			}
 		} );
 
-		it( "hands a parked room's teardown to the polling manager", async () => {
+		it( "hands a held room's teardown to the polling manager", async () => {
 			setup();
 			FakeWebSocket.failConstruction = true;
 			const session = fakeSession();
@@ -760,8 +760,8 @@ describe( 'websocket manager', () => {
 					room: 'postType/post:1',
 					awareness: {},
 					updates: [ row ],
-					end_cursor: 7,
-					generation: 'g1',
+					lastRowId: 7,
+					roomResetId: 'g1',
 				},
 			],
 		} );
@@ -776,8 +776,8 @@ describe( 'websocket manager', () => {
 					room: 'postType/post:1',
 					awareness: {},
 					updates: [ genesis ],
-					end_cursor: 12,
-					generation: 'g2',
+					lastRowId: 12,
+					roomResetId: 'g2',
 				},
 			],
 		} );
@@ -787,7 +787,7 @@ describe( 'websocket manager', () => {
 		] );
 		expect( ws.sent.length ).toBe( sentBefore + 1 );
 		const frame = JSON.parse( ws.sent[ ws.sent.length - 1 ] );
-		expect( frame.rooms[ 0 ].after ).toBe( 0 );
+		expect( frame.rooms[ 0 ].afterRowId ).toBe( 0 );
 		expect( frame.rooms[ 0 ].updates ).toEqual( [] );
 	} );
 
@@ -819,9 +819,9 @@ describe( 'websocket manager', () => {
 					room: 'postType/post:1',
 					awareness: {},
 					updates: [ { type: 'update', data: 'AQ==' } ],
-					end_cursor: 7,
-					generation: 'g1',
-					seq: 3,
+					lastRowId: 7,
+					roomResetId: 'g1',
+					headSeq: 3,
 				},
 			],
 		} );
@@ -830,7 +830,7 @@ describe( 'websocket manager', () => {
 		expect( session.onRoomRestart ).toHaveBeenCalledTimes( 1 );
 		expect( ws.sent.length ).toBe( sentBefore + 1 );
 		const frame = JSON.parse( ws.sent[ ws.sent.length - 1 ] );
-		expect( frame.rooms[ 0 ].after ).toBe( 0 );
+		expect( frame.rooms[ 0 ].afterRowId ).toBe( 0 );
 	} );
 
 	it( 'a session that declines to rejoin after a room restart is disconnected', async () => {
@@ -856,8 +856,8 @@ describe( 'websocket manager', () => {
 					room: 'postType/post:1',
 					awareness: {},
 					updates: [],
-					end_cursor: 1,
-					generation,
+					lastRowId: 1,
+					roomResetId: generation,
 				},
 			],
 		} );

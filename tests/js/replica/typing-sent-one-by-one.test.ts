@@ -19,7 +19,7 @@ import {
 } from '../../../src/engines/intent-log/rebase.js';
 import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
 import type {
-	IntentDisposition,
+	IntentVerdict,
 	IntentEnvelope,
 } from '../../../src/engines/intent-log/engine-types';
 import type { EngineUpdate } from '../../../src/registry/types';
@@ -28,6 +28,7 @@ import {
 	documentFromBlocks,
 	paragraph,
 } from '../known-defects/helpers';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * A person's letters are written against their own text: the text they
@@ -72,7 +73,7 @@ function serverAfterAlice() {
 					ops: changeOps( START.length + index, 0, text ),
 				},
 				{
-					actorId: 'u1c11',
+					authorTabId: 'u1c11',
 					baseSeq: index,
 					intentId: `alice#${ index }`,
 				}
@@ -191,13 +192,8 @@ function sendEverything(
 
 		requests++;
 
-		const edits: IntentEnvelope[] = updates.map( ( update ) =>
-			JSON.parse( update.data )
-		);
-		const outcomes: IntentDisposition[] = serverIngestBatch(
-			server,
-			edits
-		);
+		const edits: IntentEnvelope[] = readSentUpdates( updates, BOB );
+		const outcomes: IntentVerdict[] = serverIngestBatch( server, edits );
 
 		deliverRows( server, replica );
 		replica.receiveAnswers(
@@ -271,7 +267,7 @@ describe( 'typing sent after someone else changed the paragraph', () => {
 					field: 'content',
 					ops: changeOps( index, 0, BOB_TYPES[ index ] ),
 				},
-				{ actorId: BOB, baseSeq: 0, intentId: `bob#${ index }` }
+				{ authorTabId: BOB, baseSeq: 0, intentId: `bob#${ index }` }
 			);
 
 		expect( serverIngestBatch( server, [ letter( 0 ) ] ) ).toEqual( [
@@ -280,7 +276,7 @@ describe( 'typing sent after someone else changed the paragraph', () => {
 		// The server cannot tell where this one belongs, and says so. The
 		// tab then builds its work again.
 		expect( serverIngestBatch( server, [ letter( 1 ) ] ) ).toEqual( [
-			{ status: 'voided', reason: 'stale-base' },
+			{ status: 'discarded', reason: 'stale-base' },
 		] );
 		expect( serverText( server ) ).toBe( `b${ START }${ ALICE_TYPES }` );
 		expect( server.proposals ).toEqual( [] );

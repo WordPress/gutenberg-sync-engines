@@ -25,6 +25,7 @@ import {
 	documentFromBlocks,
 	paragraph,
 } from '../known-defects/helpers';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * Edits made together with one `txnId` are one unit: all of it is stored,
@@ -65,9 +66,7 @@ function tabThatSendsAtOnce(): {
 			const updates = replica.takeToSend( NO_LIMIT );
 
 			if ( updates.length > 0 ) {
-				requests.push(
-					updates.map( ( update ) => JSON.parse( update.data ) )
-				);
+				requests.push( readSentUpdates( updates, ACTOR ) );
 			}
 		},
 		acceptedRows: () => {},
@@ -134,7 +133,7 @@ describe( 'a unit of edits on a transport that sends at once', () => {
 					field: 'content',
 					ops: changeOps( 6, 5, 'all' ),
 				},
-				{ actorId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
+				{ authorTabId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
 			),
 		] );
 
@@ -162,7 +161,7 @@ describe( 'a unit of edits on a transport that sends at once', () => {
 			) ) {
 				rows.push( {
 					data: JSON.stringify( proposal ),
-					type: INTENT_LOG_UPDATE_TYPES.PARKED,
+					type: INTENT_LOG_UPDATE_TYPES.HELD,
 				} );
 			}
 

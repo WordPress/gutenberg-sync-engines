@@ -53,7 +53,7 @@ import {
 } from '../advisory/signaling';
 import type {
 	ConnectionStatus,
-	EngineDisposition,
+	EngineVerdict,
 	EngineSessionCodec,
 } from '../../registry/types';
 import type { TransportSessionCodec } from '../session-extensions';
@@ -868,7 +868,7 @@ function handlePageHide(): void {
 	cancelHiddenFlush();
 	const rooms = Array.from( roomStates.entries() ).map(
 		( [ room, state ] ) => ( {
-			after: 0,
+			afterRowId: 0,
 			awareness: null,
 			client_id: state.session.clientId,
 			room,
@@ -996,7 +996,7 @@ function createPayloadRoom(
 	updates: SyncUpdate[] = []
 ): SyncPayload[ 'rooms' ][ number ] {
 	return {
-		after: state.endCursor ?? 0,
+		afterRowId: state.endCursor ?? 0,
 		awareness: state.session.getLocalAwareness(),
 		client_id: state.session.clientId,
 		...( state.session.engineSlug
@@ -1075,19 +1075,19 @@ function markRequestLost( payload: SyncPayload ): void {
 }
 
 /**
- * Applies one room's rows, then its dispositions, in that order. Rows
+ * Applies one room's rows, then its verdicts, in that order. Rows
  * already settle the pending state they supersede, so the answers cover
  * only outcomes without a row and the session's state never goes
  * backwards inside one response.
  *
- * @param state        The room.
- * @param updates      The rows to apply.
- * @param dispositions The server's verdicts on rows this client sent.
+ * @param state    The room.
+ * @param updates  The rows to apply.
+ * @param verdicts The server's verdicts on rows this client sent.
  */
 function applyRoomRows(
 	state: RoomState,
 	updates: SyncUpdate[],
-	dispositions: EngineDisposition[] | undefined
+	verdicts: EngineVerdict[] | undefined
 ): void {
 	try {
 		state.session.receiveUpdates( updates );
@@ -1100,12 +1100,12 @@ function applyRoomRows(
 		);
 	}
 
-	if ( dispositions && state.session.receiveDispositions ) {
+	if ( verdicts && state.session.receiveVerdicts ) {
 		try {
-			state.session.receiveDispositions( dispositions );
+			state.session.receiveVerdicts( verdicts );
 		} catch ( error ) {
 			state.log(
-				'Failed to apply dispositions',
+				'Failed to apply verdicts',
 				{ error },
 				'error',
 				true // force
@@ -1134,16 +1134,16 @@ function applyRoomResponse(
 	 * room and are re-fetched from cursor 0 by the immediate
 	 * re-poll (or the room is dropped, per the session).
 	 */
-	if ( 'string' === typeof room.generation ) {
+	if ( 'string' === typeof room.roomResetId ) {
 		if ( undefined === state.generation ) {
-			state.generation = room.generation;
-		} else if ( state.generation !== room.generation ) {
-			restartRoom( state, room.generation, room.updates );
+			state.generation = room.roomResetId;
+		} else if ( state.generation !== room.roomResetId ) {
+			restartRoom( state, room.roomResetId, room.updates );
 			return;
 		}
 	}
 
-	state.endCursor = room.end_cursor;
+	state.endCursor = room.lastRowId;
 
 	// If a limit is exceeded, disconnect immediately without processing updates.
 	if ( checkConnectionLimit( room.awareness, state ) ) {
@@ -1178,10 +1178,10 @@ function applyRoomResponse(
 		announceLocalWrite( room.room );
 	}
 
-	applyRoomRows( state, room.updates, room.dispositions );
+	applyRoomRows( state, room.updates, room.verdicts );
 
-	if ( 'number' === typeof room.seq ) {
-		state.session.receiveHeadSeq?.( room.seq );
+	if ( 'number' === typeof room.headSeq ) {
+		state.session.receiveHeadSeq?.( room.headSeq );
 	}
 
 	// The session found that it missed a row: read the room again from
@@ -1223,11 +1223,11 @@ function applyResponseRooms(
 				room: room.room,
 				sent: requested?.updates ?? [],
 				received: room.updates,
-				dispositions: room.dispositions as
+				verdicts: room.verdicts as
 					| Array< Record< string, unknown > >
 					| undefined,
-				cursorBefore: requested?.after,
-				cursorAfter: room.end_cursor,
+				cursorBefore: requested?.afterRowId,
+				cursorAfter: room.lastRowId,
 				durationMs: Date.now() - startedAt,
 				serverDebug: (
 					room as {
@@ -1750,7 +1750,7 @@ function unregisterRoom(
 			// awareness entry immediately instead of waiting for the timeout.
 			const rooms = [
 				{
-					after: 0,
+					afterRowId: 0,
 					awareness: null,
 					client_id: state.session.clientId,
 					room,

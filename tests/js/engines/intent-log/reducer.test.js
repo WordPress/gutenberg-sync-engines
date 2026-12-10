@@ -15,9 +15,9 @@ import {
 	applyIntent,
 	replay,
 } from '../../../../src/engines/intent-log/reducer.js';
-import { textOps } from './simulator.js';
+import { formatOps, textOps } from './simulator.js';
 
-const ENVELOPE = { actorId: 'dana', baseSeq: 0 };
+const ENVELOPE = { authorTabId: 'dana', baseSeq: 0 };
 
 const intent = ( type, payload ) => createIntent( type, payload, ENVELOPE );
 
@@ -59,7 +59,7 @@ test( 'set_attr bumps the per-key register version', () => {
 			syncId: 'p1',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		} )
 	);
 	assert.equal( getBlock( doc, 'p1' ).attrs.align, 'wide' );
@@ -69,7 +69,7 @@ test( 'set_attr bumps the per-key register version', () => {
 		intent( IntentTypes.REMOVE_ATTR, {
 			syncId: 'p1',
 			key: 'align',
-			observedVersion: 1,
+			seenVersion: 1,
 		} )
 	) );
 	assert.equal( getBlock( doc, 'p1' ).attrs.align, undefined );
@@ -94,8 +94,8 @@ test( 'insert_block anchors after sibling, at start, and falls back on missing s
 	assert.equal( doc.root.at( -1 ).syncId, 'n3' );
 } );
 
-test( 'insert_block voids on duplicate id (idempotency backstop)', () => {
-	const { disposition } = applyIntent(
+test( 'insert_block discards on duplicate id (idempotency backstop)', () => {
+	const { verdict } = applyIntent(
 		baseDoc(),
 		intent( IntentTypes.INSERT_BLOCK, {
 			block: { syncId: 'p1', blockType: 'core/paragraph' },
@@ -103,24 +103,24 @@ test( 'insert_block voids on duplicate id (idempotency backstop)', () => {
 			afterSiblingId: null,
 		} )
 	);
-	assert.deepEqual( disposition, {
-		status: 'voided',
+	assert.deepEqual( verdict, {
+		status: 'discarded',
 		reason: 'duplicate-id',
 	} );
 } );
 
-test( 'remove_block removes the subtree; second removal voids clean', () => {
+test( 'remove_block removes the subtree; second removal discards clean', () => {
 	const { doc } = applyIntent(
 		baseDoc(),
 		intent( IntentTypes.REMOVE_BLOCK, { syncId: 'g1' } )
 	);
 	assert.deepEqual( allSyncIds( doc ), [ 'p1', 'p3' ] );
-	const { disposition } = applyIntent(
+	const { verdict } = applyIntent(
 		doc,
 		intent( IntentTypes.REMOVE_BLOCK, { syncId: 'g1' } )
 	);
-	assert.deepEqual( disposition, {
-		status: 'voided',
+	assert.deepEqual( verdict, {
+		status: 'discarded',
 		reason: 'already-removed',
 	} );
 } );
@@ -138,7 +138,7 @@ test( 'move_block reparents and refuses cycles', () => {
 		getBlock( doc, 'g1' ).children.map( ( b ) => b.syncId ),
 		[ 'p2', 'p1' ]
 	);
-	const { disposition } = applyIntent(
+	const { verdict } = applyIntent(
 		doc,
 		intent( IntentTypes.MOVE_BLOCK, {
 			syncId: 'g1',
@@ -146,18 +146,15 @@ test( 'move_block reparents and refuses cycles', () => {
 			afterSiblingId: null,
 		} )
 	);
-	assert.deepEqual( disposition, { status: 'voided', reason: 'cycle' } );
+	assert.deepEqual( verdict, { status: 'discarded', reason: 'cycle' } );
 } );
 
 test( 'split_block divides text and formats, stamps syncParent, keeps first-half identity', () => {
 	const withFormat = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 3,
-			end: 8,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 3, 8, 'bold', true ),
 		} )
 	).doc;
 	const { doc } = applyIntent(
@@ -188,12 +185,9 @@ test( 'split_block divides text and formats, stamps syncParent, keeps first-half
 test( 'merge_blocks joins text/formats/children into the survivor', () => {
 	const withFormat = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p3',
-			start: 0,
-			end: 4,
-			format: 'em',
-			on: true,
+			ops: formatOps( 0, 4, 'em', true ),
 		} )
 	).doc;
 	const { doc } = applyIntent(
@@ -231,22 +225,16 @@ test( 'text edits: insert, delete, format on/off, rewrite', () => {
 	assert.equal( getBlock( doc, 'p1' ).fields.content.text, 'Helloworld' );
 	( { doc } = applyIntent(
 		doc,
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 0,
-			end: 10,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 0, 10, 'bold', true ),
 		} )
 	) );
 	( { doc } = applyIntent(
 		doc,
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 2,
-			end: 4,
-			format: 'bold',
-			on: false,
+			ops: formatOps( 2, 4, 'bold', false ),
 		} )
 	) );
 	assert.deepEqual( getBlock( doc, 'p1' ).fields.content.formats, [
@@ -265,7 +253,7 @@ test( 'text edits: insert, delete, format on/off, rewrite', () => {
 
 test( 'one text edit can hold several changes, each at its place in the text before the edit', () => {
 	// "Hello world": "J" for "H", and "!" at the end.
-	const { doc, disposition } = applyIntent(
+	const { doc, verdict } = applyIntent(
 		baseDoc(),
 		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
@@ -277,7 +265,7 @@ test( 'one text edit can hold several changes, each at its place in the text bef
 			],
 		} )
 	);
-	assert.deepEqual( disposition, { status: 'applied' } );
+	assert.deepEqual( verdict, { status: 'applied' } );
 	assert.equal( getBlock( doc, 'p1' ).fields.content.text, 'Jello world!' );
 } );
 
@@ -285,12 +273,9 @@ test( 'a rewrite removes first and inserts second, so format ranges come out as 
 	// "Hello world" with "Hello" bold.
 	const bold = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 0,
-			end: 5,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 0, 5, 'bold', true ),
 		} )
 	).doc;
 	const rewrite = ( start, removed, inserted ) =>
@@ -337,13 +322,13 @@ test( 'a rewrite removes first and inserts second, so format ranges come out as 
 	} );
 } );
 
-test( 'replace_attr_content replaces text wholesale and clears formats', () => {
+test( 'set_text replaces text wholesale and clears formats', () => {
 	const { doc } = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.REPLACE_ATTR_CONTENT, {
+		intent( IntentTypes.SET_TEXT, {
 			syncId: 'p1',
 			newText: 'agent-written',
-			observedVersion: 0,
+			seenVersion: 0,
 		} )
 	);
 	assert.equal( getBlock( doc, 'p1' ).fields.content.text, 'agent-written' );
@@ -358,8 +343,8 @@ test( 'text edits void on a missing target and on steps that do not fit the text
 			ops: textOps( 0, 0, 'x' ),
 		} )
 	);
-	assert.deepEqual( missing.disposition, {
-		status: 'voided',
+	assert.deepEqual( missing.verdict, {
+		status: 'discarded',
 		reason: 'missing-target',
 	} );
 	// "Hello world" has 11 units. An insert at the end fits.
@@ -380,8 +365,8 @@ test( 'text edits void on a missing target and on steps that do not fit the text
 			baseDoc(),
 			intent( IntentTypes.EDIT_TEXT, { syncId: 'p1', ops } )
 		);
-		assert.deepEqual( pastEnd.disposition, {
-			status: 'voided',
+		assert.deepEqual( pastEnd.verdict, {
+			status: 'discarded',
 			reason: 'out-of-range',
 		} );
 		assert.equal(
@@ -391,7 +376,7 @@ test( 'text edits void on a missing target and on steps that do not fit the text
 	}
 } );
 
-test( 'a text edit that cuts an emoji in two is voided and changes nothing', () => {
+test( 'a text edit that cuts an emoji in two is discarded and changes nothing', () => {
 	// "a🎉b": the emoji is two units, at 1 and 2.
 	const emojiDoc = () =>
 		createDocument( [
@@ -408,8 +393,8 @@ test( 'a text edit that cuts an emoji in two is voided and changes nothing', () 
 			intent( IntentTypes.EDIT_TEXT, { syncId: 'e1', ops } )
 		);
 		assert.deepEqual(
-			cut.disposition,
-			{ status: 'voided', reason: 'splits-character' },
+			cut.verdict,
+			{ status: 'discarded', reason: 'splits-character' },
 			JSON.stringify( ops )
 		);
 		assert.equal( canonicalJson( cut.doc ), canonicalJson( emojiDoc() ) );
@@ -422,11 +407,11 @@ test( 'a text edit that cuts an emoji in two is voided and changes nothing', () 
 			ops: textOps( 1, 2, '😀' ),
 		} )
 	);
-	assert.deepEqual( whole.disposition, { status: 'applied' } );
+	assert.deepEqual( whole.verdict, { status: 'applied' } );
 	assert.equal( getBlock( whole.doc, 'e1' ).fields.content.text, 'a😀b' );
 } );
 
-test( 'a voided text edit does not add its field to the block', () => {
+test( 'a discarded text edit does not add its field to the block', () => {
 	const result = applyIntent(
 		baseDoc(),
 		intent( IntentTypes.EDIT_TEXT, {
@@ -435,8 +420,8 @@ test( 'a voided text edit does not add its field to the block', () => {
 			ops: textOps( 3, 0, 'x' ),
 		} )
 	);
-	assert.deepEqual( result.disposition, {
-		status: 'voided',
+	assert.deepEqual( result.verdict, {
+		status: 'discarded',
 		reason: 'out-of-range',
 	} );
 	assert.equal( getBlock( result.doc, 'p1' ).fields.citation, undefined );
@@ -455,7 +440,7 @@ test( 'a voided text edit does not add its field to the block', () => {
 	} );
 } );
 
-test( 'split and format positions past the end are clamped', () => {
+test( 'a split position past the end is clamped, and a format past the end is refused', () => {
 	const split = applyIntent(
 		baseDoc(),
 		intent( IntentTypes.SPLIT_BLOCK, {
@@ -464,23 +449,39 @@ test( 'split and format positions past the end are clamped', () => {
 			newSyncId: 'p1b',
 		} )
 	);
-	assert.deepEqual( split.disposition, { status: 'applied' } );
+	assert.deepEqual( split.verdict, { status: 'applied' } );
 	assert.equal(
 		getBlock( split.doc, 'p1' ).fields.content.text,
 		'Hello world'
 	);
 	assert.equal( getBlock( split.doc, 'p1b' ).fields.content.text, '' );
+	// A format is a text edit, and a text edit that reaches past the end
+	// is refused whole. Nothing is cut to fit.
 	const format = applyIntent(
 		baseDoc(),
-		intent( IntentTypes.FORMAT_TEXT, {
+		intent( IntentTypes.EDIT_TEXT, {
 			syncId: 'p1',
-			start: 6,
-			end: 999,
-			format: 'bold',
-			on: true,
+			ops: formatOps( 6, 999, 'bold', true ),
 		} )
 	);
-	assert.deepEqual( getBlock( format.doc, 'p1' ).fields.content.formats, [
+	assert.deepEqual( format.verdict, {
+		status: 'discarded',
+		reason: 'out-of-range',
+	} );
+	assert.deepEqual( getBlock( format.doc, 'p1' ).fields.content, {
+		text: 'Hello world',
+		formats: [],
+	} );
+	// The same format up to the end of the text is applied.
+	const fits = applyIntent(
+		baseDoc(),
+		intent( IntentTypes.EDIT_TEXT, {
+			syncId: 'p1',
+			ops: formatOps( 6, 11, 'bold', true ),
+		} )
+	);
+	assert.deepEqual( fits.verdict, { status: 'applied' } );
+	assert.deepEqual( getBlock( fits.doc, 'p1' ).fields.content.formats, [
 		{ start: 6, end: 11, format: 'bold' },
 	] );
 } );
@@ -505,7 +506,7 @@ test( 'replay is deterministic', () => {
 			syncId: 'p3',
 			key: 'dropCap',
 			value: true,
-			observedVersion: 0,
+			seenVersion: 0,
 		} ),
 	];
 	assert.ok(

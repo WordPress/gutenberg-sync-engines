@@ -1,6 +1,6 @@
 <?php
 /**
- * Intent-log authoring profile: typed intents + the disposition oracle.
+ * Intent-log authoring profile: typed intents + the verdict oracle.
  *
  * Speaks to the engine in typed intents (edit_text into a paragraph's
  * content field, its offset mapped from the edit's abstract head/tail
@@ -15,8 +15,8 @@
  * offsets from) from the
  * wire, exactly as a production client derives its baseSeq from received
  * rows, so a laggy client genuinely authors from a stale base and a
- * same-register collision escalates the later writer. The profile also
- * keeps a disposition-driven model of the server head, and in the
+ * same-register collision holds the later writer. The profile also
+ * keeps a verdict-driven model of the server head, and in the
  * single-process runner asserts model and wire agree at every read: a
  * dropped or mangled delivered row surfaces as a loud convergence failure
  * instead of silent drift.
@@ -36,10 +36,10 @@
  * edits whose target block no longer exists in the observed state (a real
  * client cannot retype into a block that left its canvas).
  *
- * Quality is scored with the disposition oracle: the materialized document
+ * Quality is scored with the verdict oracle: the materialized document
  * must match the engine's own account of the session (applied tokens
  * present exactly once, scoped to the target block's final state for
- * edits into inserted blocks; escalated tokens absent; structure intact;
+ * edits into inserted blocks; held tokens absent; structure intact;
  * each register equal to the last applied write in server order — ingest
  * is serialized, so processing order IS server order).
  *
@@ -55,14 +55,14 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		/** Void reasons that are NOT lost work for this engine: idempotent
 		 * convergence, a compacted-away base, or a malformed row (never real
 		 * content). `stale-base` is benign because the profile models the
-		 * client's recovery: the voided edit is re-authored once against the
+		 * client's recovery: the discarded edit is re-authored once against the
 		 * fresh base (see followup_request()), and an edit deliberately NOT
 		 * re-authored (its target block left the document) dissolves with
 		 * its target, which the scoping oracle expects. The edit-vs-remove
 		 * contention class needs no additions here: a text edit that
 		 * transforms over a concurrent remove of its target ESCALATES
-		 * (`target-deleted`: preserved for review, counted as escalated,
-		 * never voided), and `already-deleted` / `already-removed` (a
+		 * (`target-deleted`: preserved for review, counted as held,
+		 * never discarded), and `already-deleted` / `already-removed` (a
 		 * delete/remove that converged idempotently) were already classified
 		 * benign.
 		 *
@@ -78,15 +78,15 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 
 		/** Void reasons stamped at APPLY time, after the planner accepted the
 		 * intent: the engine appends the intent row to the log (the head
-		 * advances) and then voids it with a marker row, so the disposition
+		 * advances) and then discards it with a marker row, so the verdict
 		 * model must count the row like an applied one. Every other void
-		 * (transform voids, stale-base, invalid-payload) appends nothing.
+		 * (transform discards, stale-base, invalid-payload) appends nothing.
 		 * `already-removed` exists in both variants and is classified as a
 		 * non-logged transform void: the workloads remove each block at most
 		 * once, so the rebase variant (a prior remove in the transform
 		 * window) never fires, and the apply-time variant (removing a block
 		 * the room never had) is fenced off by the floor-reset retry lane:
-		 * a stale-voided insert is re-authored before its block is
+		 * a stale-discarded insert is re-authored before its block is
 		 * contended, and a remove whose target never landed is not
 		 * re-authored at all (see followup_request()).
 		 *
@@ -130,8 +130,8 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		private $paragraph_ids = array();
 
 		/**
-		 * Disposition model of the server head: intent rows appended to the
-		 * log (applied intents plus apply-time voids). Used only to cross-
+		 * Verdict model of the server head: intent rows appended to the
+		 * log (applied intents plus apply-time discards). Used only to cross-
 		 * check the wire-decoded head; clients author from what they READ.
 		 *
 		 * @var int
@@ -156,7 +156,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		private $prop_version = array();
 
 		/**
-		 * Disposition model of each field's text length, in the engine's
+		 * Verdict model of each field's text length, in the engine's
 		 * UTF-16 code-unit coordinates, by syncId: genesis lengths plus
 		 * every applied edit_text/insert_block/remove_block in server
 		 * order. Used only to cross-check the wire-decoded lengths; clients
@@ -248,7 +248,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		private $consistency_failures = array();
 
 		/**
-		 * Whether the disposition model sees EVERY client's dispositions and
+		 * Whether the verdict model sees EVERY client's verdicts and
 		 * can therefore be asserted against the wire. True in the single-
 		 * process runner; false in the multi-process concurrency probe, where
 		 * each process only observes its own ingests and the wire is the only
@@ -266,14 +266,14 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		private $intent_seq = 0;
 
 		/**
-		 * Per-client edits voided at the retention floor (`stale-base`),
+		 * Per-client edits discarded at the retention floor (`stale-base`),
 		 * awaiting ONE re-authoring pass. A compaction checkpoint raises the
-		 * floor mid-round, and every intent authored below it voids
+		 * floor mid-round, and every intent authored below it discards
 		 * stale-base; the production client then re-derives the outstanding
 		 * work from its editor tree and re-submits it against the fresh
 		 * base. The profile models that as a follow-up ingest right after
 		 * the client's next read (see followup_request()); without it,
-		 * edits scripted against a stale-voided insert would target a block
+		 * edits scripted against a stale-discarded insert would target a block
 		 * the room never had, producing phantom `missing-target` lost work.
 		 *
 		 * @var array<int, array<int, array>>
@@ -312,7 +312,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 
 		/**
 		 * Oracle input: inserted-block marker => 'alive' | 'absent', from
-		 * insert/remove dispositions.
+		 * insert/remove verdicts.
 		 *
 		 * @var array<string, string>
 		 */
@@ -329,7 +329,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 			$this->workload     = $workload;
 			$this->client_count = max( 1, (int) $workload['clients'] );
 			// The concurrency worker marks its workload multi_process: its
-			// disposition model only sees the local process's ingests, so
+			// verdict model only sees the local process's ingests, so
 			// the model-vs-wire assert would false-alarm there.
 			$this->assert_model = empty( $workload['multi_process'] );
 		}
@@ -452,17 +452,17 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 				$payload   = array(
 					'type'    => 'set_attr',
 					'payload' => array(
-						'syncId'          => $this->paragraph_ids[ $paragraph ],
-						'key'             => 'align',
-						'value'           => $edit['align'],
-						'observedVersion' => $this->observed_versions[ $client ][ $paragraph ],
+						'syncId'      => $this->paragraph_ids[ $paragraph ],
+						'key'         => 'align',
+						'value'       => $edit['align'],
+						'seenVersion' => $this->observed_versions[ $client ][ $paragraph ],
 					),
 				);
 			} elseif ( in_array( $op, WP_RTC_Bench_Workload::FIELD_OPS, true ) ) {
 				// The document-level register write the production manager
 				// authors for a synced entity field, versioned from the
 				// state this client observed (a lost register race
-				// escalates `property-conflict`, the attr-conflict analog).
+				// holds `property-conflict`, the attr-conflict analog).
 				// Terms and meta ride the SAME set_property intent — the
 				// production manager names taxonomy registers by rest_base
 				// (whole term-ID-array values) and meta registers
@@ -470,9 +470,9 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 				$payload = array(
 					'type'    => 'set_property',
 					'payload' => array(
-						'name'            => (string) $edit['name'],
-						'value'           => $edit['value'],
-						'observedVersion' => $this->observed_prop_versions[ $client ][ $edit['name'] ] ?? 0,
+						'name'        => (string) $edit['name'],
+						'value'       => $edit['value'],
+						'seenVersion' => $this->observed_prop_versions[ $client ][ $edit['name'] ] ?? 0,
 					),
 				);
 			} elseif ( 'insert_block' === $op ) {
@@ -561,15 +561,15 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		 * expectations from the engine's own account of the edit.
 		 *
 		 * @param int   $client      Authoring client index.
-		 * @param array $edit        The workload edit the disposition settles.
-		 * @param array $disposition Engine disposition.
+		 * @param array $edit        The workload edit the verdict settles.
+		 * @param array $verdict Engine verdict.
 		 */
-		public function record_disposition( int $client, array $edit, array $disposition ): void {
-			$status = $disposition['status'] ?? 'unknown';
+		public function record_verdict( int $client, array $edit, array $verdict ): void {
+			$status = $verdict['status'] ?? 'unknown';
 			$op     = $edit['op'] ?? 'text';
 
-			if ( 'voided' === $status && 'stale-base' === ( $disposition['reason'] ?? '' ) && empty( $edit['_retried'] ) ) {
-				// A compaction floor reset voided this intent below the
+			if ( 'discarded' === $status && 'stale-base' === ( $verdict['reason'] ?? '' ) && empty( $edit['_retried'] ) ) {
+				// A compaction floor reset discarded this intent below the
 				// retention horizon. The production client re-derives the
 				// work from its editor tree and re-submits it against the
 				// fresh base; model that with ONE re-authoring pass after
@@ -617,8 +617,8 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 					unset( $this->text_len[ 'ins-' . $edit['block_id'] ] );
 					unset( $this->own_pending_text_len[ $client ][ 'ins-' . $edit['block_id'] ] );
 				}
-			} elseif ( 'voided' === $status && in_array( $disposition['reason'] ?? '', self::LOGGED_VOID_REASONS, true ) ) {
-				// Apply-time voids append their intent row before the void
+			} elseif ( 'discarded' === $status && in_array( $verdict['reason'] ?? '', self::LOGGED_VOID_REASONS, true ) ) {
+				// Apply-time discards append their intent row before the void
 				// marker (see LOGGED_VOID_REASONS): the head still advances.
 				++$this->head;
 			}
@@ -633,7 +633,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 					'target' => isset( $edit['block_id'] ) ? (string) $edit['marker'] : null,
 				);
 			} elseif ( 'insert_block' === $op ) {
-				// A parked/voided insert never landed: the marker must be
+				// A held/discarded insert never landed: the marker must be
 				// absent from the materialized document.
 				$this->expected_markers[ $edit['marker'] ] = 'applied' === $status ? 'alive' : 'absent';
 			} elseif ( 'remove_block' === $op && 'applied' === $status ) {
@@ -660,13 +660,13 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		 * per-field text lengths from the
 		 * WIRE, exactly as a production client derives its baseSeq from
 		 * received rows. Intent rows are the log, one seq step each
-		 * (apply-time-voided ones included); snapshot rows (genesis, or a
+		 * (apply-time-discarded ones included); snapshot rows (genesis, or a
 		 * compaction checkpoint after a floor reset) reset the client to
-		 * their seq and document state; proposal, voided, and resolved rows
+		 * their seq and document state; proposal, discarded, and resolved rows
 		 * are not log entries.
 		 *
 		 * In the single-process runner every read fully catches up and the
-		 * shared disposition model sees the whole session, so the decoded
+		 * shared verdict model sees the whole session, so the decoded
 		 * state must equal the model at every read; a mismatch means
 		 * delivery dropped or mangled a row and is recorded as a loud
 		 * convergence failure.
@@ -682,19 +682,19 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 			$lengths       = $this->observed_text_len[ $client ];
 			$rows          = (array) ( $response['updates'] ?? array() );
 
-			// An apply-time-voided intent sits in the log WITHOUT bumping any
-			// register version (replicas replay it as a void), and its voided
+			// An apply-time-discarded intent sits in the log WITHOUT bumping any
+			// register version (replicas replay it as a void), and its discarded
 			// marker lands in the same locked ingest, hence the same read
 			// window. Collect marker ids first; a marker follows its intent
 			// row in the stream.
-			$voided_ids = array();
+			$discarded_ids = array();
 			foreach ( $rows as $row ) {
-				if ( WP_Intent_Log_Engine::UPDATE_TYPE_VOIDED !== ( $row['type'] ?? '' ) ) {
+				if ( WP_Intent_Log_Engine::UPDATE_TYPE_DISCARDED !== ( $row['type'] ?? '' ) ) {
 					continue;
 				}
 				$decoded = json_decode( (string) ( $row['data'] ?? '' ), true );
 				if ( is_array( $decoded ) && is_string( $decoded['intentId'] ?? null ) ) {
-					$voided_ids[ $decoded['intentId'] ] = true;
+					$discarded_ids[ $decoded['intentId'] ] = true;
 				}
 			}
 
@@ -728,7 +728,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 				}
 
 				++$head;
-				if ( isset( $voided_ids[ $decoded['intentId'] ?? '' ] ) ) {
+				if ( isset( $discarded_ids[ $decoded['intentId'] ?? '' ] ) ) {
 					continue; // An apply-time void advances no register.
 				}
 				if ( 'set_attr' === ( $decoded['type'] ?? '' ) ) {
@@ -777,7 +777,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 			if ( $head !== $this->head ) {
 				$this->record_consistency_failure(
 					'model-wire-head',
-					sprintf( 'client %d decoded head %d from delivered rows, but dispositions account for %d', $client, $head, $this->head )
+					sprintf( 'client %d decoded head %d from delivered rows, but verdicts account for %d', $client, $head, $this->head )
 				);
 			}
 
@@ -785,7 +785,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 				$this->record_consistency_failure(
 					'model-wire-versions',
 					sprintf(
-						'client %d decoded align versions [%s] from delivered rows, but dispositions account for [%s]',
+						'client %d decoded align versions [%s] from delivered rows, but verdicts account for [%s]',
 						$client,
 						implode( ',', $versions ),
 						implode( ',', $this->attr_version )
@@ -803,7 +803,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 				$this->record_consistency_failure(
 					'model-wire-prop-versions',
 					sprintf(
-						'client %d decoded property versions {%s} from delivered rows, but dispositions account for {%s}',
+						'client %d decoded property versions {%s} from delivered rows, but verdicts account for {%s}',
 						$client,
 						(string) wp_json_encode( $wire_props ),
 						(string) wp_json_encode( $model_props )
@@ -821,7 +821,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 				$this->record_consistency_failure(
 					'model-wire-text-lengths',
 					sprintf(
-						'client %d decoded field text lengths {%s} from delivered rows, but dispositions account for {%s}',
+						'client %d decoded field text lengths {%s} from delivered rows, but verdicts account for {%s}',
 						$client,
 						(string) wp_json_encode( $wire_lengths ),
 						(string) wp_json_encode( $model_lengths )
@@ -904,7 +904,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		}
 
 		/**
-		 * Re-authors stale-base-voided edits against the base the client
+		 * Re-authors stale-base-discarded edits against the base the client
 		 * just observed: the production client's floor-reset recovery
 		 * (after a compaction checkpoint raises the retention floor, the
 		 * client re-derives outstanding work from its editor tree and
@@ -975,7 +975,7 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		}
 
 		/**
-		 * Settles the retried intents' dispositions through the same
+		 * Settles the retried intents' verdicts through the same
 		 * bookkeeping as first-run submissions (head model, register
 		 * versions, oracle expectations).
 		 *
@@ -985,24 +985,24 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 		public function record_followup_result( int $client, $result ): void {
 			if ( is_wp_error( $result ) ) {
 				// The whole request failed (e.g. lock timeout): the retried
-				// edits stay settled as their original benign stale voids.
+				// edits stay settled as their original benign stale discards.
 				$this->pending_retries = array();
 				return;
 			}
-			foreach ( (array) ( $result['dispositions'] ?? array() ) as $disposition ) {
-				$intent_id = (string) ( $disposition['intentId'] ?? '' );
+			foreach ( (array) ( $result['verdicts'] ?? array() ) as $verdict ) {
+				$intent_id = (string) ( $verdict['intentId'] ?? '' );
 				if ( ! isset( $this->pending_retries[ $intent_id ] ) ) {
 					continue;
 				}
 				$edit = $this->pending_retries[ $intent_id ];
 				unset( $this->pending_retries[ $intent_id ] );
-				$this->record_disposition( $client, $edit, $disposition );
+				$this->record_verdict( $client, $edit, $verdict );
 			}
 		}
 
 		/**
 		 * Scores the materialized document against the accumulated
-		 * dispositions, plus any model-vs-wire consistency failures the
+		 * verdicts, plus any model-vs-wire consistency failures the
 		 * reads recorded (a delivery bug fails the run even when the
 		 * materialized content happens to look right).
 		 *
@@ -1058,15 +1058,15 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 
 		/**
 		 * Checks the materialized document against the engine's own account
-		 * of the session (the dispositions it returned).
+		 * of the session (the verdicts it returned).
 		 *
 		 * Pure content oracle — no engine state: applied text tokens must
 		 * appear exactly once (unless their target block's final state is
 		 * absent; an applied token vanishes with its concurrently removed
-		 * block), escalated/voided tokens must be absent (they were preserved
+		 * block), held/discarded tokens must be absent (they were preserved
 		 * for review or dropped as benign, never auto-applied), the block
 		 * structure must be intact (every genesis marker present, every
-		 * applied insert's marker present, every removed/parked one absent,
+		 * applied insert's marker present, every removed/held one absent,
 		 * total paragraph count matching), and each genesis block's final
 		 * attribute value must be the LAST applied write in server order.
 		 * Blocks are located by their identity MARKERS, not their position —
@@ -1156,10 +1156,10 @@ if ( ! class_exists( 'WP_RTC_Bench_Intent_Log_Profile' ) ) {
 						'check'  => 'applied-text',
 						'detail' => sprintf( "applied token '%s' found %d times (expected exactly 1)", $entry['text'], $found ),
 					);
-				} elseif ( 'escalated' === $entry['status'] && 0 !== $found ) {
+				} elseif ( 'held' === $entry['status'] && 0 !== $found ) {
 					$failures[] = array(
-						'check'  => 'escalated-text',
-						'detail' => sprintf( "escalated token '%s' leaked into content (must be set aside, not merged)", $entry['text'] ),
+						'check'  => 'held-text',
+						'detail' => sprintf( "held token '%s' leaked into content (must be set aside, not merged)", $entry['text'] ),
 					);
 				}
 			}

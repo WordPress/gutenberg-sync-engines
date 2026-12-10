@@ -12,10 +12,10 @@
 import type { ObjectID, ObjectType } from '../registry/types';
 
 /**
- * One parked edit, described for review.
+ * One held edit, described for review.
  */
 export interface SyncConflict {
-	/** The engine's id for the parked edit. */
+	/** The engine's id for the held edit. */
 	id: string;
 	/**
 	 * Why a person has to decide.
@@ -36,7 +36,7 @@ export interface SyncConflict {
 	 * current. Empty for a proposed insertion.
 	 */
 	base: string | null;
-	/** The target as the author intended it, with the parked edit applied. */
+	/** The target as the author intended it, with the held edit applied. */
 	proposed: string;
 	/**
 	 * The target as this client's document has it now.
@@ -86,11 +86,11 @@ export type SyncConflictTarget =
  * The reviewer's decision.
  *
  * - `accept`: replace the target with `content` as an ordinary edit
- *   under the reviewer's account, then close the parked edit. For
+ *   under the reviewer's account, then close the held edit. For
  *   blocks, empty content removes them (for an insertion, nothing is
  *   added). For a property, `content` is the new value in the same
  *   encoding as the sides.
- * - `dismiss`: close the parked edit and keep the document as it is.
+ * - `dismiss`: close the held edit and keep the document as it is.
  *
  * An `accept` also names the `current` side the reviewer decided
  * against. The engine refuses the decision when the target no longer
@@ -162,7 +162,7 @@ export interface SyncConflictSource {
  * from the kind, the target, and the block name. The engine never says
  * how a conflict should look. The engine owns the replacement: it turns
  * the accepted content into the smallest edit against its own document
- * and closes the parked edit in the same round, so the two can never
+ * and closes the held edit in the same round, so the two can never
  * race each other. A record is published again whenever one of its sides
  * changes, and an accepted decision names the `current` it was made
  * against: when the target has changed since, the engine refuses the
@@ -170,7 +170,7 @@ export interface SyncConflictSource {
  *
  * Two rules keep one record equal to one card:
  *
- * - One record per parked unit. Edits the engine set aside together (one
+ * - One record per held unit. Edits the engine set aside together (one
  *   transaction, one proposal) form one record whose target is their
  *   union, never one record per keystroke.
  * - Open records never overlap. At most one open record covers any block

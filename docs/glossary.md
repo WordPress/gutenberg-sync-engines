@@ -37,20 +37,20 @@ use these terms freely; none of them is standard outside this project
   bootstraps again from the fresh genesis.
 - **Cursor** — a client's position in the room's update history. Opaque
   to clients; they echo it back to say "give me everything after this."
-- **Disposition** — the server's verdict on one update: applied, parked
-  for review (escalated), or thrown away (voided). Sent back to the
+- **Verdict** — the server's verdict on one update: applied, held
+  for review (held), or thrown away (discarded). Sent back to the
   sender as its receipt.
-- **Void / voided** — the server threw the update away, usually because
+- **Void / discarded** — the server threw the update away, usually because
   the history it was written against is gone. The client is expected to
   redo the work from a fresher state.
-- **Park / parked** — set an edit aside, saved but not applied, for a
+- **Park / held** — set an edit aside, saved but not applied, for a
   person to decide about later (on a review card, or in the sidebar
   panel when there is no block to show a card on). Intent-log
-  stores a parked edit in the room
-  log as a `parked` row and closes it with a `resolved` row.
-- **Escalate** — refuse to merge automatically and park the edit
+  stores a held edit in the room
+  log as a `held` row and closes it with a `decided` row.
+- **Hold** — refuse to merge automatically and park the edit
   instead.
-- **Review lane** — the whole path a parked edit travels: durable
+- **Review lane** — the whole path a held edit travels: durable
   storage, the editor's review cards, and the accept/dismiss verbs.
 - **Lane** — a name for one kind of traffic and the code path it takes:
   presence (who is here), kses (markup checks),
@@ -80,7 +80,7 @@ use these terms freely; none of them is standard outside this project
 - **Capture** — (intent-log) comparing the editor's block tree against
   what it last showed and turning the difference into typed intents.
 - **Settle** — an edit reaching its final state: confirmed by the
-  server, parked, or voided. Also, in the editor, the pause after a
+  server, held, or discarded. Also, in the editor, the pause after a
   burst of typing that the engine waits for before sending.
 - **CAS (compare-and-swap)** — changing a stored value only if nobody
   changed it since you read it, as one step. The advisory channel uses it

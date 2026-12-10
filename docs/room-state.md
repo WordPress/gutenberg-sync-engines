@@ -62,7 +62,7 @@ A waiting edit can clash with a row that arrives: Alice typed inside a
 word that Bob's row deletes. The server will never see that clash,
 because the edit is sent with a position after Bob's row. So the tab
 decides it. The edit is taken out of the document the person sees and
-sent with a mark (`setAside`), and the server stores it as a review
+sent with a mark (`heldByTab`), and the server stores it as a review
 item. Typing that continues on top of it, while the editor still shows
 it, gets the same mark.
 

@@ -20,6 +20,7 @@ import {
 	baseLength,
 	changeLength,
 	changes,
+	formatChange,
 	isInsideRemoved,
 	isValid,
 	joinEdits,
@@ -136,6 +137,14 @@ const REPLAYS = {
 	joinEdits( entry, label ) {
 		assert.deepEqual(
 			joinEdits( entry.first, entry.second, entry.join ),
+			entry.expected,
+			label
+		);
+	},
+
+	formatChange( entry, label ) {
+		assert.deepEqual(
+			formatChange( entry.before, entry.after ),
 			entry.expected,
 			label
 		);

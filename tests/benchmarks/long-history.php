@@ -88,9 +88,9 @@ function wp_rtc_bench_long_history_commit( string $room, int $client_id, array $
 		exit( 1 );
 	}
 
-	foreach ( $result['dispositions'] as $disposition ) {
-		if ( 'applied' !== $disposition['status'] ) {
-			fwrite( STDERR, 'An edit was not applied: ' . wp_json_encode( $disposition ) . "\n" );
+	foreach ( $result['verdicts'] as $verdict ) {
+		if ( 'applied' !== $verdict['status'] ) {
+			fwrite( STDERR, 'An edit was not applied: ' . wp_json_encode( $verdict ) . "\n" );
 			exit( 1 );
 		}
 	}

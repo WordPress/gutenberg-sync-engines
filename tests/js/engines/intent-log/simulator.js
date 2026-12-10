@@ -35,7 +35,7 @@ import {
 	createIntent,
 } from '../../../../src/engines/intent-log/intents.js';
 import {
-	ESCALATION_REASONS,
+	HOLD_REASONS,
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
@@ -47,7 +47,7 @@ import {
 	clientSettle,
 	createClient,
 	flushClient,
-	predictedDisposition,
+	predictedVerdict,
 	setShown,
 	takeToSend,
 } from '../../../../src/engines/intent-log/client.js';
@@ -59,7 +59,7 @@ import { genesisSyncId } from './genesis-sync-id.js';
 /** @typedef {import('../../../../src/engines/intent-log/engine-types').EngineBlock} EngineBlock */
 /** @typedef {import('../../../../src/engines/intent-log/engine-types').EngineField} EngineField */
 /** @typedef {import('../../../../src/engines/intent-log/engine-types').IntentEnvelope} IntentEnvelope */
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').IntentDisposition} IntentDisposition */
+/** @typedef {import('../../../../src/engines/intent-log/engine-types').IntentVerdict} IntentVerdict */
 /** @typedef {import('../../../../src/engines/intent-log/engine-types').ClientReplica} ClientReplica */
 /** @typedef {import('../../../../src/engines/intent-log/engine-types').IntentLogServer} IntentLogServer */
 
@@ -82,11 +82,11 @@ import { genesisSyncId } from './genesis-sync-id.js';
  * The last batch a client flushed, kept for at-least-once redelivery.
  *
  * @typedef {Object} LastFlush
- * @property {IntentEnvelope[]}                   batch        Intents as flushed.
- * @property {Array<IntentDisposition|undefined>} dispositions Server dispositions,
- *                                                             in flush order (the
- *                                                             report fills every
- *                                                             row's `actual`).
+ * @property {IntentEnvelope[]}               batch    Intents as flushed.
+ * @property {Array<IntentVerdict|undefined>} verdicts Server verdicts,
+ *                                                     in flush order (the
+ *                                                     report fills every
+ *                                                     row's `actual`).
  */
 
 /**
@@ -211,12 +211,12 @@ export function makeGenesisDoc( revision ) {
 /**
  * Creates a virtual client (a real replica; see src/engines/intent-log/client.js).
  *
- * @param {string}         actorId    Actor id.
- * @param {EngineDocument} initialDoc Genesis document.
+ * @param {string}         authorTabId Actor id.
+ * @param {EngineDocument} initialDoc  Genesis document.
  * @return {ClientReplica} Client state.
  */
-export function makeClient( actorId, initialDoc ) {
-	return createClient( actorId, initialDoc );
+export function makeClient( authorTabId, initialDoc ) {
+	return createClient( authorTabId, initialDoc );
 }
 
 /**
@@ -224,13 +224,13 @@ export function makeClient( actorId, initialDoc ) {
  *
  * @param {ClientReplica}      client  Client.
  * @param {{ txnId?: string }} [extra] Extra envelope fields (atomic group).
- * @return {{ actorId: string, baseSeq: number, intentId: string, txnId?: string }} Envelope.
+ * @return {{ authorTabId: string, baseSeq: number, intentId: string, txnId?: string }} Envelope.
  */
 function envelopeFor( client, extra = {} ) {
 	return {
-		actorId: client.actorId,
+		authorTabId: client.authorTabId,
 		baseSeq: client.cursor,
-		intentId: `${ client.actorId }#${ client.nextIntent++ }`,
+		intentId: `${ client.authorTabId }#${ client.nextIntent++ }`,
 		...extra,
 	};
 }
@@ -259,12 +259,34 @@ function wholeCharacter( text, index ) {
 }
 
 /**
+ * The steps that turn one format on or off over a range.
+ *
+ * @param {number}  start  Range start.
+ * @param {number}  end    Range end (exclusive).
+ * @param {string}  format Format id.
+ * @param {boolean} on     Whether the format is turned on.
+ * @return {Array<Record<string, unknown>>} Steps (see text-ops.js).
+ */
+export function formatOps( start, end, format, on ) {
+	/** @type {Array<Record<string, unknown>>} */
+	const ops = [];
+	if ( start > 0 ) {
+		ops.push( { retain: start } );
+	}
+	ops.push( {
+		retain: end - start,
+		attributes: { [ format ]: on ? true : null },
+	} );
+	return ops;
+}
+
+/**
  * The steps of one change: keep `start` units, insert, remove.
  *
  * @param {number} start    Position of the change.
  * @param {number} removed  Units removed there.
  * @param {string} inserted Text inserted there.
- * @return {Array<Record<string, unknown>>} Steps (see text-ops.js).
+ * @return {Array<Record<string, unknown>>} Steps.
  */
 export function textOps( start, removed, inserted ) {
 	/** @type {Array<Record<string, unknown>>} */
@@ -324,7 +346,7 @@ export function authorRandomIntent( client, rng, options = {} ) {
 			{
 				name,
 				value: pick( rng, WORDS ),
-				observedVersion: doc.propVersions?.[ name ] ?? 0,
+				seenVersion: doc.propVersions?.[ name ] ?? 0,
 			},
 			envelopeFor( client )
 		);
@@ -387,18 +409,12 @@ export function authorRandomIntent( client, rng, options = {} ) {
 		);
 	} else if ( roll < 0.49 && textLength >= 4 ) {
 		const start = whole( randInt( rng, textLength - 2 ) );
+		const end = whole( start + 1 + randInt( rng, textLength - start - 1 ) );
+		const format = pick( rng, FORMATS );
+		const on = rng() < 0.8;
 		intent = createIntent(
-			IntentTypes.FORMAT_TEXT,
-			{
-				syncId,
-				field,
-				start,
-				end: whole(
-					start + 1 + randInt( rng, textLength - start - 1 )
-				),
-				format: pick( rng, FORMATS ),
-				on: rng() < 0.8,
-			},
+			IntentTypes.EDIT_TEXT,
+			{ syncId, field, ops: formatOps( start, end, format, on ) },
 			envelopeFor( client )
 		);
 	} else if ( roll < 0.57 ) {
@@ -409,7 +425,7 @@ export function authorRandomIntent( client, rng, options = {} ) {
 				syncId,
 				key,
 				value: pick( rng, [ 'wide', 'full', true, 'large' ] ),
-				observedVersion: block.attrVersions[ key ] ?? 0,
+				seenVersion: block.attrVersions[ key ] ?? 0,
 			},
 			envelopeFor( client )
 		);
@@ -420,7 +436,7 @@ export function authorRandomIntent( client, rng, options = {} ) {
 			{
 				syncId,
 				key,
-				observedVersion: block.attrVersions[ key ] ?? 0,
+				seenVersion: block.attrVersions[ key ] ?? 0,
 			},
 			envelopeFor( client )
 		);
@@ -501,12 +517,12 @@ export function authorRandomIntent( client, rng, options = {} ) {
 			envelopeFor( client )
 		);
 	} else {
-		// Atomic pair across two blocks: both apply or both escalate.
+		// Atomic pair across two blocks: both apply or both hold.
 		const other = pick( rng, [
 			syncId,
 			...ids.filter( ( id ) => id !== syncId ),
 		] );
-		const txnId = `txn-${ client.actorId }-${ client.nextIntent }`;
+		const txnId = `txn-${ client.authorTabId }-${ client.nextIntent }`;
 		const first = createIntent(
 			IntentTypes.EDIT_TEXT,
 			{
@@ -569,14 +585,14 @@ export function syncClient( server, client ) {
  * A group on its way: what was sent, and what the server made of it.
  *
  * @typedef {Object} Flight
- * @property {IntentEnvelope[]}    batch        The group, as sent.
- * @property {boolean}             ingested     Whether it reached the server.
- * @property {boolean}             checked      Whether the forecast was
- *                                              compared with the decision.
- * @property {number}              headBefore   Rows the server held when it
- *                                              decided.
- * @property {number}              headAfter    Rows it held afterwards.
- * @property {IntentDisposition[]} dispositions The server's decisions.
+ * @property {IntentEnvelope[]} batch      The group, as sent.
+ * @property {boolean}          ingested   Whether it reached the server.
+ * @property {boolean}          checked    Whether the forecast was
+ *                                         compared with the decision.
+ * @property {number}           headBefore Rows the server held when it
+ *                                         decided.
+ * @property {number}           headAfter  Rows it held afterwards.
+ * @property {IntentVerdict[]}  verdicts   The server's decisions.
  */
 
 /**
@@ -690,9 +706,9 @@ export function runSimulation( {
 		flight.checked = true;
 		flight.batch.forEach( ( intent, index ) => {
 			const predicted = JSON.stringify(
-				predictedDisposition( client, intent.intentId )
+				predictedVerdict( client, intent.intentId )
 			);
-			const actual = JSON.stringify( flight.dispositions[ index ] );
+			const actual = JSON.stringify( flight.verdicts[ index ] );
 			if ( predicted !== actual ) {
 				violations.push(
 					`${ intent.intentId }: predicted ${ predicted }, server said ${ actual }`
@@ -737,7 +753,7 @@ export function runSimulation( {
 				clientSettle(
 					client,
 					intent.intentId,
-					flight.dispositions[ index ]
+					flight.verdicts[ index ]
 				);
 			} );
 			editor.flight = null;
@@ -757,21 +773,20 @@ export function runSimulation( {
 	const arrive = ( client ) => {
 		const flight = /** @type {Flight} */ ( editorOf( client ).flight );
 		const headBefore = server.log.length;
-		const dispositions = serverIngestBatch( server, flight.batch );
+		const verdicts = serverIngestBatch( server, flight.batch );
 		if ( flight.ingested ) {
 			// At-least-once transport: the server must answer a repeat
 			// the same way and store nothing.
 			if ( server.log.length !== headBefore ) {
 				violations.push(
-					`${ client.actorId }: redelivery grew the log`
+					`${ client.authorTabId }: redelivery grew the log`
 				);
 			}
 			if (
-				JSON.stringify( dispositions ) !==
-				JSON.stringify( flight.dispositions )
+				JSON.stringify( verdicts ) !== JSON.stringify( flight.verdicts )
 			) {
 				violations.push(
-					`${ client.actorId }: redelivery changed dispositions`
+					`${ client.authorTabId }: redelivery changed verdicts`
 				);
 			}
 			return;
@@ -779,7 +794,7 @@ export function runSimulation( {
 		flight.ingested = true;
 		flight.headBefore = headBefore;
 		flight.headAfter = server.log.length;
-		flight.dispositions = dispositions;
+		flight.verdicts = verdicts;
 		if ( client.cursor === headBefore ) {
 			checkForecast( client, flight );
 		}
@@ -802,7 +817,7 @@ export function runSimulation( {
 			checked: false,
 			headBefore: 0,
 			headAfter: 0,
-			dispositions: [],
+			verdicts: [],
 		};
 		if ( reaches ) {
 			arrive( client );
@@ -821,12 +836,12 @@ export function runSimulation( {
 					getBlock( agent.doc, targetId )
 				);
 				const intent = createIntent(
-					IntentTypes.REPLACE_ATTR_CONTENT,
+					IntentTypes.SET_TEXT,
 					{
 						syncId: targetId,
 						field: pick( rng, Object.keys( targetBlock.fields ) ),
 						newText: `Rewritten by agent (${ step }).`,
-						observedVersion: 0,
+						seenVersion: 0,
 					},
 					envelopeFor( agent )
 				);
@@ -939,7 +954,7 @@ export function runSimulation( {
 	for ( const client of clients ) {
 		deliver( client, server.log.length );
 		if ( client.outbox.length > 0 || client.sent ) {
-			violations.push( `${ client.actorId }: edits left unanswered` );
+			violations.push( `${ client.authorTabId }: edits left unanswered` );
 		}
 	}
 
@@ -979,6 +994,46 @@ function textAfterOps( text, ops ) {
 }
 
 /**
+ * Whether a field shows the format changes of the steps applied to it:
+ * every unit of a step that turns a format on has it, and no unit of a
+ * step that turns one off has it.
+ *
+ * @param {EngineField}                    field Field after the steps.
+ * @param {Array<Record<string, unknown>>} ops   The steps.
+ * @return {boolean} Whether it does.
+ */
+function formatStepsShow( field, ops ) {
+	let at = 0;
+	for ( const op of ops ) {
+		if ( op.delete !== undefined ) {
+			continue;
+		}
+		const length =
+			typeof op.insert === 'string'
+				? op.insert.length
+				: Number( op.retain );
+		const attributes = /** @type {Record<string, unknown>} */ (
+			op.attributes ?? {}
+		);
+		for ( const [ format, value ] of Object.entries( attributes ) ) {
+			for ( let unit = at; unit < at + length; unit++ ) {
+				const has = field.formats.some(
+					( span ) =>
+						span.format === format &&
+						span.start <= unit &&
+						unit < span.end
+				);
+				if ( has !== ( value === true ) ) {
+					return false;
+				}
+			}
+		}
+		at += length;
+	}
+	return true;
+}
+
+/**
  * Mechanical intention check for one applied log entry: the documented
  * effect of its (transformed) payload must be visible in the document at its
  * log position. This is the "applied (effect verifiable)" half of the
@@ -990,13 +1045,13 @@ function textAfterOps( text, ops ) {
  * @return {string|null} A violation description, or null.
  */
 export function verifyEffect( before, after, entry ) {
-	if ( entry.textSlices ) {
+	if ( entry.payloadParts ) {
 		// Each part touches its own block and field, so each is checked
 		// by itself.
-		for ( const payload of entry.textSlices ) {
+		for ( const payload of entry.payloadParts ) {
 			const violation = verifyEffect( before, after, {
 				...entry,
-				textSlices: undefined,
+				payloadParts: undefined,
 				payload,
 			} );
 			if ( violation ) {
@@ -1146,31 +1201,11 @@ export function verifyEffect( before, after, entry ) {
 			if ( field.text !== expected ) {
 				return fail( 'text steps not applied in place' );
 			}
-			return null;
+			return formatStepsShow( field, payload.ops )
+				? null
+				: fail( 'format steps not applied in place' );
 		}
-		case IntentTypes.FORMAT_TEXT: {
-			const source = fieldOf( blockBefore( payload.syncId ) );
-			const field = fieldOf( blockAfter( payload.syncId ) );
-			const start = Math.min( payload.start, source.text.length );
-			const end = Math.min( payload.end, source.text.length );
-			if ( payload.on ) {
-				const present = field.formats.some(
-					( span ) =>
-						span.start === start &&
-						span.end === end &&
-						span.format === payload.format
-				);
-				return present ? null : fail( 'format span not applied' );
-			}
-			const lingering = field.formats.some(
-				( span ) =>
-					span.format === payload.format &&
-					span.start < end &&
-					span.end > start
-			);
-			return lingering ? fail( 'format not removed from range' ) : null;
-		}
-		case IntentTypes.REPLACE_ATTR_CONTENT: {
+		case IntentTypes.SET_TEXT: {
 			const block = blockAfter( payload.syncId );
 			const field = fieldOf( block );
 			if (
@@ -1217,53 +1252,48 @@ export function checkOracles(
 	// equals the fresh replay.
 	for ( const client of clients ) {
 		if ( client.cursor !== server.log.length ) {
-			violations.push( `${ client.actorId }: cursor behind head` );
+			violations.push( `${ client.authorTabId }: cursor behind head` );
 		}
 		if ( canonicalJson( client.baseDoc ) !== finalJson ) {
-			violations.push( `${ client.actorId }: acked state diverged` );
+			violations.push( `${ client.authorTabId }: acked state diverged` );
 		}
 		if ( canonicalJson( client.doc ) !== finalJson ) {
-			violations.push( `${ client.actorId }: optimistic state diverged` );
+			violations.push(
+				`${ client.authorTabId }: optimistic state diverged`
+			);
 		}
 	}
 
-	// Intent accounting: every authored intent has a terminal disposition;
+	// Intent accounting: every authored intent has a terminal verdict;
 	// escalations are present in the proposal lane.
-	const proposalIds = new Set(
+	const heldEditIds = new Set(
 		server.proposals.map( ( proposal ) => proposal.intent.intentId )
 	);
 	for ( const [ intentId ] of authored ) {
-		const disposition = server.dispositions.get( intentId );
-		if ( ! disposition ) {
+		const verdict = server.verdicts.get( intentId );
+		if ( ! verdict ) {
 			// The tab's own answer counts: the edit had nothing left to
 			// do by the time it could be sent.
 			if ( ! dropped.has( intentId ) ) {
-				violations.push( `${ intentId }: no disposition (work lost)` );
+				violations.push( `${ intentId }: no verdict (work lost)` );
 			}
 			continue;
 		}
-		if (
-			! [ 'applied', 'voided', 'escalated' ].includes(
-				disposition.status
-			)
-		) {
+		if ( ! [ 'applied', 'discarded', 'held' ].includes( verdict.status ) ) {
 			violations.push( `${ intentId }: bad status` );
 		}
-		if (
-			disposition.status === 'escalated' &&
-			! proposalIds.has( intentId )
-		) {
-			violations.push( `${ intentId }: escalated but not in proposals` );
+		if ( verdict.status === 'held' && ! heldEditIds.has( intentId ) ) {
+			violations.push( `${ intentId }: held but not in proposals` );
 		}
-		if ( disposition.status === 'voided' && ! disposition.reason ) {
-			violations.push( `${ intentId }: voided without reason` );
+		if ( verdict.status === 'discarded' && ! verdict.reason ) {
+			violations.push( `${ intentId }: discarded without reason` );
 		}
 	}
 
 	// Escalation soundness: every escalation carries a reason from the
 	// documented rule set.
 	for ( const proposal of server.proposals ) {
-		if ( ! ESCALATION_REASONS.has( proposal.reason ) ) {
+		if ( ! HOLD_REASONS.has( proposal.reason ) ) {
 			violations.push(
 				`${ proposal.intent.intentId }: unknown escalation reason "${ proposal.reason }"`
 			);
@@ -1274,8 +1304,8 @@ export function checkOracles(
 	// visible at its log position ("applied" means verifiably applied).
 	for ( let seq = 0; seq < server.log.length; seq++ ) {
 		const entry = server.log[ seq ];
-		const disposition = server.dispositions.get( entry.intentId );
-		if ( disposition?.status !== 'applied' ) {
+		const verdict = server.verdicts.get( entry.intentId );
+		if ( verdict?.status !== 'applied' ) {
 			continue;
 		}
 		const problem = verifyEffect(
@@ -1291,13 +1321,13 @@ export function checkOracles(
 	// Attribution: every log entry and proposal carries its author.
 	for ( const entry of server.log ) {
 		const source = authored.get( entry.intentId );
-		if ( ! source || source.actorId !== entry.actorId ) {
+		if ( ! source || source.authorTabId !== entry.authorTabId ) {
 			violations.push( `${ entry.intentId }: attribution mismatch` );
 		}
 	}
 	for ( const proposal of server.proposals ) {
 		const source = authored.get( proposal.intent.intentId );
-		if ( ! source || source.actorId !== proposal.actorId ) {
+		if ( ! source || source.authorTabId !== proposal.authorTabId ) {
 			violations.push(
 				`${ proposal.intent.intentId }: proposal attribution mismatch`
 			);

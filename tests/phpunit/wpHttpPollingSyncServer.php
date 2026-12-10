@@ -75,7 +75,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 	 *
 	 * @param string $room      Room identifier.
 	 * @param int    $client_id Client ID.
-	 * @param int    $cursor    Cursor value for the 'after' parameter.
+	 * @param int    $cursor    Cursor value for the 'afterRowId' parameter.
 	 * @param array  $awareness Awareness state.
 	 * @param array  $updates   Array of updates.
 	 * @return array Room request data.
@@ -86,7 +86,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		}
 
 		return array(
-			'after'           => $cursor,
+			'afterRowId'      => $cursor,
 			'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 			'awareness'       => $awareness,
 			'client_id'       => $client_id,
@@ -205,7 +205,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 					)
 				),
 			)
-		)->get_data()['rooms'][0]['end_cursor'];
+		)->get_data()['rooms'][0]['lastRowId'];
 
 		$response = $this->dispatch_sync(
 			array(
@@ -226,14 +226,14 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		$this->assertSame( 200, $response->get_status() );
 		$data = $response->get_data()['rooms'][0];
 		$this->assertSame( array( 'peer' ), array_column( $data['updates'], 'data' ), 'The peer row the sender had not read, without its own row.' );
-		$this->assertGreaterThan( $peer_head, $data['end_cursor'], 'The head, including the row this request stored.' );
+		$this->assertGreaterThan( $peer_head, $data['lastRowId'], 'The head, including the row this request stored.' );
 		$this->assertArrayHasKey( 'awareness', $data );
 		$this->assertCount( 2, $data['awareness'] );
 
 		// A later read from the start sees both rows.
 		$catch_up = $this->dispatch_sync( array( $this->build_room( $room, 3, 0 ) ) )->get_data()['rooms'][0];
 		$this->assertSame( array( 'peer', 'mine' ), array_column( $catch_up['updates'], 'data' ) );
-		$this->assertSame( $data['end_cursor'], $catch_up['end_cursor'], 'The later read reaches the head the send reported.' );
+		$this->assertSame( $data['lastRowId'], $catch_up['lastRowId'], 'The later read reaches the head the send reported.' );
 	}
 
 	/*
@@ -479,7 +479,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			array(
 				'rooms' => array(
 					array(
-						'after'           => 0,
+						'afterRowId'      => 0,
 						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 						'awareness'       => array( 'user' => 'test' ),
 						'client_id'       => 1,
@@ -514,7 +514,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			array(
 				'rooms' => array(
 					array(
-						'after'           => 0,
+						'afterRowId'      => 0,
 						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 						'awareness'       => array( 'user' => 'test' ),
 						'client_id'       => 1,
@@ -549,7 +549,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			array(
 				'rooms' => array(
 					array(
-						'after'           => 0,
+						'afterRowId'      => 0,
 						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 						'awareness'       => array( 'user' => 'test' ),
 						// 'client_id' deliberately omitted.
@@ -598,7 +598,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			array(
 				'rooms' => array(
 					array(
-						'after'           => 0,
+						'afterRowId'      => 0,
 						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 						'awareness'       => array( 'user' => 'test' ),
 						'client_id'       => 1,
@@ -664,7 +664,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		$this->assertArrayHasKey( 'room', $room_data );
 		$this->assertArrayHasKey( 'awareness', $room_data );
 		$this->assertArrayHasKey( 'updates', $room_data );
-		$this->assertArrayHasKey( 'end_cursor', $room_data );
+		$this->assertArrayHasKey( 'lastRowId', $room_data );
 		$this->assertArrayHasKey( 'total_updates', $room_data );
 		$this->assertArrayHasKey( 'should_compact', $room_data );
 	}
@@ -679,14 +679,14 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		$this->assertSame( $room, $data['rooms'][0]['room'] );
 	}
 
-	public function test_sync_end_cursor_is_positive_integer() {
+	public function test_sync_lastRowId_is_positive_integer() {
 		wp_set_current_user( self::$editor_id );
 
 		$response = $this->dispatch_sync( array( $this->build_room( $this->get_post_room() ) ) );
 
 		$data = $response->get_data();
-		$this->assertIsInt( $data['rooms'][0]['end_cursor'] );
-		$this->assertGreaterThanOrEqual( 0, $data['rooms'][0]['end_cursor'] );
+		$this->assertIsInt( $data['rooms'][0]['lastRowId'] );
+		$this->assertGreaterThanOrEqual( 0, $data['rooms'][0]['lastRowId'] );
 	}
 
 	public function test_sync_empty_updates_returns_zero_total() {
@@ -853,7 +853,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 				)
 			);
 			$response = $this->dispatch_sync( array( $this->build_room( $room, 2, 0, array( 'user' => 'two' ) ) ) );
-			$cursor   = (int) $response->get_data()['rooms'][0]['end_cursor'];
+			$cursor   = (int) $response->get_data()['rooms'][0]['lastRowId'];
 
 			// Now the idle poll: same awareness, nothing new to fetch.
 			$idle = $this->record_queries( fn() => $this->dispatch_sync( array( $this->build_room( $room, 2, $cursor, array( 'user' => 'two' ) ) ) ) );
@@ -1149,7 +1149,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 			)
 		);
 
-		$end_cursor = $response->get_data()['rooms'][0]['end_cursor'];
+		$last_row_id = $response->get_data()['rooms'][0]['lastRowId'];
 
 		// Client 2 sends a compaction at the current cursor.
 		$compaction = array(
@@ -1159,7 +1159,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 
 		$this->dispatch_sync(
 			array(
-				$this->build_room( $room, 2, $end_cursor, array( 'user' => 'c2' ), array( $compaction ) ),
+				$this->build_room( $room, 2, $last_row_id, array( 'user' => 'c2' ), array( $compaction ) ),
 			)
 		);
 
@@ -1380,7 +1380,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 					array(
 						'room'            => $room,
 						'client_id'       => 1,
-						'after'           => 0,
+						'afterRowId'      => 0,
 						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 						'awareness'       => array( 'user' => 'a' ),
 						'updates'         => array(),
@@ -1407,7 +1407,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 					array(
 						'room'            => $room,
 						'client_id'       => 1,
-						'after'           => 0,
+						'afterRowId'      => 0,
 						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 						'awareness'       => array( 'user' => 'a' ),
 						'updates'         => array(),
@@ -1434,21 +1434,21 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		);
 
 		$first = $this->dispatch_sync( array( $this->build_room( $room, 1, 0, array(), $update ) ) )->get_data()['rooms'][0];
-		$this->assertArrayHasKey( 'generation', $first );
-		$this->assertIsString( $first['generation'] );
-		$this->assertNotSame( '', $first['generation'] );
+		$this->assertArrayHasKey( 'roomResetId', $first );
+		$this->assertIsString( $first['roomResetId'] );
+		$this->assertNotSame( '', $first['roomResetId'] );
 
 		// A second client reading the room sees the same token.
 		$second = $this->dispatch_sync( array( $this->build_room( $room, 2, 0 ) ) )->get_data()['rooms'][0];
-		$this->assertSame( $first['generation'], $second['generation'] );
+		$this->assertSame( $first['roomResetId'], $second['roomResetId'] );
 
 		// Reset the room (rows, lineage, room meta): the next write mints a
 		// new token, so a client holding the old one learns of the restart.
 		$storage = wp_rtc_get_storage();
 		$this->assertTrue( $storage->reset_room( $room ) );
-		$after = $this->dispatch_sync( array( $this->build_room( $room, 1, (int) $first['end_cursor'], array(), $update ) ) )->get_data()['rooms'][0];
-		$this->assertArrayHasKey( 'generation', $after );
-		$this->assertNotSame( $first['generation'], $after['generation'] );
+		$after = $this->dispatch_sync( array( $this->build_room( $room, 1, (int) $first['lastRowId'], array(), $update ) ) )->get_data()['rooms'][0];
+		$this->assertArrayHasKey( 'roomResetId', $after );
+		$this->assertNotSame( $first['roomResetId'], $after['roomResetId'] );
 	}
 
 	/**
@@ -1458,8 +1458,8 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		wp_set_current_user( self::$editor_id );
 		$room     = 'taxonomy/category';
 		$response = $this->dispatch_sync( array( $this->build_room( $room ) ) )->get_data()['rooms'][0];
-		$this->assertSame( 0, $response['end_cursor'] );
-		$this->assertArrayNotHasKey( 'generation', $response );
+		$this->assertSame( 0, $response['lastRowId'] );
+		$this->assertArrayNotHasKey( 'roomResetId', $response );
 	}
 
 	/**
@@ -1480,7 +1480,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		// or an expired one) left a row behind, and its awareness has since
 		// gone stale.
 		$first = $this->dispatch_sync( array( $this->build_room( $room, 1, 0, array(), $update ) ) )->get_data()['rooms'][0];
-		$this->assertNotEmpty( $first['generation'] );
+		$this->assertNotEmpty( $first['roomResetId'] );
 		$storage = wp_rtc_get_storage();
 		$storage->set_awareness_state(
 			$room,
@@ -1500,10 +1500,10 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		// The fixture excludes the joiner's own row, but delivers the earlier one.
 		$this->assertCount( 1, $joined['updates'] );
 		$this->assertSame( array( 1, 2 ), array_column( $storage->get_updates_after_cursor( $room, 0 ), 'client_id' ) );
-		$this->assertSame( $first['generation'], $joined['generation'] );
+		$this->assertSame( $first['roomResetId'], $joined['roomResetId'] );
 
 		// The same tab again (re-bootstrap from cursor 0): nothing resets.
 		$again = $this->dispatch_sync( array( $join_room ) )->get_data()['rooms'][0];
-		$this->assertSame( $joined['generation'], $again['generation'] );
+		$this->assertSame( $joined['roomResetId'], $again['roomResetId'] );
 	}
 }

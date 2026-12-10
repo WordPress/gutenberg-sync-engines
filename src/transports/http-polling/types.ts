@@ -3,7 +3,7 @@
  */
 import type {
 	AwarenessState,
-	EngineDisposition,
+	EngineVerdict,
 	EngineUpdate,
 	LocalAwarenessState,
 } from '../../registry/types';
@@ -17,7 +17,7 @@ export type { AwarenessState, LocalAwarenessState };
 export type SyncUpdate = EngineUpdate;
 
 interface SyncEnvelopeFromClient {
-	after: number;
+	afterRowId: number;
 	awareness: LocalAwarenessState;
 	client_id: number;
 	/**
@@ -43,20 +43,20 @@ interface SyncEnvelopeFromServer {
 	/** Engine diagnostics, present only when the request opted in. */
 	_debug?: Record< string, unknown >;
 	awareness: AwarenessState;
-	dispositions?: EngineDisposition[];
-	end_cursor: number; // use as `after` in next request
+	verdicts?: EngineVerdict[];
+	lastRowId: number; // use as `afterRowId` in next request
 	/**
-	 * The room's generation token: changes whenever the server restarts
-	 * the room (resets it to a fresh genesis). A client that sees a
-	 * different value from the one it bootstrapped under must drop its
-	 * room-bound state and start over from cursor 0.
+	 * A token that changes whenever the server restarts the room (resets
+	 * it to a fresh genesis). A client that sees a different value from
+	 * the one it bootstrapped under must drop its room-bound state and
+	 * start over from cursor 0.
 	 */
-	generation?: string;
+	roomResetId?: string;
 	/**
 	 * The room's newest position, sent when the request stored updates.
 	 * The engine defines what it counts.
 	 */
-	seq?: number;
+	headSeq?: number;
 	room: string;
 	updates: SyncUpdate[];
 }

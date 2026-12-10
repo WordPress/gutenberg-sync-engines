@@ -86,7 +86,7 @@ export function attachCounters( page ) {
 	// stay out of the tally.
 	const isCommit = ( request ) =>
 		decoded( request.url() ).includes( '/autosaves' ) &&
-		( request.postDataBuffer()?.includes( 'proposal_id' ) ?? false );
+		( request.postDataBuffer()?.includes( 'held_edit_id' ) ?? false );
 	page.on( 'request', ( request ) => {
 		const url = decoded( request.url() );
 		if ( ! url.includes( 'wp-rtc/v1' ) && ! isCommit( request ) ) {
@@ -513,7 +513,7 @@ export async function runBaseline( rest, room, polls ) {
 							// state (no user object) crashes the editor's
 							// collaborator-avatar UI in any open window.
 							awareness: null,
-							after: 0,
+							afterRowId: 0,
 							updates: [],
 						},
 					],

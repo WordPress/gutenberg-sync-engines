@@ -13,7 +13,7 @@
  *
  * Compare engines by running the slugs over the same scenario/seed. The
  * intent log reports full cost AND policy-correct quality (applied /
- * escalated-for-review / lost). An engine that merges on
+ * held-for-review / lost). An engine that merges on
  * the client reports cost only — the server
  * cannot score quality (shown as unobservable, never faked). See README.md.
  *
@@ -120,7 +120,7 @@ if ( ! function_exists( 'wp_rtc_bench_calibrate' ) ) {
 }
 
 // The workload is deterministic, so every repetition replays the identical
-// edit sequence: counted metrics (dispositions, storage, payloads) must not
+// edit sequence: counted metrics (verdicts, storage, payloads) must not
 // move between reps, and timing gets independent samples. Warmup reps run
 // the same load but are excluded from timing (autoload, opcache, and the
 // first lock acquisition all land in rep 0).
@@ -171,7 +171,7 @@ for ( $wp_rtc_bench_rep = 0; $wp_rtc_bench_rep < $reps; $wp_rtc_bench_rep++ ) {
 	// Counted metrics must be identical across reps (deterministic workload);
 	// a mismatch means engine nondeterminism and is worth surfacing.
 	$wp_rtc_bench_fingerprints[] = (string) wp_json_encode(
-		array( $report['quality']['dispositions'], $report['storage'], $report['payload_bytes'] )
+		array( $report['quality']['verdicts'], $report['storage'], $report['payload_bytes'] )
 	);
 
 	if ( $wp_rtc_bench_rep >= $warmup ) {
@@ -407,11 +407,11 @@ printf(
 printf( "storage: rows=%d bytes=%d followups=%d trims=%d\n", $report['storage']['rows'], $report['storage']['bytes'], $report['storage']['followups'], $report['storage']['trims'] );
 if ( $q['observable'] ) {
 	printf(
-		"quality: converged=%s applied=%d escalated=%d voided=%d escalation_rate=%.4f lost_work=%d\n",
+		"quality: converged=%s applied=%d held=%d discarded=%d escalation_rate=%.4f lost_work=%d\n",
 		$q['converged'] ? 'yes' : 'NO',
-		$q['dispositions']['applied'],
-		$q['dispositions']['escalated'],
-		$q['dispositions']['voided'],
+		$q['verdicts']['applied'],
+		$q['verdicts']['held'],
+		$q['verdicts']['discarded'],
 		$q['escalation_rate'],
 		$q['lost_work']
 	);
@@ -463,7 +463,7 @@ if ( null !== $report['hosting'] ) {
 }
 if ( 'opaque-relay' === ( $report['profile'] ?? '' ) ) {
 	printf(
-		"note: engine '%s' has no dedicated authoring profile — driven with relay-convention opaque updates ('update'/'compaction'); if the engine rejects them, the dispositions/storage counts above reflect that. An engine plugin can register a profile via the wp_rtc_bench_authoring_profiles filter.\n",
+		"note: engine '%s' has no dedicated authoring profile — driven with relay-convention opaque updates ('update'/'compaction'); if the engine rejects them, the verdicts/storage counts above reflect that. An engine plugin can register a profile via the wp_rtc_bench_authoring_profiles filter.\n",
 		$engine_slug
 	);
 }

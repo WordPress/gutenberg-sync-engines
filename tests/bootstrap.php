@@ -76,6 +76,7 @@ tests_add_filter(
 		add_filter( 'wp_rtc_commit_in_transaction', '__return_false' );
 		// Test fixture marker for tests that prove a defect not yet fixed.
 		require __DIR__ . '/phpunit/fixtures/trait-known-defect-assertions.php';
+		require __DIR__ . '/phpunit/fixtures/class-intent-log-sent-verdicts.php';
 
 		if ( ! WP_RTC_Table_Schema::install() ) {
 			fwrite( STDERR, "Could not create the plugin's storage tables.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite

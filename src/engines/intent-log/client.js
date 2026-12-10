@@ -17,7 +17,7 @@
  * An unsent edit can clash with a row the tab already has. The server
  * will never see that clash, because the edit is sent with a position
  * after that row. So the tab decides it: the edit gets a set-aside mark
- * (see SetAsideMark) and the server stores it as a review item.
+ * (see HeldByTabMark) and the server stores it as a review item.
  *
  * The document the person sees (`doc`) is the confirmed document plus the
  * forecast of the sent group plus the unsent edits.
@@ -44,35 +44,35 @@ import {
 
 /** @typedef {import('./engine-types').ClientReplica} ClientReplica */
 /** @typedef {import('./engine-types').EngineDocument} EngineDocument */
-/** @typedef {import('./engine-types').IntentDisposition} IntentDisposition */
+/** @typedef {import('./engine-types').IntentVerdict} IntentVerdict */
 /** @typedef {import('./engine-types').IntentEnvelope} IntentEnvelope */
 /** @typedef {import('./engine-types').IntentLogServer} IntentLogServer */
 /** @typedef {import('./engine-types').MovedRow} MovedRow */
 /** @typedef {import('./engine-types').Phantom} Phantom */
-/** @typedef {import('./engine-types').SetAsideMark} SetAsideMark */
+/** @typedef {import('./engine-types').HeldByTabMark} HeldByTabMark */
 
 /**
- * One flushed intent's predicted vs actual disposition, for the
+ * One flushed intent's predicted vs actual verdict, for the
  * simulator's prediction oracle.
  *
  * @typedef {Object} FlushReportRow
- * @property {string}                 intentId  Intent id.
- * @property {IntentDisposition|null} predicted The client's prediction.
- * @property {IntentDisposition}      [actual]  The server's disposition.
+ * @property {string}             intentId  Intent id.
+ * @property {IntentVerdict|null} predicted The client's prediction.
+ * @property {IntentVerdict}      [actual]  The server's verdict.
  */
 
 /**
  * Creates a client replica.
  *
- * @param {string}         actorId    Actor id.
- * @param {EngineDocument} initialDoc Genesis document.
- * @param {number}         [firstSeq] Engine seq of the initial document (> 0 when
- *                                    bootstrapping from a server checkpoint).
+ * @param {string}         authorTabId Actor id.
+ * @param {EngineDocument} initialDoc  Genesis document.
+ * @param {number}         [firstSeq]  Engine seq of the initial document (> 0 when
+ *                                     bootstrapping from a server checkpoint).
  * @return {ClientReplica} Client state.
  */
-export function createClient( actorId, initialDoc, firstSeq = 0 ) {
+export function createClient( authorTabId, initialDoc, firstSeq = 0 ) {
 	return {
-		actorId,
+		authorTabId,
 		cursor: firstSeq,
 		online: true,
 		outbox: [],
@@ -95,8 +95,8 @@ export function createClient( actorId, initialDoc, firstSeq = 0 ) {
 		docCache: new Map( [ [ firstSeq, cloneDocument( initialDoc ) ] ] ),
 		baseDoc: cloneDocument( initialDoc ),
 		doc: cloneDocument( initialDoc ),
-		// intentId → predicted disposition, from the latest refresh.
-		predictions: /** @type {Map<string, IntentDisposition>} */ ( new Map() ),
+		// intentId → predicted verdict, from the latest refresh.
+		predictions: /** @type {Map<string, IntentVerdict>} */ ( new Map() ),
 	};
 }
 
@@ -111,17 +111,17 @@ const isSent = ( client, intent ) =>
 /**
  * An edit with a set-aside mark, at the position it clashed.
  *
- * @param {IntentEnvelope} intent  The edit, as adjusted so far.
- * @param {string}         reason  Why it is set aside.
- * @param {number}         atSeq   Log index of the row that settled it.
- * @param {number}         baseSeq The position its payload holds at.
+ * @param {IntentEnvelope} intent   The edit, as adjusted so far.
+ * @param {string}         reason   Why it is set aside.
+ * @param {number}         clashSeq Log index of the row that settled it.
+ * @param {number}         baseSeq  The position its payload holds at.
  * @return {IntentEnvelope} The marked edit.
  */
-function withSetAside( intent, reason, atSeq, baseSeq ) {
+function withHeldByTab( intent, reason, clashSeq, baseSeq ) {
 	return Object.freeze( {
 		...intent,
 		baseSeq,
-		setAside: Object.freeze( { reason, atSeq } ),
+		heldByTab: Object.freeze( { reason, clashSeq } ),
 	} );
 }
 
@@ -131,18 +131,18 @@ function withSetAside( intent, reason, atSeq, baseSeq ) {
  * stored since the edit was made. The unsent edits were moved by those
  * rows too, so the two can be compared.
  *
- * @param {ClientReplica}  client Client.
- * @param {IntentEnvelope} intent The set-aside edit.
- * @param {number}         atSeq  Log index of the row that settled it.
- * @param {number}         from   The position the edit holds at.
+ * @param {ClientReplica}  client   Client.
+ * @param {IntentEnvelope} intent   The set-aside edit.
+ * @param {number}         clashSeq Log index of the row that settled it.
+ * @param {number}         from     The position the edit holds at.
  * @return {Phantom} The record.
  */
-function phantomAtCursor( client, intent, atSeq, from ) {
-	let phantom = phantomOf( intent, atSeq );
+function phantomAtCursor( client, intent, clashSeq, from ) {
+	let phantom = phantomOf( intent, clashSeq );
 	const start = Math.max( from, client.firstSeq );
 	for ( let seq = start; seq < client.cursor; seq++ ) {
 		const row = client.log[ seq - client.firstSeq ];
-		if ( row.actorId !== client.actorId ) {
+		if ( row.authorTabId !== client.authorTabId ) {
 			phantom = followPhantom( phantom, row );
 		}
 	}
@@ -158,7 +158,7 @@ function phantomAtCursor( client, intent, atSeq, from ) {
  */
 function refresh( client ) {
 	let doc = client.baseDoc;
-	/** @type {Map<string, IntentDisposition>} */
+	/** @type {Map<string, IntentVerdict>} */
 	const predictions = new Map();
 	const { sent } = client;
 	if ( sent ) {
@@ -166,7 +166,7 @@ function refresh( client ) {
 			if ( ! sent.pending.has( row.intent.intentId ) ) {
 				continue;
 			}
-			predictions.set( row.intent.intentId, row.disposition );
+			predictions.set( row.intent.intentId, row.verdict );
 			if ( row.accepted ) {
 				( { doc } = applyIntent( doc, row.accepted ) );
 			}
@@ -176,16 +176,16 @@ function refresh( client ) {
 		if ( isSent( client, intent ) ) {
 			continue;
 		}
-		if ( intent.setAside ) {
+		if ( intent.heldByTab ) {
 			predictions.set( intent.intentId, {
-				status: 'escalated',
-				reason: intent.setAside.reason,
+				status: 'held',
+				reason: intent.heldByTab.reason,
 			} );
 			continue;
 		}
 		const applied = applyIntent( doc, intent );
 		doc = applied.doc;
-		predictions.set( intent.intentId, applied.disposition );
+		predictions.set( intent.intentId, applied.verdict );
 	}
 	client.doc = doc;
 	client.predictions = predictions;
@@ -195,13 +195,13 @@ function refresh( client ) {
  * Marks the unit that holds one unsent edit as set aside, and after it
  * every later unsent edit that counts on a marked one.
  *
- * @param {ClientReplica} client  Client.
- * @param {number}        index   Outbox index of the edit that clashed.
- * @param {string}        reason  Why.
- * @param {number}        atSeq   Log index of the row that settled it.
- * @param {number}        baseSeq The position the edits' payloads hold at.
+ * @param {ClientReplica} client   Client.
+ * @param {number}        index    Outbox index of the edit that clashed.
+ * @param {string}        reason   Why.
+ * @param {number}        clashSeq Log index of the row that settled it.
+ * @param {number}        baseSeq  The position the edits' payloads hold at.
  */
-function markUnit( client, index, reason, atSeq, baseSeq ) {
+function markUnit( client, index, reason, clashSeq, baseSeq ) {
 	const { outbox } = client;
 	const { txnId } = outbox[ index ];
 	let from = index;
@@ -219,12 +219,12 @@ function markUnit( client, index, reason, atSeq, baseSeq ) {
 		}
 	}
 	for ( let i = from; i <= to; i++ ) {
-		if ( outbox[ i ].setAside ) {
+		if ( outbox[ i ].heldByTab ) {
 			continue;
 		}
-		outbox[ i ] = withSetAside( outbox[ i ], reason, atSeq, baseSeq );
+		outbox[ i ] = withHeldByTab( outbox[ i ], reason, clashSeq, baseSeq );
 		client.phantoms.push(
-			phantomAtCursor( client, outbox[ i ], atSeq, baseSeq )
+			phantomAtCursor( client, outbox[ i ], clashSeq, baseSeq )
 		);
 	}
 	markDependents( client, to + 1, baseSeq );
@@ -241,7 +241,7 @@ function markUnit( client, index, reason, atSeq, baseSeq ) {
 function markDependents( client, from, baseSeq ) {
 	for ( let i = from; i < client.outbox.length; i++ ) {
 		const intent = client.outbox[ i ];
-		if ( intent.setAside || isSent( client, intent ) ) {
+		if ( intent.heldByTab || isSent( client, intent ) ) {
 			continue;
 		}
 		const phantom = dependsOnPhantom( client.phantoms, intent );
@@ -250,8 +250,8 @@ function markDependents( client, from, baseSeq ) {
 			markUnit(
 				client,
 				i,
-				'dependent-on-escalated',
-				phantom.atSeq,
+				'dependent-on-held',
+				phantom.clashSeq,
 				baseSeq
 			);
 			return;
@@ -292,13 +292,13 @@ function forecast( client ) {
 				phantomAtCursor(
 					client,
 					row.intent,
-					row.proposal.atSeq,
+					row.proposal.clashSeq,
 					row.intent.baseSeq
 				)
 			);
 		}
 	}
-	return sent.members.some( ( member ) => ! member.setAside )
+	return sent.members.some( ( member ) => ! member.heldByTab )
 		? plan.moved
 		: null;
 }
@@ -318,7 +318,7 @@ function walkUnsent( client, row ) {
 	const getDoc = () => serverDocAt( client, row.seq );
 	let index = 0;
 	while ( index < outbox.length && image !== null ) {
-		if ( isSent( client, outbox[ index ] ) || outbox[ index ].setAside ) {
+		if ( isSent( client, outbox[ index ] ) || outbox[ index ].heldByTab ) {
 			index++;
 			continue;
 		}
@@ -341,12 +341,12 @@ function walkUnsent( client, row ) {
 		const dropped = [];
 		for ( let i = index; i < end && clash === null; i++ ) {
 			const member = outbox[ i ];
-			if ( member.setAside || image === null ) {
+			if ( member.heldByTab || image === null ) {
 				rewritten.push( member );
 				continue;
 			}
 			const pair = adjustPair( member, image, getDoc );
-			if ( pair.mine.outcome === 'escalate' ) {
+			if ( pair.mine.outcome === 'hold' ) {
 				clash = pair.mine.reason;
 			} else if ( pair.mine.outcome === 'void' ) {
 				dropped.push( { intent: member, reason: pair.mine.reason } );
@@ -400,7 +400,7 @@ function receiveOthers( client, rows ) {
 		for ( const row of sent.rows ) {
 			if ( sent.pending.has( row.intent.intentId ) && row.accepted ) {
 				row.accepted = null;
-				row.disposition = { status: 'voided', reason: 'not-stored' };
+				row.verdict = { status: 'discarded', reason: 'not-stored' };
 				client.phantoms.push(
 					phantomAtCursor(
 						client,
@@ -477,17 +477,17 @@ export function trimClientLog( client ) {
  * @param {IntentEnvelope} intent       Intent (authored against client.doc).
  * @param {boolean}        [fromEditor] Whether the editor shows the edit
  *                                      already.
- * @return {IntentDisposition} Local apply disposition.
+ * @return {IntentVerdict} Local apply verdict.
  */
 export function authorIntent( client, intent, fromEditor = true ) {
 	client.outbox.push( intent );
-	const { doc, disposition } = applyIntent( client.doc, intent );
+	const { doc, verdict } = applyIntent( client.doc, intent );
 	client.doc = doc;
-	client.predictions.set( intent.intentId, disposition );
+	client.predictions.set( intent.intentId, verdict );
 	if ( ! fromEditor ) {
 		client.unshown.push( { seq: null, intent } );
 	}
-	return disposition;
+	return verdict;
 }
 
 /**
@@ -497,7 +497,7 @@ export function authorIntent( client, intent, fromEditor = true ) {
  * holds on the newest document like every other unsent edit.
  *
  * An edit that clashes with one of those rows is set aside by the tab
- * (see SetAsideMark). So is an edit made on top of one of the tab's own
+ * (see HeldByTabMark). So is an edit made on top of one of the tab's own
  * set-aside edits that the editor still shows. Edits given together with
  * one `txnId` are set aside together.
  *
@@ -517,7 +517,7 @@ export function authorShown( client, intents ) {
 		const moved = [];
 		/** @type {Array<{ intent: IntentEnvelope, reason: string }>} */
 		const dropped = [];
-		/** @type {SetAsideMark|null} */
+		/** @type {HeldByTabMark|null} */
 		let clash = null;
 		for ( const intent of unit ) {
 			/** @type {IntentEnvelope|null} */
@@ -532,16 +532,16 @@ export function authorShown( client, intents ) {
 				const pair = adjustPair( current, entry.intent, () =>
 					seq === null ? client.doc : serverDocAt( client, seq )
 				);
-				if ( pair.mine.outcome === 'escalate' ) {
+				if ( pair.mine.outcome === 'hold' ) {
 					// A clash with one of the tab's own edits has no row
 					// to name.
 					clash =
 						seq === null
 							? {
-									reason: 'dependent-on-escalated',
-									atSeq: client.cursor,
+									reason: 'dependent-on-held',
+									clashSeq: client.cursor,
 							  }
-							: { reason: pair.mine.reason, atSeq: seq };
+							: { reason: pair.mine.reason, clashSeq: seq };
 					break;
 				}
 				next.push( { seq, intent: pair.theirs } );
@@ -566,8 +566,8 @@ export function authorShown( client, intents ) {
 				const phantom = dependsOnPhantom( client.phantoms, current );
 				if ( phantom ) {
 					clash = {
-						reason: 'dependent-on-escalated',
-						atSeq: phantom.atSeq,
+						reason: 'dependent-on-held',
+						clashSeq: phantom.clashSeq,
 					};
 					break;
 				}
@@ -581,10 +581,10 @@ export function authorShown( client, intents ) {
 			// editor showed.
 			client.unshown = unshownBefore;
 			for ( const intent of unit ) {
-				const marked = withSetAside(
+				const marked = withHeldByTab(
 					intent,
 					clash.reason,
-					clash.atSeq,
+					clash.clashSeq,
 					client.shownSeq
 				);
 				client.outbox.push( marked );
@@ -592,12 +592,12 @@ export function authorShown( client, intents ) {
 					phantomAtCursor(
 						client,
 						marked,
-						clash.atSeq,
+						clash.clashSeq,
 						client.shownSeq
 					)
 				);
 				client.predictions.set( marked.intentId, {
-					status: 'escalated',
+					status: 'held',
 					reason: clash.reason,
 				} );
 				authored.push( marked );
@@ -613,7 +613,7 @@ export function authorShown( client, intents ) {
 			client.outbox.push( stamped );
 			const applied = applyIntent( client.doc, stamped );
 			client.doc = applied.doc;
-			client.predictions.set( stamped.intentId, applied.disposition );
+			client.predictions.set( stamped.intentId, applied.verdict );
 			authored.push( stamped );
 		}
 	}
@@ -626,7 +626,7 @@ export function authorShown( client, intents ) {
  * everything since that position before it joins the list.
  *
  * - A row by someone else: the usual rules. A clash sets the edit aside
- *   (see SetAsideMark).
+ *   (see HeldByTabMark).
  * - The tab's own later rows and its unanswered edits: the edit is
  *   combined with them the way the library does, never sent to review.
  *   Undo reverses the newest edit first, so the tab's own later edits are
@@ -654,7 +654,7 @@ export function authorAt( client, intents, seq ) {
 		const moved = [];
 		/** @type {Array<{ intent: IntentEnvelope, reason: string }>} */
 		const dropped = [];
-		/** @type {(SetAsideMark & { index: number })|null} */
+		/** @type {(HeldByTabMark & { index: number })|null} */
 		let clash = null;
 		for ( let index = 0; index < unit.length && ! clash; index++ ) {
 			/** @type {IntentEnvelope|null} */
@@ -666,13 +666,13 @@ export function authorAt( client, intents, seq ) {
 				if ( row === null ) {
 					continue;
 				}
-				const own = stored.actorId === client.actorId;
+				const own = stored.authorTabId === client.authorTabId;
 				const pair = adjustPair( current, row, getDoc, own );
-				if ( pair.mine.outcome === 'escalate' ) {
+				if ( pair.mine.outcome === 'hold' ) {
 					if ( own ) {
 						continue;
 					}
-					clash = { reason: pair.mine.reason, atSeq: at, index };
+					clash = { reason: pair.mine.reason, clashSeq: at, index };
 					moved.push( current );
 					break;
 				}
@@ -702,7 +702,7 @@ export function authorAt( client, intents, seq ) {
 				}
 			}
 			for ( const intent of client.outbox ) {
-				if ( ! isSent( client, intent ) && ! intent.setAside ) {
+				if ( ! isSent( client, intent ) && ! intent.heldByTab ) {
 					pending.push( intent );
 				}
 			}
@@ -714,7 +714,7 @@ export function authorAt( client, intents, seq ) {
 					continue;
 				}
 				const pair = adjustPair( current, row, () => before, true );
-				if ( pair.mine.outcome === 'escalate' ) {
+				if ( pair.mine.outcome === 'hold' ) {
 					continue;
 				}
 				if ( pair.mine.outcome === 'void' ) {
@@ -734,15 +734,15 @@ export function authorAt( client, intents, seq ) {
 		if ( clash ) {
 			// The unit is set aside whole. The member that clashed is
 			// kept as it looked when it met the row, the others as made.
-			const { reason, atSeq, index } = clash;
+			const { reason, clashSeq, index } = clash;
 			unit.forEach( ( intent, i ) => {
 				const marked =
 					i === index
-						? withSetAside( moved[ moved.length - 1 ], reason, atSeq, atSeq )
-						: withSetAside( intent, reason, atSeq, from );
+						? withHeldByTab( moved[ moved.length - 1 ], reason, clashSeq, clashSeq )
+						: withHeldByTab( intent, reason, clashSeq, from );
 				client.outbox.push( marked );
 				client.predictions.set( marked.intentId, {
-					status: 'escalated',
+					status: 'held',
 					reason,
 				} );
 				authored.push( marked );
@@ -758,7 +758,7 @@ export function authorAt( client, intents, seq ) {
 			client.outbox.push( stamped );
 			const applied = applyIntent( client.doc, stamped );
 			client.doc = applied.doc;
-			client.predictions.set( stamped.intentId, applied.disposition );
+			client.predictions.set( stamped.intentId, applied.verdict );
 			client.unshown.push( { seq: null, intent: stamped } );
 			authored.push( stamped );
 		}
@@ -791,7 +791,7 @@ export function setShown( client, seq ) {
 	} );
 	client.unshown = client.unshown.slice( last + 1 );
 	client.phantoms = client.phantoms.filter(
-		( phantom ) => phantom.atSeq >= shown
+		( phantom ) => phantom.clashSeq >= shown
 	);
 }
 
@@ -815,7 +815,7 @@ export function takeToSend( client, count = Infinity ) {
 	}
 	const size = Math.min( count, client.outbox.length );
 	const members = client.outbox.slice( 0, size ).map( ( intent ) =>
-		intent.setAside
+		intent.heldByTab
 			? intent
 			: Object.freeze( { ...intent, baseSeq: client.cursor } )
 	);
@@ -861,12 +861,12 @@ function removePending( client, intentId ) {
  * or thrown away. (An accepted edit is answered by its row, see
  * clientReceive.)
  *
- * @param {ClientReplica}     client      Client.
- * @param {string}            intentId    The edit's id.
- * @param {IntentDisposition} disposition The server's answer.
+ * @param {ClientReplica} client   Client.
+ * @param {string}        intentId The edit's id.
+ * @param {IntentVerdict} verdict  The server's answer.
  * @return {boolean} Whether the edit was unanswered.
  */
-export function clientSettle( client, intentId, disposition ) {
+export function clientSettle( client, intentId, verdict ) {
 	const row = client.sent?.rows.find(
 		( entry ) => entry.intent.intentId === intentId
 	);
@@ -874,7 +874,7 @@ export function clientSettle( client, intentId, disposition ) {
 	if ( ! removePending( client, intentId ) ) {
 		return false;
 	}
-	if ( wasSent && row?.accepted && disposition.status !== 'applied' ) {
+	if ( wasSent && row?.accepted && verdict.status !== 'applied' ) {
 		/*
 		 * The forecast had this edit in the document, and the server kept
 		 * it out (it holds markup for approval, or refused the edit).
@@ -934,9 +934,9 @@ export function replanClient( client ) {
  *
  * @param {ClientReplica} client   Client.
  * @param {string}        intentId Intent id.
- * @return {IntentDisposition|null} Predicted disposition.
+ * @return {IntentVerdict|null} Predicted verdict.
  */
-export function predictedDisposition( client, intentId ) {
+export function predictedVerdict( client, intentId ) {
 	return client.predictions.get( intentId ) ?? null;
 }
 
@@ -1022,9 +1022,9 @@ export function takeAnswers( server, client ) {
 		return;
 	}
 	for ( const member of client.sent.members ) {
-		const disposition = server.dispositions.get( member.intentId );
-		if ( disposition && client.sent?.pending.has( member.intentId ) ) {
-			clientSettle( client, member.intentId, disposition );
+		const verdict = server.verdicts.get( member.intentId );
+		if ( verdict && client.sent?.pending.has( member.intentId ) ) {
+			clientSettle( client, member.intentId, verdict );
 		}
 	}
 }
@@ -1049,11 +1049,11 @@ export function flushClient( server, client ) {
 	/** @type {FlushReportRow[]} */
 	const report = batch.map( ( intent ) => ( {
 		intentId: intent.intentId,
-		predicted: predictedDisposition( client, intent.intentId ),
+		predicted: predictedVerdict( client, intent.intentId ),
 	} ) );
-	const dispositions = serverIngestBatch( server, batch );
+	const verdicts = serverIngestBatch( server, batch );
 	for ( let i = 0; i < report.length; i++ ) {
-		report[ i ].actual = dispositions[ i ];
+		report[ i ].actual = verdicts[ i ];
 	}
 	takeAnswers( server, client );
 	return report;

@@ -80,10 +80,10 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 		);
 	}
 
-	private function disposition_for( array $result, string $id ): ?array {
-		foreach ( $result['dispositions'] as $disposition ) {
-			if ( ( $disposition['intentId'] ?? null ) === $id ) {
-				return $disposition;
+	private function verdict_for( array $result, string $id ): ?array {
+		foreach ( $result['verdicts'] as $verdict ) {
+			if ( ( $verdict['intentId'] ?? null ) === $id ) {
+				return $verdict;
 			}
 		}
 		return null;
@@ -107,12 +107,12 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 		$this->assertNotWPError( $result );
 		$this->assertSame(
 			array(
-				'status' => 'voided',
+				'status' => 'discarded',
 				'reason' => 'canceled',
 			),
-			array_diff_key( $this->disposition_for( $result, 'i-1' ), array( 'intentId' => 1 ) )
+			array_diff_key( $this->verdict_for( $result, 'i-1' ), array( 'intentId' => 1 ) )
 		);
-		$this->assertSame( 'applied', $this->disposition_for( $result, 'cancel-i-1' )['status'] );
+		$this->assertSame( 'applied', $this->verdict_for( $result, 'cancel-i-1' )['status'] );
 		$this->assertStringNotContainsString( 'EDIT', (string) $engine->materialize( $room ), 'The canceled edit must never land.' );
 	}
 
@@ -121,12 +121,12 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 		$engine                 = self::engine();
 
 		$result = $engine->handle_updates( $room, 202, 0, array( $this->intent_update( 'i-2', $sync_id ) ), array() );
-		$this->assertSame( 'applied', $this->disposition_for( $result, 'i-2' )['status'] );
+		$this->assertSame( 'applied', $this->verdict_for( $result, 'i-2' )['status'] );
 
-		$result      = $engine->handle_updates( $room, 202, 0, array( $this->cancel_update( 'cancel-i-2', array( 'i-2' ) ) ), array() );
-		$disposition = $this->disposition_for( $result, 'cancel-i-2' );
-		$this->assertSame( 'voided', $disposition['status'] );
-		$this->assertSame( 'cancel-too-late', $disposition['reason'] );
+		$result  = $engine->handle_updates( $room, 202, 0, array( $this->cancel_update( 'cancel-i-2', array( 'i-2' ) ) ), array() );
+		$verdict = $this->verdict_for( $result, 'cancel-i-2' );
+		$this->assertSame( 'discarded', $verdict['status'] );
+		$this->assertSame( 'cancel-too-late', $verdict['reason'] );
 		$this->assertStringContainsString( 'EDIT', (string) $engine->materialize( $room ), 'A too-late cancel must not disturb the applied edit.' );
 	}
 
@@ -143,8 +143,8 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 		// Redelivery (a 503-retry resend): same outcome, no double rows.
 		$fresh  = self::engine();
 		$result = $fresh->handle_updates( $room, 203, 0, $batch, array() );
-		$this->assertSame( 'applied', $this->disposition_for( $result, 'cancel-i-3' )['status'], 'A redelivered confirmed cancel stays confirmed.' );
-		$this->assertSame( 'voided', $this->disposition_for( $result, 'i-3' )['status'] );
+		$this->assertSame( 'applied', $this->verdict_for( $result, 'cancel-i-3' )['status'], 'A redelivered confirmed cancel stays confirmed.' );
+		$this->assertSame( 'discarded', $this->verdict_for( $result, 'i-3' )['status'] );
 		$this->assertStringNotContainsString( 'EDIT', (string) $fresh->materialize( $room ) );
 	}
 
@@ -158,7 +158,7 @@ class Tests_Collaboration_WpIntentLogCancel extends WP_UnitTestCase {
 		// its cancellation marker must keep it dead.
 		$fresh  = self::engine();
 		$result = $fresh->handle_updates( $room, 204, 0, array( $this->intent_update( 'i-4', $sync_id ) ), array() );
-		$this->assertSame( 'voided', $this->disposition_for( $result, 'i-4' )['status'] );
+		$this->assertSame( 'discarded', $this->verdict_for( $result, 'i-4' )['status'] );
 		$this->assertStringNotContainsString( 'EDIT', (string) $fresh->materialize( $room ) );
 	}
 }

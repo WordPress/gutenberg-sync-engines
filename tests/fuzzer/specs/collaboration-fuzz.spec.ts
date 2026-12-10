@@ -571,7 +571,7 @@ function createCardRng( seed: number, step: number, userIndex: number ) {
  * @param page   Page that owns the block.
  * @param target The block element.
  * @param rng    Choice source.
- * @return The resolution, or null when the target is not a card or the
+ * @return The decision, or null when the target is not a card or the
  *         acting user cannot decide it.
  */
 async function resolveReviewCard(
@@ -638,31 +638,31 @@ async function resolveReviewCard(
 /**
  * Click a canvas block the way a person would: when a review card has
  * replaced it, decide the card first (a seeded choice) and then click the
- * block that comes back. The resolutions are returned so the action
+ * block that comes back. The decisions are returned so the action
  * records them in its trace detail. A card the acting user cannot decide
  * is clicked as it is.
  *
  * @param page   Page that owns the target.
  * @param target Element to click.
- * @param rng    Choice source for card resolutions.
+ * @param rng    Choice source for card decisions.
  */
 async function clickPastReviewCards(
 	page: Page,
 	target: Locator,
 	rng: Random
 ): Promise< CardResolution[] > {
-	const resolutions: CardResolution[] = [];
+	const decisions: CardResolution[] = [];
 	// One block can carry several records (edits by different authors).
 	// They present one after the other.
 	for ( let attempt = 0; attempt < 5; attempt++ ) {
-		const resolution = await resolveReviewCard( page, target, rng );
-		if ( ! resolution ) {
+		const decision = await resolveReviewCard( page, target, rng );
+		if ( ! decision ) {
 			break;
 		}
-		resolutions.push( resolution );
+		decisions.push( decision );
 	}
 	await target.click();
-	return resolutions;
+	return decisions;
 }
 
 /**
@@ -1651,7 +1651,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 							page: index,
 							t: Date.now(),
 							text: `after=${
-								body.match( /"after":(\d+)/ )?.[ 1 ] ?? '?'
+								body.match( /"afterRowId":(\d+)/ )?.[ 1 ] ?? '?'
 							} updates~${
 								( body.match( /"data"/g ) || [] ).length
 							}`,
@@ -1674,7 +1674,7 @@ test.describe( `Collaboration fuzz [${ ENGINE }/${ TRANSPORT }]`, () => {
 										( body.match( /"data"/g ) || [] ).length
 									} end=${
 										body.match(
-											/"end_cursor":(\d+)/
+											/"lastRowId":(\d+)/
 										)?.[ 1 ] ?? '?'
 									} aw~${
 										(

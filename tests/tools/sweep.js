@@ -4,7 +4,7 @@
  *   node tests/tools/sweep.js [seedCount] [steps] [clients]
  *
  * Runs `seedCount` seeded schedules (seeds 1..N) at `steps` steps each and
- * fails loudly on any oracle violation. Prints disposition and escalation
+ * fails loudly on any oracle violation. Prints verdict and escalation
  * statistics so escalation-rate drift is visible run over run. Fully
  * deterministic: same arguments → same output.
  */
@@ -21,7 +21,7 @@ const calm = process.argv[ 5 ] === 'calm';
 let failures = 0;
 let intents = 0;
 let logEntries = 0;
-const statuses = { applied: 0, voided: 0, escalated: 0 };
+const statuses = { applied: 0, discarded: 0, held: 0 };
 const reasons = new Map();
 
 for ( let seed = 1; seed <= seedCount; seed++ ) {
@@ -36,10 +36,10 @@ for ( let seed = 1; seed <= seedCount; seed++ ) {
 	} );
 	intents += authored.size;
 	logEntries += server.log.length;
-	for ( const disposition of server.dispositions.values() ) {
-		statuses[ disposition.status ]++;
-		if ( disposition.status !== 'applied' ) {
-			const key = `${ disposition.status }:${ disposition.reason }`;
+	for ( const verdict of server.verdicts.values() ) {
+		statuses[ verdict.status ]++;
+		if ( verdict.status !== 'applied' ) {
+			const key = `${ verdict.status }:${ verdict.reason }`;
 			reasons.set( key, ( reasons.get( key ) ?? 0 ) + 1 );
 		}
 	}
@@ -52,19 +52,19 @@ for ( let seed = 1; seed <= seedCount; seed++ ) {
 	}
 }
 
-const total = statuses.applied + statuses.voided + statuses.escalated;
+const total = statuses.applied + statuses.discarded + statuses.held;
 console.log(
 	`${ seedCount } seeds × ${ steps } steps × ${ clientCount } clients: ` +
 		`${ intents } intents authored, ${ logEntries } accepted`
 );
 console.log(
-	`dispositions: ${ statuses.applied } applied (${ (
+	`verdicts: ${ statuses.applied } applied (${ (
 		( 100 * statuses.applied ) /
 		total
-	).toFixed( 1 ) }%), ${ statuses.escalated } escalated (${ (
-		( 100 * statuses.escalated ) /
+	).toFixed( 1 ) }%), ${ statuses.held } held (${ (
+		( 100 * statuses.held ) /
 		total
-	).toFixed( 1 ) }%), ${ statuses.voided } voided`
+	).toFixed( 1 ) }%), ${ statuses.discarded } discarded`
 );
 for ( const [ reason, count ] of [ ...reasons ].sort(
 	( a, b ) => b[ 1 ] - a[ 1 ]

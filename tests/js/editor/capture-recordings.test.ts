@@ -35,12 +35,13 @@ const TRANSFORM = 'transform_block, set_attr, remove_attr';
 
 /*
  * A text edit is one edit type. What it does shows in its steps, and the
- * expectations below say which it is: text added, text removed, or text
- * replaced.
+ * expectations below say which it is: text added, text removed, text
+ * replaced, or the formats of kept text changed.
  */
 const INSERT = 'edit_text (insert)';
 const DELETE = 'edit_text (delete)';
 const REWRITE = 'edit_text (rewrite)';
+const FORMAT = 'edit_text (format)';
 
 type CapturedIntents = Parameters< typeof summarize >[ 0 ];
 
@@ -64,7 +65,7 @@ function describeEdits( intents: CapturedIntents ): string {
 				throw new Error( 'A text edit has no usable steps.' );
 			}
 
-			const kinds = new Set(
+			const kinds = new Set< string >(
 				changes( ops ).map( ( change ) => {
 					if ( change.start === change.end ) {
 						return 'insert';
@@ -77,6 +78,14 @@ function describeEdits( intents: CapturedIntents ): string {
 					return 'rewrite';
 				} )
 			);
+
+			if (
+				ops.some(
+					( op ) => 'retain' in op && undefined !== op.attributes
+				)
+			) {
+				kinds.add( 'format' );
+			}
 
 			return {
 				...intent,
@@ -95,7 +104,7 @@ const EXPECTED: Record< string, string[] > = {
 	'attribute-change': [ 'set_attr', 'set_attr', 'remove_attr' ],
 	'backspace-at-start': [ 'merge_blocks' ],
 	'backspace-at-start-with-block-after': [ 'merge_blocks' ],
-	'bold-and-link': [ 'format_text', 'format_text' ],
+	'bold-and-link': [ FORMAT, FORMAT ],
 	'caret-move-without-edit': [],
 	// The last batch names a block id the engine has never seen. See the
 	// test for it below.
@@ -185,6 +194,42 @@ describe( 'capture, replaying recorded edit batches', () => {
 			).toEqual( EXPECTED[ name ] );
 		}
 	);
+
+	it( 'bold-and-link: each format change is one edit whose steps only change formats', () => {
+		// In "Hello world", "Hello" becomes bold, then "world" a link.
+		const batches = replay( loadRecording( 'bold-and-link' ) );
+
+		expect( batches.map( ( batch ) => batch.intents ) ).toEqual( [
+			[
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'b1',
+						field: 'content',
+						ops: [ { retain: 5, attributes: { strong: true } } ],
+					},
+				},
+			],
+			[
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'b1',
+						field: 'content',
+						ops: [
+							{ retain: 6 },
+							{
+								retain: 5,
+								attributes: {
+									'a|{"href":"https://example.com"}': true,
+								},
+							},
+						],
+					},
+				},
+			],
+		] );
+	} );
 
 	it.each(
 		listRecordings().filter( ( name ) => 'code-editor-edit' !== name )

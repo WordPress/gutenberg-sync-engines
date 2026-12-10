@@ -68,8 +68,8 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 			'data' => wp_json_encode(
 				array_merge(
 					array(
-						'actorId' => 'ignored',
-						'txnId'   => null,
+						'authorTabId' => 'ignored',
+						'txnId'       => null,
 					),
 					$intent
 				)
@@ -95,17 +95,17 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 		$new_inner = '<img src="https://example.com/a.png" alt="new alt"/>';
 		$field     = WP_Intent_Log_Rich_Text::html_to_field( $new_inner );
 
-		$updates = array(
+		$updates    = array(
 			self::intent_update(
 				array(
 					'intentId' => 'i-alt',
 					'baseSeq'  => 0,
 					'type'     => 'set_attr',
 					'payload'  => array(
-						'syncId'          => $sync_id,
-						'key'             => 'alt',
-						'value'           => 'new alt',
-						'observedVersion' => 0,
+						'syncId'      => $sync_id,
+						'key'         => 'alt',
+						'value'       => 'new alt',
+						'seenVersion' => 0,
 					),
 				)
 			),
@@ -115,13 +115,13 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 					'baseSeq'  => 0,
 					'type'     => 'set_attr',
 					'payload'  => array(
-						'syncId'          => $sync_id,
-						'key'             => '_wrapper',
-						'value'           => array(
+						'syncId'      => $sync_id,
+						'key'         => '_wrapper',
+						'value'       => array(
 							'open'  => '<figure class="wp-block-image size-large">',
 							'close' => '</figure>',
 						),
-						'observedVersion' => 0,
+						'seenVersion' => 0,
 					),
 				)
 			),
@@ -129,37 +129,40 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 				array(
 					'intentId' => 'i-content',
 					'baseSeq'  => 0,
-					'type'     => 'replace_attr_content',
+					'type'     => 'set_text',
 					'payload'  => array(
-						'syncId'          => $sync_id,
-						'field'           => 'content',
-						'newText'         => $field['text'],
-						'observedVersion' => 0,
+						'syncId'      => $sync_id,
+						'field'       => 'content',
+						'newText'     => $field['text'],
+						'seenVersion' => 0,
 					),
 				)
 			),
 		);
-		foreach ( $field['formats'] as $index => $span ) {
-			$updates[] = self::intent_update(
-				array(
-					'intentId' => 'i-fmt-' . $index,
-					'baseSeq'  => 0,
-					'type'     => 'format_text',
-					'payload'  => array(
-						'syncId' => $sync_id,
-						'field'  => 'content',
-						'start'  => $span['start'],
-						'end'    => $span['end'],
-						'format' => $span['format'],
-						'on'     => true,
-					),
-				)
-			);
-		}
+		$format_ops = WP_Intent_Log_Text_Ops::format_change(
+			array(
+				'text'    => $field['text'],
+				'formats' => array(),
+			),
+			$field
+		);
+		$this->assertNotEmpty( $format_ops );
+		$updates[] = self::intent_update(
+			array(
+				'intentId' => 'i-fmt',
+				'baseSeq'  => 0,
+				'type'     => 'edit_text',
+				'payload'  => array(
+					'syncId' => $sync_id,
+					'field'  => 'content',
+					'ops'    => $format_ops,
+				),
+			)
+		);
 
 		$result = $engine->handle_updates( $this->room(), 301, 0, $updates, array() );
-		foreach ( $result['dispositions'] as $disposition ) {
-			$this->assertSame( 'applied', $disposition['status'], 'Intent ' . $disposition['intentId'] . ' must apply.' );
+		foreach ( $result['verdicts'] as $verdict ) {
+			$this->assertSame( 'applied', $verdict['status'], 'Intent ' . $verdict['intentId'] . ' must apply.' );
 		}
 
 		$materialized = (string) $this->engine()->materialize( $this->room() );
@@ -194,20 +197,20 @@ class Tests_Collaboration_WpIntentLogSourcedAttrs extends WP_UnitTestCase {
 						'baseSeq'  => 0,
 						'type'     => 'set_attr',
 						'payload'  => array(
-							'syncId'          => $sync_id,
-							'key'             => '_wrapper',
-							'value'           => array(
+							'syncId'      => $sync_id,
+							'key'         => '_wrapper',
+							'value'       => array(
 								'open'  => '<figure class="wp-block-image alignwide size-large">',
 								'close' => '</figure>',
 							),
-							'observedVersion' => 0,
+							'seenVersion' => 0,
 						),
 					)
 				),
 			),
 			array()
 		);
-		$this->assertSame( 'applied', $result['dispositions'][0]['status'] );
+		$this->assertSame( 'applied', $result['verdicts'][0]['status'] );
 		$this->assertStringContainsString(
 			'<figure class="wp-block-image alignwide size-large">',
 			(string) $this->engine()->materialize( $room )

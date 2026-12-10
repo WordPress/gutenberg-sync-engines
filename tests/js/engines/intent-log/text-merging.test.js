@@ -45,7 +45,7 @@ import {
 	clientReceive,
 	createClient,
 	flushClient,
-	predictedDisposition,
+	predictedVerdict,
 	setShown,
 	takeAnswers,
 	takeToSend,
@@ -72,22 +72,22 @@ const contentOf = ( doc ) => getBlock( doc, 'q1' ).fields.content.text;
 const citationOf = ( doc ) => getBlock( doc, 'q1' ).fields.citation.text;
 const headDoc = ( server ) => serverDocAt( server, server.log.length );
 
-// A text edit of the block, made by `actorId`.
-const edit = ( actorId, ops, { field = 'content', ...envelope } = {} ) =>
+// A text edit of the block, made by `authorTabId`.
+const edit = ( authorTabId, ops, { field = 'content', ...envelope } = {} ) =>
 	createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: 'q1', field, ops },
-		{ actorId, baseSeq: 0, ...envelope }
+		{ authorTabId, baseSeq: 0, ...envelope }
 	);
 
 // A tab, and a way to type in it.
-function makeTab( actorId, text = START ) {
-	const client = createClient( actorId, docWith( text ) );
+function makeTab( authorTabId, text = START ) {
+	const client = createClient( authorTabId, docWith( text ) );
 	// An edit at the tab's position, not queued yet.
 	const make = ( ops, options = {} ) =>
-		edit( actorId, ops, {
+		edit( authorTabId, ops, {
 			baseSeq: client.cursor,
-			intentId: `${ actorId }#${ client.nextIntent++ }`,
+			intentId: `${ authorTabId }#${ client.nextIntent++ }`,
 			...options,
 		} );
 	// An edit typed in the editor, on the document the person sees.
@@ -145,7 +145,7 @@ function runInTabs( aliceOps, bobOps, sendsFirst ) {
 		flushClient( server, bob.client );
 		// Bob's row arrives before the answer: the tab forecasts it.
 		catchUp( server, alice.client );
-		const predicted = predictedDisposition( alice.client, 'alice#0' );
+		const predicted = predictedVerdict( alice.client, 'alice#0' );
 		[ outcome ] = serverIngestBatch( server, batch );
 		assert.deepEqual( predicted, outcome, 'the forecast was wrong' );
 		takeAnswers( server, alice.client );
@@ -156,7 +156,7 @@ function runInTabs( aliceOps, bobOps, sendsFirst ) {
 			// Nothing was left of the edit, so the tab never sent it.
 			const [ dropped ] = alice.client.dropped;
 			assert.equal( dropped.intent.intentId, 'alice#0' );
-			outcome = { status: 'voided', reason: dropped.reason };
+			outcome = { status: 'discarded', reason: dropped.reason };
 		} else {
 			assert.deepEqual( report[ 0 ].predicted, report[ 0 ].actual );
 			outcome = report[ 0 ].actual;
@@ -191,9 +191,9 @@ function runInTabs( aliceOps, bobOps, sendsFirst ) {
 function assertRow( { alice, bob, text, review = null, gone = null } ) {
 	let expected = { status: 'applied' };
 	if ( review ) {
-		expected = { status: 'escalated', reason: review };
+		expected = { status: 'held', reason: review };
 	} else if ( gone ) {
-		expected = { status: 'voided', reason: gone };
+		expected = { status: 'discarded', reason: gone };
 	}
 	const runs = {
 		'server alone': runOnServer( alice, bob ),
@@ -214,9 +214,9 @@ function assertRow( { alice, bob, text, review = null, gone = null } ) {
 		assert.equal( run.proposals.length, 1, name );
 		const [ proposal ] = run.proposals;
 		assert.equal( proposal.intent.intentId, 'alice#0', name );
-		assert.equal( proposal.actorId, 'alice', name );
+		assert.equal( proposal.authorTabId, 'alice', name );
 		assert.equal( proposal.reason, review, name );
-		assert.equal( proposal.atSeq, 0, name );
+		assert.equal( proposal.clashSeq, 0, name );
 		assert.deepEqual( proposal.intent.payload.ops, alice, name );
 	}
 }
@@ -405,7 +405,7 @@ describe( 'typing at the end while a word is added in the middle', () => {
 	test( 'all six letters in one request, with the old position', () => {
 		const server = withBobsWord();
 		// Each letter counts on the ones before it, and none on Bob's word.
-		const dispositions = serverIngestBatch(
+		const verdicts = serverIngestBatch(
 			server,
 			LETTERS.map( ( letter, index ) =>
 				edit( 'alice', textOps( 13 + index, 0, letter ), {
@@ -413,8 +413,8 @@ describe( 'typing at the end while a word is added in the middle', () => {
 				} )
 			)
 		);
-		for ( const disposition of dispositions ) {
-			assert.deepEqual( disposition, { status: 'applied' } );
+		for ( const verdict of verdicts ) {
+			assert.deepEqual( verdict, { status: 'applied' } );
 		}
 		assert.equal( contentOf( headDoc( server ) ), FINAL );
 		assert.equal( server.proposals.length, 0 );
@@ -435,8 +435,8 @@ describe( 'typing at the end while a word is added in the middle', () => {
 			assert.equal( group.length, 1 );
 			assert.deepEqual( takeToSend( alice.client, 1 ), [] );
 			sent.push( group[ 0 ] );
-			const [ disposition ] = serverIngestBatch( server, group );
-			assert.deepEqual( disposition, { status: 'applied' } );
+			const [ verdict ] = serverIngestBatch( server, group );
+			assert.deepEqual( verdict, { status: 'applied' } );
 			// The answer comes back, and with the first one Bob's row.
 			takeAnswers( server, alice.client );
 			assert.equal( alice.client.sent, null );
@@ -468,7 +468,7 @@ describe( 'typing at the end while a word is added in the middle', () => {
 		assert.deepEqual(
 			alice.client.outbox.map( ( intent ) => [
 				intent.payload.ops,
-				intent.setAside ?? null,
+				intent.heldByTab ?? null,
 			] ),
 			LETTERS.map( ( letter, index ) => [
 				textOps( 19 + index, 0, letter ),
@@ -482,9 +482,9 @@ describe( 'typing at the end while a word is added in the middle', () => {
 			group.map( ( intent ) => intent.baseSeq ),
 			LETTERS.map( () => 1 )
 		);
-		const dispositions = serverIngestBatch( server, group );
-		for ( const disposition of dispositions ) {
-			assert.deepEqual( disposition, { status: 'applied' } );
+		const verdicts = serverIngestBatch( server, group );
+		for ( const verdict of verdicts ) {
+			assert.deepEqual( verdict, { status: 'applied' } );
 		}
 		takeAnswers( server, alice.client );
 		assert.equal( contentOf( headDoc( server ) ), FINAL );
@@ -528,16 +528,16 @@ describe( 'the set-aside mark a tab makes', () => {
 		const { server, alice } = clashed();
 		clientReceive( alice.client, server.log.slice( 0 ), 0 );
 		const [ inside ] = alice.client.outbox;
-		assert.deepEqual( inside.setAside, {
+		assert.deepEqual( inside.heldByTab, {
 			reason: 'position-in-deleted-range',
-			atSeq: 1,
+			clashSeq: 1,
 		} );
 		// It is kept as it looked when it met the row: moved past Bob's
 		// "Look: ", at the position of the row it clashed with.
 		assert.deepEqual( inside.payload.ops, textOps( 12, 0, 'X' ) );
 		assert.equal( inside.baseSeq, 1 );
-		assert.deepEqual( predictedDisposition( alice.client, 'alice#0' ), {
-			status: 'escalated',
+		assert.deepEqual( predictedVerdict( alice.client, 'alice#0' ), {
+			status: 'held',
 			reason: 'position-in-deleted-range',
 		} );
 		// The person no longer sees the letter.
@@ -548,14 +548,14 @@ describe( 'the set-aside mark a tab makes', () => {
 		const { server, alice } = clashed();
 		clientReceive( alice.client, server.log.slice( 0 ), 0 );
 		const onTop = alice.client.outbox[ 1 ];
-		assert.deepEqual( onTop.setAside, {
-			reason: 'dependent-on-escalated',
-			atSeq: 1,
+		assert.deepEqual( onTop.heldByTab, {
+			reason: 'dependent-on-held',
+			clashSeq: 1,
 		} );
 		assert.deepEqual( onTop.payload.ops, textOps( 13, 0, 'Y' ) );
-		assert.deepEqual( predictedDisposition( alice.client, 'alice#1' ), {
-			status: 'escalated',
-			reason: 'dependent-on-escalated',
+		assert.deepEqual( predictedVerdict( alice.client, 'alice#1' ), {
+			status: 'held',
+			reason: 'dependent-on-held',
 		} );
 	} );
 
@@ -563,13 +563,13 @@ describe( 'the set-aside mark a tab makes', () => {
 		const { server, alice } = clashed();
 		clientReceive( alice.client, server.log.slice( 0 ), 0 );
 		const other = alice.client.outbox[ 2 ];
-		assert.equal( other.setAside, undefined );
+		assert.equal( other.heldByTab, undefined );
 		assert.deepEqual( other.payload, {
 			syncId: 'q1',
 			field: 'citation',
 			ops: textOps( 4, 0, '!' ),
 		} );
-		assert.deepEqual( predictedDisposition( alice.client, 'alice#2' ), {
+		assert.deepEqual( predictedVerdict( alice.client, 'alice#2' ), {
 			status: 'applied',
 		} );
 		assert.equal( citationOf( alice.client.doc ), 'Anon!' );
@@ -586,49 +586,45 @@ describe( 'the set-aside mark a tab makes', () => {
 			group.map( ( intent ) => [
 				intent.intentId,
 				intent.baseSeq,
-				intent.setAside ?? null,
+				intent.heldByTab ?? null,
 			] ),
 			[
 				[
 					'alice#0',
 					1,
-					{ reason: 'position-in-deleted-range', atSeq: 1 },
+					{ reason: 'position-in-deleted-range', clashSeq: 1 },
 				],
-				[
-					'alice#1',
-					1,
-					{ reason: 'dependent-on-escalated', atSeq: 1 },
-				],
+				[ 'alice#1', 1, { reason: 'dependent-on-held', clashSeq: 1 } ],
 				[ 'alice#2', 2, null ],
 			]
 		);
-		const dispositions = serverIngestBatch( server, group );
-		assert.deepEqual( dispositions, [
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
-			{ status: 'escalated', reason: 'dependent-on-escalated' },
+		const verdicts = serverIngestBatch( server, group );
+		assert.deepEqual( verdicts, [
+			{ status: 'held', reason: 'position-in-deleted-range' },
+			{ status: 'held', reason: 'dependent-on-held' },
 			{ status: 'applied' },
 		] );
 		assert.deepEqual(
 			server.proposals.map( ( proposal ) => ( {
 				intentId: proposal.intent.intentId,
-				actorId: proposal.actorId,
+				authorTabId: proposal.authorTabId,
 				reason: proposal.reason,
-				atSeq: proposal.atSeq,
+				clashSeq: proposal.clashSeq,
 				ops: proposal.intent.payload.ops,
 			} ) ),
 			[
 				{
 					intentId: 'alice#0',
-					actorId: 'alice',
+					authorTabId: 'alice',
 					reason: 'position-in-deleted-range',
-					atSeq: 1,
+					clashSeq: 1,
 					ops: textOps( 12, 0, 'X' ),
 				},
 				{
 					intentId: 'alice#1',
-					actorId: 'alice',
-					reason: 'dependent-on-escalated',
-					atSeq: 1,
+					authorTabId: 'alice',
+					reason: 'dependent-on-held',
+					clashSeq: 1,
 					ops: textOps( 13, 0, 'Y' ),
 				},
 			]
@@ -665,7 +661,7 @@ describe( 'the set-aside mark a tab makes', () => {
 		const report = flushClient( server, alice.client );
 		assert.deepEqual(
 			report.map( ( row ) => row.actual.status ),
-			[ 'escalated', 'escalated', 'applied', 'applied' ]
+			[ 'held', 'held', 'applied', 'applied' ]
 		);
 		assert.equal(
 			contentOf( headDoc( server ) ),
@@ -774,13 +770,13 @@ describe( 'an edit made in an editor that is behind', () => {
 				field: 'citation',
 			} ),
 		] );
-		assert.deepEqual( inside.setAside, {
+		assert.deepEqual( inside.heldByTab, {
 			reason: 'position-in-deleted-range',
-			atSeq: 1,
+			clashSeq: 1,
 		} );
 		assert.deepEqual( inside.payload.ops, textOps( 6, 0, 'X' ) );
 		assert.equal( inside.baseSeq, 0 );
-		assert.equal( other.setAside, undefined );
+		assert.equal( other.heldByTab, undefined );
 		assert.equal( contentOf( alice.client.doc ), 'Look: The brown fox' );
 		assert.equal( citationOf( alice.client.doc ), 'Anon!' );
 
@@ -791,12 +787,12 @@ describe( 'an edit made in an editor that is behind', () => {
 		assert.deepEqual(
 			report.map( ( row ) => row.actual ),
 			[
-				{ status: 'escalated', reason: 'position-in-deleted-range' },
+				{ status: 'held', reason: 'position-in-deleted-range' },
 				{ status: 'applied' },
 			]
 		);
 		assert.equal( server.proposals.length, 1 );
-		assert.equal( server.proposals[ 0 ].atSeq, 1 );
+		assert.equal( server.proposals[ 0 ].clashSeq, 1 );
 		assert.equal( contentOf( headDoc( server ) ), 'Look: The brown fox' );
 		assert.equal( citationOf( headDoc( server ) ), 'Anon!' );
 	} );
@@ -829,14 +825,14 @@ describe( 'typing after a set-aside edit, with a split of the block in between',
 			createIntent(
 				IntentTypes.SPLIT_BLOCK,
 				{ syncId: 'q1', offset: 5, newSyncId: 'tail' },
-				{ actorId: 'bob', baseSeq: 0, intentId: 'bob#0' }
+				{ authorTabId: 'bob', baseSeq: 0, intentId: 'bob#0' }
 			),
 		] );
 		serverIngestBatch( server, [
 			createIntent(
 				IntentTypes.EDIT_TEXT,
 				{ syncId: 'tail', ops: textOps( 0, 6, '' ) },
-				{ actorId: 'bob', baseSeq: 1, intentId: 'bob#1' }
+				{ authorTabId: 'bob', baseSeq: 1, intentId: 'bob#1' }
 			),
 		] );
 		assert.equal( tailOf( headDoc( server ) ), ' again' );
@@ -857,7 +853,7 @@ describe( 'typing after a set-aside edit, with a split of the block in between',
 		alice.type( textOps( 16, 0, 'Y' ) );
 		assert.equal( contentOf( alice.client.doc ), 'Hello woXXXrld aYgain' );
 		assert.deepEqual( serverIngestBatch( server, sent ), [
-			{ status: 'escalated', reason: 'position-in-deleted-range' },
+			{ status: 'held', reason: 'position-in-deleted-range' },
 		] );
 		if ( oneAtATime ) {
 			clientReceive( alice.client, [ server.log[ 0 ] ], 0 );
@@ -873,15 +869,15 @@ describe( 'typing after a set-aside edit, with a split of the block in between',
 		const typedAfter = alice.client.outbox.find(
 			( intent ) => intent.intentId === 'alice#1'
 		);
-		assert.deepEqual( typedAfter.setAside, {
-			reason: 'dependent-on-escalated',
-			atSeq: 1,
+		assert.deepEqual( typedAfter.heldByTab, {
+			reason: 'dependent-on-held',
+			clashSeq: 1,
 		} );
 		takeAnswers( server, alice.client );
 		flushClient( server, alice.client );
-		assert.deepEqual( server.dispositions.get( 'alice#1' ), {
-			status: 'escalated',
-			reason: 'dependent-on-escalated',
+		assert.deepEqual( server.verdicts.get( 'alice#1' ), {
+			status: 'held',
+			reason: 'dependent-on-held',
 		} );
 		assert.equal( tailOf( headDoc( server ) ), ' again' );
 		assert.equal( tailOf( alice.client.doc ), ' again' );
@@ -902,9 +898,9 @@ describe( 'typing after a set-aside edit, with a split of the block in between',
 		// it aside itself.
 		alice.type( textOps( 8, 0, 'XXX' ) );
 		catchUp( server, alice.client );
-		assert.deepEqual( alice.client.outbox[ 0 ].setAside, {
+		assert.deepEqual( alice.client.outbox[ 0 ].heldByTab, {
 			reason: 'position-in-deleted-range',
-			atSeq: 1,
+			clashSeq: 1,
 		} );
 		// The editor still shows "Hello woXXXrld again".
 		assert.equal( alice.client.shownSeq, 0 );

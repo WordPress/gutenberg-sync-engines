@@ -161,7 +161,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 			array(
 				'room'            => 'postType/post:1',
 				'client_id'       => 7,
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'updates'         => array(),
 				'engine'          => 'intent-log',
 				'engine_protocol' => 1,
@@ -179,10 +179,10 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 	public function test_room_request_validation_leaves_absent_engine_stamps_absent() {
 		$validated = $this->validate(
 			array(
-				'room'      => 'postType/post:1',
-				'client_id' => 7,
-				'after'     => 0,
-				'updates'   => array(),
+				'room'       => 'postType/post:1',
+				'client_id'  => 7,
+				'afterRowId' => 0,
+				'updates'    => array(),
 			)
 		);
 
@@ -196,11 +196,11 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 	public function test_room_request_validation_rejects_malformed_engine_stamps() {
 		$bad_engine = $this->validate(
 			array(
-				'room'      => 'postType/post:1',
-				'client_id' => 7,
-				'after'     => 0,
-				'updates'   => array(),
-				'engine'    => array( 'not-a-string' ),
+				'room'       => 'postType/post:1',
+				'client_id'  => 7,
+				'afterRowId' => 0,
+				'updates'    => array(),
+				'engine'     => array( 'not-a-string' ),
 			)
 		);
 		$this->assertWPError( $bad_engine );
@@ -209,7 +209,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 			array(
 				'room'            => 'postType/post:1',
 				'client_id'       => 7,
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'updates'         => array(),
 				'engine'          => 'intent-log',
 				'engine_protocol' => 'one',
@@ -232,7 +232,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 			array(
 				'room'            => $room,
 				'client_id'       => 7,
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'awareness'       => null,
 				'updates'         => array(),
 				'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,
@@ -246,7 +246,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 			array(
 				'room'            => $room,
 				'client_id'       => 8,
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'updates'         => array(),
 				'engine'          => Test_Opaque_Relay_Engine::SLUG,
 				'engine_protocol' => 1,
@@ -279,7 +279,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 				array(
 					'room'            => $room,
 					'client_id'       => 7,
-					'after'           => 0,
+					'afterRowId'      => 0,
 					'updates'         => array(),
 					'engine'          => WP_Intent_Log_Engine::SLUG,
 					'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,
@@ -322,7 +322,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 				array(
 					'room'            => $room,
 					'client_id'       => 7,
-					'after'           => 0,
+					'afterRowId'      => 0,
 					'updates'         => array(),
 					'engine'          => Test_Opaque_Relay_Engine::SLUG,
 					'engine_protocol' => 1,
@@ -362,7 +362,7 @@ class Test_WP_WebSocket_Sync_Transport extends WP_UnitTestCase {
 				array(
 					'room'            => $room,
 					'client_id'       => 7,
-					'after'           => 0,
+					'afterRowId'      => 0,
 					'updates'         => array(),
 					'engine'          => WP_Intent_Log_Engine::SLUG,
 					'engine_protocol' => WP_Intent_Log_Engine::PROTOCOL_VERSION,

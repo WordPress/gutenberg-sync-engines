@@ -223,7 +223,7 @@ class Tests_Collaboration_WpWebSocketMetrics extends WP_UnitTestCase {
 						array(
 							'room'            => $room,
 							'client_id'       => 11,
-							'after'           => 0,
+							'afterRowId'      => 0,
 							'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 							'awareness'       => array( 'user' => 'test' ),
 							'updates'         => array(),
@@ -469,7 +469,7 @@ class Tests_Collaboration_WpWebSocketMetrics extends WP_UnitTestCase {
 		$request = array(
 			'room'            => $room,
 			'client_id'       => 11,
-			'after'           => 0,
+			'afterRowId'      => 0,
 			'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 			'awareness'       => array( 'user' => 'test' ),
 			'updates'         => array(),
@@ -537,7 +537,7 @@ class Tests_Collaboration_WpWebSocketMetrics extends WP_UnitTestCase {
 			array(
 				'room'            => $room,
 				'client_id'       => 33,
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
 				'updates'         => array(
 					array(

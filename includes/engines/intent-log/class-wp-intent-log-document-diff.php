@@ -112,10 +112,10 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 					$intents[] = array(
 						'type'    => 'set_attr',
 						'payload' => array(
-							'syncId'          => $id,
-							'key'             => (string) $key,
-							'value'           => $value,
-							'observedVersion' => (int) ( $versions[ $key ] ?? 0 ),
+							'syncId'      => $id,
+							'key'         => (string) $key,
+							'value'       => $value,
+							'seenVersion' => (int) ( $versions[ $key ] ?? 0 ),
 						),
 					);
 				}
@@ -126,9 +126,9 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 					$intents[] = array(
 						'type'    => 'remove_attr',
 						'payload' => array(
-							'syncId'          => $id,
-							'key'             => (string) $key,
-							'observedVersion' => (int) ( $versions[ $key ] ?? 0 ),
+							'syncId'      => $id,
+							'key'         => (string) $key,
+							'seenVersion' => (int) ( $versions[ $key ] ?? 0 ),
 						),
 					);
 				}
@@ -316,18 +316,21 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 		/**
 		 * The edits for one rich-text field of one block.
 		 *
-		 * @param string $id               The block's syncId.
-		 * @param string $name             The field's name.
-		 * @param array  $base_field       The field before.
-		 * @param array  $new_field        The field after.
-		 * @param int    $observed_version The field's version in the base
-		 *                                 document, for the fallback.
+		 * @param string $id           The block's syncId.
+		 * @param string $name         The field's name.
+		 * @param array  $base_field   The field before.
+		 * @param array  $new_field    The field after.
+		 * @param int    $seen_version The field's version in the base
+		 *                             document, for the fallback.
 		 * @return array<int, array{type: string, payload: array}> Edits.
 		 */
-		private static function field_intents( string $id, string $name, array $base_field, array $new_field, int $observed_version ): array {
+		private static function field_intents( string $id, string $name, array $base_field, array $new_field, int $seen_version ): array {
 			$intents = array();
 			$after   = $base_field;
-			$want    = self::spans( $new_field );
+			$wanted  = array(
+				'text'    => $new_field['text'],
+				'formats' => self::spans( $new_field ),
+			);
 
 			if ( $base_field['text'] !== $new_field['text'] ) {
 				$ops     = self::text_ops( $base_field['text'], $new_field['text'] );
@@ -338,57 +341,54 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 
 				if ( ! $applied ) {
 					// The steps could not be worked out. Replace the whole
-					// text and set every format again.
+					// text, which leaves it without formats, and set every
+					// format again.
 					$intents[] = array(
-						'type'    => 'replace_attr_content',
+						'type'    => 'set_text',
 						'payload' => array(
-							'syncId'          => $id,
-							'field'           => $name,
-							'newText'         => $new_field['text'],
-							'observedVersion' => $observed_version,
+							'syncId'      => $id,
+							'field'       => $name,
+							'newText'     => $new_field['text'],
+							'seenVersion' => $seen_version,
 						),
 					);
-					foreach ( $want as $span ) {
-						$intents[] = self::format_intent( $id, $name, $span, true );
-					}
-					return $intents;
+					$after     = array(
+						'text'    => $new_field['text'],
+						'formats' => array(),
+					);
+				} else {
+					$intents[] = array(
+						'type'    => 'edit_text',
+						'payload' => array(
+							'syncId' => $id,
+							'field'  => $name,
+							'ops'    => $ops,
+						),
+					);
 				}
+			}
 
+			/*
+			 * Formats. `$after` holds the format ranges as the edit above
+			 * leaves them. One more text edit turns off the formats the
+			 * writer no longer has and turns on the ones still missing.
+			 */
+			$format_ops = WP_Intent_Log_Text_Ops::format_change(
+				array(
+					'text'    => $after['text'],
+					'formats' => self::spans( $after ),
+				),
+				$wanted
+			);
+			if ( array() !== $format_ops ) {
 				$intents[] = array(
 					'type'    => 'edit_text',
 					'payload' => array(
 						'syncId' => $id,
 						'field'  => $name,
-						'ops'    => $ops,
+						'ops'    => $format_ops,
 					),
 				);
-			}
-
-			/*
-			 * Formats. `$after` holds the format ranges as the text edit
-			 * leaves them. Ranges the writer no longer has are turned off,
-			 * then the ranges still missing are turned on.
-			 */
-			$have      = self::spans( $after );
-			$want_keys = array();
-			foreach ( $want as $span ) {
-				$want_keys[ self::span_key( $span ) ] = true;
-			}
-			foreach ( $have as $span ) {
-				if ( isset( $want_keys[ self::span_key( $span ) ] ) ) {
-					continue;
-				}
-				$intents[] = self::format_intent( $id, $name, $span, false );
-				$have      = self::without_format( $have, $span );
-			}
-			$have_keys = array();
-			foreach ( $have as $span ) {
-				$have_keys[ self::span_key( $span ) ] = true;
-			}
-			foreach ( $want as $span ) {
-				if ( ! isset( $have_keys[ self::span_key( $span ) ] ) ) {
-					$intents[] = self::format_intent( $id, $name, $span, true );
-				}
 			}
 
 			return $intents;
@@ -428,64 +428,6 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 				);
 			}
 			return $spans;
-		}
-
-		/**
-		 * A string that is equal for two equal format ranges.
-		 *
-		 * @param array $span A format range.
-		 * @return string The key.
-		 */
-		private static function span_key( array $span ): string {
-			return $span['start'] . ':' . $span['end'] . ':' . $span['format'];
-		}
-
-		/**
-		 * The ranges left after one format is turned off over a range, as
-		 * the document does it for `format_text`.
-		 *
-		 * @param array $spans The ranges.
-		 * @param array $off   The range turned off.
-		 * @return array The ranges left.
-		 */
-		private static function without_format( array $spans, array $off ): array {
-			$left = array();
-			foreach ( $spans as $span ) {
-				if ( $span['format'] !== $off['format'] || $span['end'] <= $off['start'] || $span['start'] >= $off['end'] ) {
-					$left[] = $span;
-					continue;
-				}
-				if ( $span['start'] < $off['start'] ) {
-					$left[] = array_merge( $span, array( 'end' => $off['start'] ) );
-				}
-				if ( $span['end'] > $off['end'] ) {
-					$left[] = array_merge( $span, array( 'start' => $off['end'] ) );
-				}
-			}
-			return $left;
-		}
-
-		/**
-		 * A `format_text` edit for one range.
-		 *
-		 * @param string $id   The block's syncId.
-		 * @param string $name The field's name.
-		 * @param array  $span The range.
-		 * @param bool   $on   Whether the format is turned on.
-		 * @return array{type: string, payload: array} The edit.
-		 */
-		private static function format_intent( string $id, string $name, array $span, bool $on ): array {
-			return array(
-				'type'    => 'format_text',
-				'payload' => array(
-					'syncId' => $id,
-					'field'  => $name,
-					'start'  => $span['start'],
-					'end'    => $span['end'],
-					'format' => $span['format'],
-					'on'     => $on,
-				),
-			);
 		}
 
 		/**

@@ -1,5 +1,5 @@
 /** Exact-result contract for text that moves between blocks. */
-import { textOps, verifyEffect } from './simulator.js';
+import { formatOps, textOps, verifyEffect } from './simulator.js';
 import {
 	createDocument,
 	getBlock,
@@ -15,9 +15,9 @@ let nextId;
 beforeEach( () => {
 	nextId = 0;
 } );
-const intent = ( type, payload, actorId = 'alice', baseSeq = 0 ) =>
+const intent = ( type, payload, authorTabId = 'alice', baseSeq = 0 ) =>
 	createIntent( type, payload, {
-		actorId,
+		authorTabId,
 		baseSeq,
 		intentId: `edit-${ nextId++ }`,
 	} );
@@ -36,8 +36,8 @@ const split = ( id = 'p', offset = 5, tail = 'q', base = 0 ) =>
 	);
 const format = ( on = true ) =>
 	intent(
-		'format_text',
-		{ syncId: 'p', start: 3, end: 8, format: 'bold', on },
+		'edit_text',
+		{ syncId: 'p', ops: formatOps( 3, 8, 'bold', on ) },
 		'bob'
 	);
 const text = ( server ) =>
@@ -139,7 +139,7 @@ test( 'a conflict in the second slice holds back the whole deletion', () => {
 		'bob'
 	);
 	expect( serverIngestBatch( server, [ edit ] )[ 0 ] ).toEqual( {
-		status: 'escalated',
+		status: 'held',
 		reason: 'concurrent-insert-in-range',
 	} );
 	expect( text( server ) ).toEqual( [ 'Hello', ' PEERworld' ] );
@@ -218,7 +218,7 @@ test( 'same-point splits keep an empty paragraph and do not duplicate formatting
 	] );
 } );
 
-test.each( [ 'remove_block', 'replace_attr_content' ] )(
+test.each( [ 'remove_block', 'set_text' ] )(
 	'%s in a tail preserves the entire edit for review',
 	( type ) => {
 		const server = createServer( initial() );
@@ -228,8 +228,8 @@ test.each( [ 'remove_block', 'replace_attr_content' ] )(
 				type,
 				{
 					syncId: 'q',
-					...( type === 'replace_attr_content'
-						? { newText: 'unrelated', observedVersion: 0 }
+					...( type === 'set_text'
+						? { newText: 'unrelated', seenVersion: 0 }
 						: {} ),
 				},
 				'carol',
@@ -238,7 +238,7 @@ test.each( [ 'remove_block', 'replace_attr_content' ] )(
 		] );
 		const edit = format();
 		expect( serverIngestBatch( server, [ edit ] )[ 0 ].status ).toBe(
-			'escalated'
+			'held'
 		);
 		expect(
 			getBlock( head( server ), 'p' ).fields.content.formats
@@ -258,7 +258,7 @@ test( 'replacement across a split still needs review', () => {
 				'bob'
 			),
 		] )[ 0 ]
-	).toEqual( { status: 'escalated', reason: 'range-crosses-split' } );
+	).toEqual( { status: 'held', reason: 'range-crosses-split' } );
 	expect( text( server ) ).toEqual( [ 'Hello', ' world' ] );
 } );
 
@@ -290,7 +290,7 @@ test( 'one accepted row holds a deletion across a split as two parts', () => {
 	expect( accepted.intentId ).toBe( edit.intentId );
 	// The payload stays as the author made it.
 	expect( accepted.payload ).toEqual( edit.payload );
-	expect( accepted.textSlices ).toEqual( [
+	expect( accepted.payloadParts ).toEqual( [
 		{ syncId: 'p', field: 'content', ops: textOps( 3, 2, '' ) },
 		{ syncId: 'q', field: 'content', ops: textOps( 0, 3, '' ) },
 	] );
@@ -341,7 +341,9 @@ test( 'checkpoint replay keeps slices without changing the document format', () 
 	const restored = createServer( checkpoint, 1 );
 	restored.log = JSON.parse( JSON.stringify( server.log.slice( 1 ) ) );
 	expect( head( restored ) ).toEqual( head( server ) );
-	expect( JSON.stringify( head( restored ) ) ).not.toContain( 'textSlices' );
+	expect( JSON.stringify( head( restored ) ) ).not.toContain(
+		'payloadParts'
+	);
 } );
 
 test( 'nested named fields keep Unicode positions and leave other fields alone', () => {
@@ -365,8 +367,8 @@ test( 'nested named fields keep Unicode positions and leave other fields alone',
 	serverIngestBatch( server, [ split( 'p', 3 ) ] );
 	serverIngestBatch( server, [
 		intent(
-			'format_text',
-			{ syncId: 'p', start: 1, end: 5, format: 'bold', on: true },
+			'edit_text',
+			{ syncId: 'p', ops: formatOps( 1, 5, 'bold', true ) },
 			'bob'
 		),
 	] );
@@ -383,30 +385,21 @@ test( 'nested named fields keep Unicode positions and leave other fields alone',
 	} );
 } );
 
-test.each( [ 'format_text', 'edit_text' ] )(
-	'the oracle detects a broken second %s slice',
-	( type ) => {
-		const server = createServer( initial() );
-		serverIngestBatch( server, [ split() ] );
-		const before = head( server );
-		const edit = intent(
-			type,
-			{
-				syncId: 'p',
-				...( type === 'format_text'
-					? { start: 3, end: 8, format: 'bold', on: true }
-					: { ops: textOps( 3, 5, '' ) } ),
-			},
-			'bob'
-		);
-		serverIngestBatch( server, [ edit ] );
-		const accepted = server.log.at( -1 );
-		expect( verifyEffect( before, head( server ), accepted ) ).toBeNull();
-		const broken = JSON.parse( JSON.stringify( head( server ) ) );
-		getBlock( broken, 'q' ).fields.content = getBlock(
-			before,
-			'q'
-		).fields.content;
-		expect( verifyEffect( before, broken, accepted ) ).not.toBeNull();
-	}
-);
+test.each( [
+	[ 'format', formatOps( 3, 8, 'bold', true ) ],
+	[ 'delete', textOps( 3, 5, '' ) ],
+] )( 'the oracle detects a broken second slice of a %s', ( kind, ops ) => {
+	const server = createServer( initial() );
+	serverIngestBatch( server, [ split() ] );
+	const before = head( server );
+	const edit = intent( 'edit_text', { syncId: 'p', ops }, 'bob' );
+	serverIngestBatch( server, [ edit ] );
+	const accepted = server.log.at( -1 );
+	expect( verifyEffect( before, head( server ), accepted ) ).toBeNull();
+	const broken = JSON.parse( JSON.stringify( head( server ) ) );
+	getBlock( broken, 'q' ).fields.content = getBlock(
+		before,
+		'q'
+	).fields.content;
+	expect( verifyEffect( before, broken, accepted ) ).not.toBeNull();
+} );

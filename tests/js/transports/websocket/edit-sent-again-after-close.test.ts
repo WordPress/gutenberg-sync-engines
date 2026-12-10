@@ -137,7 +137,7 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 			async ( payload: SyncPayload ): Promise< SyncResponse > => ( {
 				rooms: payload.rooms.map( ( room ) => ( {
 					room: room.room,
-					end_cursor: room.after,
+					lastRowId: room.afterRowId,
 					awareness: {},
 					updates: [],
 				} ) ),
@@ -188,7 +188,7 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 							type: INTENT_LOG_UPDATE_TYPES.SNAPSHOT,
 						},
 					],
-					end_cursor: 1,
+					lastRowId: 1,
 				},
 			],
 		} );

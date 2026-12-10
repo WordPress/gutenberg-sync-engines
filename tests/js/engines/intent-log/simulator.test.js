@@ -48,9 +48,9 @@ test( 'legacy post: independent genesis minting agrees; concurrent inserts at po
 				afterSiblingId: anchor,
 			},
 			{
-				actorId: client.actorId,
+				authorTabId: client.authorTabId,
 				baseSeq: client.cursor,
-				intentId: `${ client.actorId }-insert`,
+				intentId: `${ client.authorTabId }-insert`,
 			}
 		);
 		client.outbox.push( intent );
@@ -80,11 +80,14 @@ test( 'long-offline divergence on disjoint blocks merges with zero escalations',
 	const edit = ( client, syncId, index ) => {
 		const intent = createIntent(
 			IntentTypes.EDIT_TEXT,
-			{ syncId, ops: textOps( 0, 0, `${ client.actorId }${ index } ` ) },
 			{
-				actorId: client.actorId,
+				syncId,
+				ops: textOps( 0, 0, `${ client.authorTabId }${ index } ` ),
+			},
+			{
+				authorTabId: client.authorTabId,
 				baseSeq: client.cursor,
-				intentId: `${ client.actorId }#${ index }`,
+				intentId: `${ client.authorTabId }#${ index }`,
 			}
 		);
 		client.outbox.push( intent );
@@ -100,13 +103,11 @@ test( 'long-offline divergence on disjoint blocks merges with zero escalations',
 	syncClient( server, offline );
 	syncClient( server, online );
 
-	const statuses = [ ...server.dispositions.values() ].map(
-		( d ) => d.status
-	);
+	const statuses = [ ...server.verdicts.values() ].map( ( d ) => d.status );
 	assert.equal(
-		statuses.filter( ( s ) => s === 'escalated' ).length,
+		statuses.filter( ( s ) => s === 'held' ).length,
 		0,
-		'disjoint-block edits must never escalate'
+		'disjoint-block edits must never hold'
 	);
 	assert.equal( statuses.filter( ( s ) => s === 'applied' ).length, 60 );
 	const finalDoc = serverDocAt( server, server.log.length );
@@ -119,7 +120,7 @@ test( 'long-offline divergence on disjoint blocks merges with zero escalations',
 	);
 } );
 
-test( 'deep divergence on the same block escalates conflicts without losing work', () => {
+test( 'deep divergence on the same block holds conflicts without losing work', () => {
 	const server = createServer( makeGenesisDoc( REVISION ) );
 	const alice = makeClient( 'alice', makeGenesisDoc( REVISION ) );
 	const bob = makeClient( 'bob', makeGenesisDoc( REVISION ) );
@@ -128,12 +129,12 @@ test( 'deep divergence on the same block escalates conflicts without losing work
 
 	// Alice replaces a range and syncs; Bob, offline, deletes an
 	// overlapping range in the same block, then keeps editing: once in the
-	// conflicted block (its coordinates depend on the escalated delete),
+	// conflicted block (its coordinates depend on the held delete),
 	// once in an untouched block.
 	const aliceIntent = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: target, ops: textOps( 4, 4, 'snow' ) },
-		{ actorId: 'alice', baseSeq: 0, intentId: 'alice#0' }
+		{ authorTabId: 'alice', baseSeq: 0, intentId: 'alice#0' }
 	);
 	alice.outbox.push( aliceIntent );
 	syncClient( server, alice );
@@ -141,37 +142,37 @@ test( 'deep divergence on the same block escalates conflicts without losing work
 	const conflicting = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: target, ops: textOps( 0, 8, '' ) },
-		{ actorId: 'bob', baseSeq: 0, intentId: 'bob#0' }
+		{ authorTabId: 'bob', baseSeq: 0, intentId: 'bob#0' }
 	);
 	const dependent = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: target, ops: textOps( 18, 0, ' Heavily.' ) },
-		{ actorId: 'bob', baseSeq: 0, intentId: 'bob#1' }
+		{ authorTabId: 'bob', baseSeq: 0, intentId: 'bob#1' }
 	);
 	const safe = createIntent(
 		IntentTypes.EDIT_TEXT,
 		{ syncId: elsewhere, ops: textOps( 0, 0, 'Then: ' ) },
-		{ actorId: 'bob', baseSeq: 0, intentId: 'bob#2' }
+		{ authorTabId: 'bob', baseSeq: 0, intentId: 'bob#2' }
 	);
 	bob.outbox.push( conflicting, dependent, safe );
 	syncClient( server, bob );
 
-	assert.equal( server.dispositions.get( 'bob#0' ).status, 'escalated' );
+	assert.equal( server.verdicts.get( 'bob#0' ).status, 'held' );
 	assert.equal(
-		server.dispositions.get( 'bob#0' ).reason,
+		server.verdicts.get( 'bob#0' ).reason,
 		'concurrent-replace-overlap'
 	);
-	// bob#1 was authored on local state that included the escalated delete;
+	// bob#1 was authored on local state that included the held delete;
 	// its offsets are meaningless on the server's text, so it follows the
 	// delete into review instead of landing at a wrong position.
-	assert.deepEqual( server.dispositions.get( 'bob#1' ), {
-		status: 'escalated',
-		reason: 'dependent-on-escalated',
+	assert.deepEqual( server.verdicts.get( 'bob#1' ), {
+		status: 'held',
+		reason: 'dependent-on-held',
 	} );
-	assert.equal( server.dispositions.get( 'bob#2' ).status, 'applied' );
+	assert.equal( server.verdicts.get( 'bob#2' ).status, 'applied' );
 	assert.equal( server.proposals.length, 2 );
 	assert.ok(
-		server.proposals.every( ( proposal ) => proposal.actorId === 'bob' )
+		server.proposals.every( ( proposal ) => proposal.authorTabId === 'bob' )
 	);
 	const finalDoc = serverDocAt( server, server.log.length );
 	assert.ok(
@@ -183,7 +184,7 @@ test( 'deep divergence on the same block escalates conflicts without losing work
 		)
 	);
 	assert.equal( canonicalJson( bob.baseDoc ), canonicalJson( finalDoc ) );
-	// The optimistic replica dropped the escalated work and matches too.
+	// The optimistic replica dropped the held work and matches too.
 	assert.equal( canonicalJson( bob.doc ), canonicalJson( finalDoc ) );
 } );
 
@@ -210,8 +211,8 @@ test( 'simulation is exactly reproducible from its seed', () => {
 		canonicalJson( second.finalDoc )
 	);
 	assert.deepEqual(
-		[ ...first.server.dispositions.entries() ],
-		[ ...second.server.dispositions.entries() ]
+		[ ...first.server.verdicts.entries() ],
+		[ ...second.server.verdicts.entries() ]
 	);
 	assert.equal(
 		first.server.proposals.length,

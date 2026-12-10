@@ -16,10 +16,8 @@ import type {
 	EngineDocument,
 	IntentEnvelope,
 } from '../../../src/engines/intent-log/engine-types';
-import type {
-	EngineDisposition,
-	EngineUpdate,
-} from '../../../src/registry/types';
+import type { EngineVerdict, EngineUpdate } from '../../../src/registry/types';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * A stand-in for the server and the transport, for tests of the browser
@@ -32,7 +30,7 @@ import type {
 /** The server side of one room. */
 export interface WireServer {
 	/** Takes what one tab sent and returns the answer for each edit. */
-	ingest: ( sent: EngineUpdate[] ) => EngineDisposition[];
+	ingest: ( sent: EngineUpdate[], authorTabId: string ) => EngineVerdict[];
 	/** The rows after a position. */
 	rowsAfter: ( cursor: number ) => EngineUpdate[];
 	/** How many rows the room holds. */
@@ -65,8 +63,8 @@ export function createWireServer(
 	const answered = new Set< string >();
 
 	return {
-		ingest( sent ) {
-			const cancelAnswers: EngineDisposition[] = [];
+		ingest( sent, authorTabId ) {
+			const cancelAnswers: EngineVerdict[] = [];
 			const cancelledIds = new Set< string >();
 
 			for ( const update of sent ) {
@@ -80,7 +78,7 @@ export function createWireServer(
 				if ( cancel.intentIds.some( ( id ) => answered.has( id ) ) ) {
 					cancelAnswers.push( {
 						intentId: cancel.cancelId,
-						status: 'voided',
+						status: 'discarded',
 						reason: 'cancel-too-late',
 					} );
 					continue;
@@ -94,7 +92,7 @@ export function createWireServer(
 							intentId: id,
 							reason: 'canceled',
 						} ),
-						type: INTENT_LOG_UPDATE_TYPES.VOIDED,
+						type: INTENT_LOG_UPDATE_TYPES.DISCARDED,
 					} );
 				}
 
@@ -104,11 +102,12 @@ export function createWireServer(
 				} );
 			}
 
-			const parsed: IntentEnvelope[] = sent
-				.filter(
+			const parsed: IntentEnvelope[] = readSentUpdates(
+				sent.filter(
 					( update ) => INTENT_LOG_UPDATE_TYPES.INTENT === update.type
-				)
-				.map( ( update ) => JSON.parse( update.data ) );
+				),
+				authorTabId
+			);
 			const dropped = parsed.filter( ( intent ) =>
 				cancelledIds.has( intent.intentId )
 			);
@@ -139,7 +138,7 @@ export function createWireServer(
 			) ) {
 				rows.push( {
 					data: JSON.stringify( proposal ),
-					type: INTENT_LOG_UPDATE_TYPES.PARKED,
+					type: INTENT_LOG_UPDATE_TYPES.HELD,
 				} );
 			}
 
@@ -150,7 +149,7 @@ export function createWireServer(
 				} ) ),
 				...dropped.map( ( intent ) => ( {
 					intentId: intent.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'canceled',
 				} ) ),
 				...cancelAnswers,
@@ -168,7 +167,7 @@ export interface WireLink {
 	 * One exchange with the server: sends what the tab has queued, hands
 	 * the tab the rows it has not seen, then the answers to what it sent.
 	 */
-	poll: () => EngineDisposition[] | null;
+	poll: () => EngineVerdict[] | null;
 	/**
 	 * Exchanges with the server until the tab has nothing more on its
 	 * way. A tab sends one group of edits and waits for the answer, so
@@ -176,7 +175,7 @@ export interface WireLink {
 	 *
 	 * @return Every answer, in the order the server gave them.
 	 */
-	settle: () => EngineDisposition[];
+	settle: () => EngineVerdict[];
 	/** How many updates wait to be sent. */
 	queued: () => number;
 }
@@ -223,30 +222,31 @@ export function connectToWire(
 		}
 	} );
 
-	const poll = (): EngineDisposition[] | null => {
+	const poll = (): EngineVerdict[] | null => {
 		if ( takesWhenPolled ) {
 			take();
 		}
 
 		const sent = queue.splice( 0 );
-		const dispositions = sent.length > 0 ? wire.ingest( sent ) : null;
+		const verdicts =
+			sent.length > 0 ? wire.ingest( sent, session.authorTabId ) : null;
 		const updates = wire.rowsAfter( cursor );
 
 		cursor = wire.rowCount();
 
 		session.receiveUpdates( updates );
 
-		if ( dispositions ) {
-			session.receiveDispositions?.( dispositions );
+		if ( verdicts ) {
+			session.receiveVerdicts?.( verdicts );
 		}
 
-		return dispositions;
+		return verdicts;
 	};
 
 	return {
 		poll,
 		settle() {
-			const answers: EngineDisposition[] = [];
+			const answers: EngineVerdict[] = [];
 
 			// Far more exchanges than any test needs.
 			for ( let exchange = 0; exchange < 100; exchange++ ) {

@@ -462,7 +462,7 @@ export function capturePostFields(
 			payload: {
 				name,
 				value,
-				observedVersion: doc.propVersions?.[ name ] ?? 0,
+				seenVersion: doc.propVersions?.[ name ] ?? 0,
 			},
 		} );
 	};

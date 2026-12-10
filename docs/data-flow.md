@@ -110,9 +110,9 @@ sequenceDiagram
     end
     WP-->>A: Adjusted edit
     B->>WP: Anything new?
-    WP-->>B: Adjusted and parked edits
+    WP-->>B: Adjusted and held edits
     B->>B: Update the local editor
-    Note over A,B: Both editors show parked edits in special review UI
+    Note over A,B: Both editors show held edits in special review UI
     A->>WP: Save post (REST)
 ```
 

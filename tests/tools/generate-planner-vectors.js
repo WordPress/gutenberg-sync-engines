@@ -11,7 +11,7 @@
  *     tests/phpunit/test-vectors/planner.json
  *
  * Each case records the genesis revision descriptor, every
- * serverIngestBatch call in order, the expected disposition for every
+ * serverIngestBatch call in order, the expected verdict for every
  * intent, the expected proposal list (in order), the final log
  * (transformed accepted intents), and the canonical final document. A twin
  * that replays the batches and matches all of it implements planBatch, the
@@ -32,6 +32,7 @@ import {
 import {
 	makeGenesisDoc,
 	runSimulation,
+	formatOps,
 	textOps,
 } from '../js/engines/intent-log/simulator.js';
 import {
@@ -78,10 +79,10 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 		genesis: { postId: 10, revisionId: 100 },
 		batches: recorder,
 		expected: {
-			dispositions: Object.fromEntries( server.dispositions ),
+			verdicts: Object.fromEntries( server.verdicts ),
 			proposals: server.proposals.map( ( proposal ) => ( {
 				intentId: proposal.intent.intentId,
-				actorId: proposal.actorId,
+				authorTabId: proposal.authorTabId,
 				reason: proposal.reason,
 			} ) ),
 			log: server.log,
@@ -107,11 +108,11 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	server.recorder = recorder;
 	const p1 = genesisSyncId( revision, [ 0 ] );
 	let counters = 0;
-	const ingest = ( actorId, type, payload, options = {} ) => {
+	const ingest = ( authorTabId, type, payload, options = {} ) => {
 		const intent = createIntent( type, payload, {
-			actorId,
+			authorTabId,
 			baseSeq: options.baseSeq ?? server.log.length,
-			intentId: `${ actorId }#${ counters++ }`,
+			intentId: `${ authorTabId }#${ counters++ }`,
 			txnId: options.txnId,
 		} );
 		if ( options.duplicate ) {
@@ -121,11 +122,11 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 	};
 
 	// Multibyte field: 'café你好niño' = 10 UTF-16 code units (all BMP).
-	ingest( 'setup', IntentTypes.REPLACE_ATTR_CONTENT, {
+	ingest( 'setup', IntentTypes.SET_TEXT, {
 		syncId: p1,
 		field: 'content',
 		newText: 'café你好niño',
-		observedVersion: 0,
+		seenVersion: 0,
 	} );
 
 	// Boundary insert at the exact END of multibyte text (offset 10).
@@ -251,7 +252,7 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 		{ baseSeq: preTailInsert }
 	);
 
-	// Apply-time voids: duplicate root id, NESTED duplicate id (the
+	// Apply-time discards: duplicate root id, NESTED duplicate id (the
 	// subtree check), missing parent, and a move cycle.
 	ingest( 'noah', IntentTypes.INSERT_BLOCK, {
 		block: { syncId: p1, blockType: 'core/paragraph' },
@@ -295,7 +296,7 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 			syncId: 'carol-tail',
 			key: 'align',
 			value: 'wide',
-			observedVersion: 0,
+			seenVersion: 0,
 		},
 		{ baseSeq: preMerge }
 	);
@@ -317,10 +318,10 @@ for ( const [ seed, steps, clientCount, agentChance, propertyOps ] of [
 		genesis: { postId: revision.postId, revisionId: revision.revisionId },
 		batches: recorder,
 		expected: {
-			dispositions: Object.fromEntries( server.dispositions ),
+			verdicts: Object.fromEntries( server.verdicts ),
 			proposals: server.proposals.map( ( proposal ) => ( {
 				intentId: proposal.intent.intentId,
-				actorId: proposal.actorId,
+				authorTabId: proposal.authorTabId,
 				reason: proposal.reason,
 			} ) ),
 			log: server.log,
@@ -342,11 +343,11 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 	const send = (
 		type,
 		payload,
-		actorId = 'alice',
+		authorTabId = 'alice',
 		baseSeq = server.log.length
 	) => {
 		const edit = createIntent( type, payload, {
-			actorId,
+			authorTabId,
 			baseSeq,
 			intentId: `slice-${ mode }-${ counter++ }`,
 		} );
@@ -354,10 +355,10 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 		return edit;
 	};
 	if ( mode === 'unicode' ) {
-		send( 'replace_attr_content', {
+		send( 'set_text', {
 			syncId: id,
 			newText: 'A😀éBC',
-			observedVersion: 0,
+			seenVersion: 0,
 		} );
 	}
 	const base = server.log.length;
@@ -383,12 +384,12 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 	}
 	const deleting = [ 'delete', 'join', 'conflict' ].includes( mode );
 	const edit = send(
-		deleting ? 'edit_text' : 'format_text',
+		'edit_text',
 		{
 			syncId: id,
-			...( deleting
-				? { ops: textOps( 1, 5, '' ) }
-				: { start: 1, end: 6, format: 'bold', on: true } ),
+			ops: deleting
+				? textOps( 1, 5, '' )
+				: formatOps( 1, 6, 'bold', true ),
 		},
 		'bob',
 		base
@@ -408,10 +409,10 @@ for ( const mode of [ 'format', 'delete', 'join', 'conflict', 'unicode' ] ) {
 		genesis: revision,
 		batches: recorder,
 		expected: {
-			dispositions: Object.fromEntries( server.dispositions ),
+			verdicts: Object.fromEntries( server.verdicts ),
 			proposals: server.proposals.map( ( p ) => ( {
 				intentId: p.intent.intentId,
-				actorId: p.actorId,
+				authorTabId: p.authorTabId,
 				reason: p.reason,
 			} ) ),
 			log: server.log,
@@ -434,10 +435,10 @@ function pushCase( name, genesis, recorder, server ) {
 		genesis,
 		batches: recorder,
 		expected: {
-			dispositions: Object.fromEntries( server.dispositions ),
+			verdicts: Object.fromEntries( server.verdicts ),
 			proposals: server.proposals.map( ( proposal ) => ( {
 				intentId: proposal.intent.intentId,
-				actorId: proposal.actorId,
+				authorTabId: proposal.authorTabId,
 				reason: proposal.reason,
 			} ) ),
 			log: server.log,
@@ -461,11 +462,11 @@ for ( const perRequest of [ false, true ] ) {
 	const server = createServer( makeGenesisDoc( revision ) );
 	server.recorder = recorder;
 	const p1 = genesisSyncId( revision, [ 0 ] );
-	const key = ( actorId, index, text, offset, baseSeq ) =>
+	const key = ( authorTabId, index, text, offset, baseSeq ) =>
 		createIntent(
 			IntentTypes.EDIT_TEXT,
 			{ syncId: p1, field: 'content', ops: textOps( offset, 0, text ) },
-			{ actorId, baseSeq, intentId: `${ actorId }#${ index }` }
+			{ authorTabId, baseSeq, intentId: `${ authorTabId }#${ index }` }
 		);
 	// "It was a dark and stormy night." The peer adds "very " before
 	// "dark": log 0.
@@ -517,13 +518,13 @@ for ( const perRequest of [ false, true ] ) {
 	const server = createServer( makeGenesisDoc( revision ) );
 	server.recorder = recorder;
 	const p1 = genesisSyncId( revision, [ 0 ] );
-	const edit = ( actorId, index, ops, baseSeq, setAside ) => {
+	const edit = ( authorTabId, index, ops, baseSeq, heldByTab ) => {
 		const intent = createIntent(
 			IntentTypes.EDIT_TEXT,
 			{ syncId: p1, field: 'content', ops },
-			{ actorId, baseSeq, intentId: `${ actorId }#${ index }` }
+			{ authorTabId, baseSeq, intentId: `${ authorTabId }#${ index }` }
 		);
-		return setAside ? { ...intent, setAside } : intent;
+		return heldByTab ? { ...intent, heldByTab } : intent;
 	};
 	// The typist's first letter is accepted: log 0.
 	serverIngestBatch( server, [
@@ -535,12 +536,12 @@ for ( const perRequest of [ false, true ] ) {
 		// Typed inside "dark" before the deletion arrived: marked.
 		edit( 'typist', 1, textOps( 12, 0, 'X' ), 1, {
 			reason: 'position-in-deleted-range',
-			atSeq: 1,
+			clashSeq: 1,
 		} ),
 		// Typed on top of it while the editor still showed it.
 		edit( 'typist', 2, textOps( 13, 0, 'Y' ), 1, {
-			reason: 'dependent-on-escalated',
-			atSeq: 1,
+			reason: 'dependent-on-held',
+			clashSeq: 1,
 		} ),
 		// Typed after the editor showed the document without them.
 		edit( 'typist', 3, textOps( 0, 0, 'B' ), 2 ),
@@ -550,19 +551,19 @@ for ( const perRequest of [ false, true ] ) {
 	serverIngestBatch( server, [
 		edit( 'typist', 4, textOps( 1, 0, 'C' ), 0, {
 			reason: 'position-in-deleted-range',
-			atSeq: 0,
+			clashSeq: 0,
 		} ),
 		edit( 'typist', 5, textOps( 1, 0, 'D' ), 0, {
 			reason: 'position-in-deleted-range',
-			atSeq: 99,
+			clashSeq: 99,
 		} ),
 		edit( 'typist', 6, textOps( 1, 0, 'E' ), 0, {
 			reason: 'because',
-			atSeq: 1,
+			clashSeq: 1,
 		} ),
 		edit( 'typist', 7, textOps( 1, 0, 'F' ), 0, {
 			reason: 'position-in-deleted-range',
-			atSeq: 1,
+			clashSeq: 1,
 			extra: true,
 		} ),
 	] );
@@ -590,7 +591,7 @@ for ( const perRequest of [ false, true ] ) {
 		createIntent(
 			IntentTypes.EDIT_TEXT,
 			{ syncId: p1, field: 'content', ops: textOps( offset, 0, text ) },
-			{ actorId: 'hasty', baseSeq, intentId: `hasty#${ index }` }
+			{ authorTabId: 'hasty', baseSeq, intentId: `hasty#${ index }` }
 		);
 	serverIngestBatch( server, [ key( 0, 'a', 0, 0 ) ] );
 	serverIngestBatch( server, [ key( 1, 'b', 1, 0 ) ] );
@@ -615,11 +616,11 @@ for ( const perRequest of [ false, true ] ) {
 	const p1 = genesisSyncId( revision, [ 0 ] );
 	const p4 = genesisSyncId( revision, [ 3 ] );
 	let counters = 0;
-	const make = ( actorId, type, payload, baseSeq ) =>
+	const make = ( authorTabId, type, payload, baseSeq ) =>
 		createIntent( type, payload, {
-			actorId,
+			authorTabId,
 			baseSeq,
-			intentId: `${ actorId }#${ counters++ }`,
+			intentId: `${ authorTabId }#${ counters++ }`,
 		} );
 	// Two fresh blocks after the first paragraph, with text: log 0..3.
 	serverIngestBatch( server, [
@@ -759,7 +760,7 @@ process.stdout.write(
 	JSON.stringify(
 		{
 			description:
-				'Frozen intent-log planner transcripts. The PHP twin replays every batch through its ingest path and must reproduce all dispositions, proposals, the accepted log, and the canonical final document. Regenerate with tools/generate-planner-vectors.js only alongside a deliberate, versioned engine change.',
+				'Frozen intent-log planner transcripts. The PHP twin replays every batch through its ingest path and must reproduce all verdicts, proposals, the accepted log, and the canonical final document. Regenerate with tools/generate-planner-vectors.js only alongside a deliberate, versioned engine change.',
 			cases: CASES,
 		},
 		null,

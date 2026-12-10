@@ -74,7 +74,7 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 	private function build_request( array $room_overrides = array() ): WP_REST_Request {
 		$room    = array_merge(
 			array(
-				'after'           => 0,
+				'afterRowId'      => 0,
 				'awareness'       => array( 'user' => 'test' ),
 				'client_id'       => 123,
 				'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
@@ -155,8 +155,8 @@ class Tests_Collaboration_WpSyncEngineRegistry extends WP_Test_REST_TestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$data = $response->get_data();
 		$this->assertArrayHasKey( 'rooms', $data );
-		// The relay engine produces no dispositions; the key must be absent.
-		$this->assertArrayNotHasKey( 'dispositions', $data['rooms'][0] );
+		// The relay engine produces no verdicts; the key must be absent.
+		$this->assertArrayNotHasKey( 'verdicts', $data['rooms'][0] );
 	}
 
 	public function test_wrong_engine_stamp_is_rejected_with_409() {

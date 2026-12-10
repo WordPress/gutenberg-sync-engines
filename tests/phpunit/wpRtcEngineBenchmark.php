@@ -4,7 +4,7 @@
  *
  * These assert what the harness MEASURES, not how fast it runs (timing is
  * for the CLI, not CI): the seam is driven correctly, the policy-correct
- * quality signal behaves (clean scenarios never escalate, contended ones
+ * quality signal behaves (clean scenarios never hold, contended ones
  * do, no workload loses work), and the relay path reports its quality as
  * unobservable rather than faking a score.
  *
@@ -68,7 +68,7 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 		$this->assertSame( 'intent-log', $report['engine'] );
 		$this->assertGreaterThan( 0, $report['requests'] );
 		// Distinct paragraphs never contend: everything applies.
-		$this->assertSame( 0, $report['quality']['dispositions']['escalated'] );
+		$this->assertSame( 0, $report['quality']['verdicts']['held'] );
 		$this->assertSame( 0.0, $report['quality']['escalation_rate'] );
 		$this->assertSame( 0, $report['quality']['lost_work'] );
 		$this->assertSame( array(), $report['quality']['convergence_failures'] );
@@ -80,9 +80,9 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 		$report = $this->run_intent_log( 'contended-paragraph' );
 
 		// Concurrent same-field authorship must produce review escalations…
-		$this->assertGreaterThan( 0, $report['quality']['dispositions']['escalated'] );
+		$this->assertGreaterThan( 0, $report['quality']['verdicts']['held'] );
 		$this->assertGreaterThan( 0, $report['quality']['escalation_rate'] );
-		// …and STILL lose nothing (escalated edits are preserved, not dropped).
+		// …and STILL lose nothing (held edits are preserved, not dropped).
 		$this->assertSame( 0, $report['quality']['lost_work'] );
 		$this->assertSame( array(), $report['quality']['convergence_failures'] );
 		$this->assertTrue( $report['quality']['converged'] );
@@ -91,8 +91,8 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 	public function test_solo_typing_is_all_applied() {
 		$report = $this->run_intent_log( 'solo-typing' );
 
-		$this->assertSame( $report['requests'], $report['quality']['dispositions']['applied'] );
-		$this->assertSame( 0, $report['quality']['dispositions']['escalated'] );
+		$this->assertSame( $report['requests'], $report['quality']['verdicts']['applied'] );
+		$this->assertSame( 0, $report['quality']['verdicts']['held'] );
 		$this->assertSame( 0, $report['quality']['lost_work'] );
 	}
 
@@ -140,8 +140,8 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 
 		$report = WP_RTC_Bench_Runner::run( $engine, $storage, $post_id, $workload );
 
-		// Stale bases may escalate or void benignly — but never lose work,
-		// and the document must still match the engine's own dispositions.
+		// Stale bases may hold or void benignly — but never lose work,
+		// and the document must still match the engine's own verdicts.
 		$this->assertSame( 0, $report['quality']['lost_work'] );
 		$this->assertSame( array(), $report['quality']['convergence_failures'] );
 		$this->assertTrue( $report['quality']['converged'] );
@@ -173,7 +173,7 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 				),
 				array(
 					'text'   => ' r1c1.1;',
-					'status' => 'escalated',
+					'status' => 'held',
 				),
 			),
 			array( 0 => 'wide' )
@@ -195,7 +195,7 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 				),
 				array(
 					'text'   => ' r9c9.9;',
-					'status' => 'escalated', // Present in content: leaked.
+					'status' => 'held', // Present in content: leaked.
 				),
 			),
 			array( 0 => 'full' ) // Align register not honored.
@@ -204,7 +204,7 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 		$checks = array_column( $failures, 'check' );
 		$this->assertContains( 'structure', $checks );
 		$this->assertContains( 'applied-text', $checks );
-		$this->assertContains( 'escalated-text', $checks );
+		$this->assertContains( 'held-text', $checks );
 		$this->assertContains( 'attr-register', $checks );
 	}
 
@@ -444,7 +444,7 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 				// Names come from the op's register palette; values are
 				// DISTINCT within a round (the policy-isolation discipline:
 				// identical concurrent writes read as agreement to a
-				// three-way merge but escalate under a version check).
+				// three-way merge but hold under a version check).
 				if ( 'set_property' === $edit['op'] ) {
 					$this->assertContains( $edit['name'], WP_RTC_Bench_Workload::PROPERTY_PALETTE );
 					$this->assertIsString( $edit['value'] );
@@ -501,9 +501,9 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 			wp_delete_post( $post_id, true );
 		}
 
-		// The register-contention policy: intent-log escalates the later
+		// The register-contention policy: intent-log holds the later
 		// writers of a same-register race (property-conflict).
-		$this->assertGreaterThan( 0, $reports['WP_Intent_Log_Engine']['quality']['dispositions']['escalated'] );
+		$this->assertGreaterThan( 0, $reports['WP_Intent_Log_Engine']['quality']['verdicts']['held'] );
 	}
 
 	public function test_remove_contention_converges_on_every_engine() {
@@ -534,7 +534,7 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 			// 30 rounds x 3 clients with a checkpoint after every row. The
 			// engine keeps the rows back to the checkpoint before the
 			// newest one, so only an edit that is two or more rows behind
-			// falls below the stored history and is stale-voided. With
+			// falls below the stored history and is stale-discarded. With
 			// three clients a round that happens, including to seed-round
 			// INSERTS whose blocks the workload later contends. The
 			// profile's floor-reset retry lane must re-author them
@@ -543,7 +543,7 @@ class Tests_Collaboration_WpSyncEngineBenchmark extends WP_UnitTestCase {
 			// lost work.
 			$report = $this->run_intent_log_rounds( 'remove-contention', 30, 3 );
 
-			$this->assertGreaterThan( 0, $report['quality']['dispositions']['voided'], 'expected stale-base voids to exercise the retry lane' );
+			$this->assertGreaterThan( 0, $report['quality']['verdicts']['discarded'], 'expected stale-base discards to exercise the retry lane' );
 			$this->assertGreaterThan( 0, $report['storage']['followups'], 'expected floor-reset re-authoring follow-ups' );
 			$this->assertSame( 0, $report['quality']['lost_work'] );
 			$this->assertSame( array(), $report['quality']['convergence_failures'] );

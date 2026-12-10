@@ -18,7 +18,7 @@ import {
 	INTENT_LOG_UPDATE_TYPES,
 	RESET_WAIT_LIMIT_MS,
 	type Replica,
-	type SettledDisposition,
+	type SettledVerdict,
 	type StaleBaseRecovery,
 } from '../../../src/replica/replica';
 import { createDocument } from '../../../src/engines/intent-log/document.js';
@@ -35,6 +35,7 @@ import type {
 } from '../../../src/engines/intent-log/engine-types';
 import type { EngineUpdate } from '../../../src/registry/types';
 import { contentText } from '../known-defects/helpers';
+import { readSentUpdates } from '../sent-updates';
 
 /*
  * One room's state in the browser: what each event does in each state.
@@ -78,7 +79,7 @@ function otherRow( id: string, seq: number, ops: TextOp[] ): EngineUpdate {
 			...createIntent(
 				'edit_text',
 				{ syncId: 'p1', field: 'content', ops },
-				{ actorId: 'u2c22', baseSeq: seq - 1, intentId: id }
+				{ authorTabId: 'u2c22', baseSeq: seq - 1, intentId: id }
 			),
 			seq,
 		} ),
@@ -118,7 +119,7 @@ function ownRow( edit: IntentEnvelope, seq: number ): EngineUpdate {
  * @return The edits.
  */
 function editsIn( updates: EngineUpdate[] ): IntentEnvelope[] {
-	return updates.map( ( update ) => JSON.parse( update.data ) );
+	return readSentUpdates( updates, ACTOR );
 }
 
 /**
@@ -151,7 +152,7 @@ function setUp() {
 		workWaiting: 0,
 		resets: 0,
 		acceptedRuns: [] as number[],
-		settled: [] as SettledDisposition[],
+		settled: [] as SettledVerdict[],
 		recoveries: [] as StaleBaseRecovery[],
 	};
 	const replica: Replica = createReplica( ACTOR, {
@@ -371,7 +372,7 @@ describe( 'the replica of one room', () => {
 			replica.receiveAnswers( [
 				{
 					intentId: first.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'invalid-payload',
 				},
 			] );
@@ -392,7 +393,7 @@ describe( 'the replica of one room', () => {
 			expect( replica.hasWorkToSend() ).toBe( true );
 			expect(
 				replica.takeToSend( NO_LIMIT ).map( ( update ) => update.type )
-			).toEqual( [ INTENT_LOG_UPDATE_TYPES.RESOLVED ] );
+			).toEqual( [ INTENT_LOG_UPDATE_TYPES.DECIDED ] );
 			expect( marks( replica ) ).toEqual( [
 				'in-flight',
 				'not-sent',
@@ -443,15 +444,15 @@ describe( 'the replica of one room', () => {
 					} ) +
 					sizeOf( {
 						data: JSON.stringify( {
-							proposalId: 'item-1',
-							resolution: 'dismissed',
+							heldEditId: 'item-1',
+							decision: 'dismissed',
 						} ),
-						type: INTENT_LOG_UPDATE_TYPES.RESOLVED,
+						type: INTENT_LOG_UPDATE_TYPES.DECIDED,
 					} ),
 			} );
 
 			expect( sent.map( ( update ) => update.type ) ).toEqual( [
-				INTENT_LOG_UPDATE_TYPES.RESOLVED,
+				INTENT_LOG_UPDATE_TYPES.DECIDED,
 				INTENT_LOG_UPDATE_TYPES.INTENT,
 			] );
 			expect( editsIn( sent )[ 1 ].intentId ).toBe( first.intentId );
@@ -498,7 +499,7 @@ describe( 'the replica of one room', () => {
 				{ retain: 7 },
 				{ insert: '!' },
 			] );
-			expect( sent.setAside ).toBeUndefined();
+			expect( sent.heldByTab ).toBeUndefined();
 		} );
 
 		it( 'is rewritten once more for every later row', () => {
@@ -559,7 +560,7 @@ describe( 'the replica of one room', () => {
 					field: 'content',
 					ops: changeOps( 6, 5, 'all' ),
 				},
-				{ actorId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
+				{ authorTabId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
 			);
 
 			serverIngestBatch( server, [ others ] );
@@ -568,7 +569,7 @@ describe( 'the replica of one room', () => {
 			// The tab decided it: the edit is off the screen and marked.
 			expect( shownText( replica ) ).toBe( 'Hello all' );
 			expect(
-				replica.getPredictedSetAside().map( ( one ) => one.intentId )
+				replica.getPredictedHeld().map( ( one ) => one.intentId )
 			).toEqual( [ edit.intentId ] );
 			expect( marks( replica ) ).toEqual( [ 'not-sent' ] );
 			expect( seen.settled ).toEqual( [] );
@@ -580,11 +581,14 @@ describe( 'the replica of one room', () => {
 			expect( sent ).toEqual( {
 				...edit,
 				baseSeq: 0,
-				setAside: { reason: 'concurrent-replace-overlap', atSeq: 0 },
+				heldByTab: {
+					reason: 'concurrent-replace-overlap',
+					clashSeq: 0,
+				},
 			} );
 
 			expect( serverIngestBatch( server, [ sent ] ) ).toEqual( [
-				{ status: 'escalated', reason: 'concurrent-replace-overlap' },
+				{ status: 'held', reason: 'concurrent-replace-overlap' },
 			] );
 			expect( server.log ).toHaveLength( 1 );
 			expect(
@@ -615,9 +619,9 @@ describe( 'the replica of one room', () => {
 				rewrite.intentId,
 				after.intentId,
 			] );
-			expect( sent.map( ( edit ) => edit.setAside?.reason ) ).toEqual( [
+			expect( sent.map( ( edit ) => edit.heldByTab?.reason ) ).toEqual( [
 				'concurrent-replace-overlap',
-				'dependent-on-escalated',
+				'dependent-on-held',
 			] );
 		} );
 
@@ -640,7 +644,7 @@ describe( 'the replica of one room', () => {
 			expect( seen.settled ).toEqual( [
 				{
 					intentId: edit.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'already-deleted',
 					predicted: null,
 				},
@@ -671,7 +675,7 @@ describe( 'the replica of one room', () => {
 						field: 'content',
 						ops: [ { insert: 'Oh, ' } ],
 					},
-					{ actorId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
+					{ authorTabId: 'u2c22', baseSeq: 0, intentId: 'theirs' }
 				),
 			] );
 			replica.receive( [ ownRow( server.log[ 0 ], 1 ) ] );
@@ -761,16 +765,16 @@ describe( 'the replica of one room', () => {
 			// the word that is gone.
 			const [ edit ] = replica.authorShown( [ change( 6, 5, 'there' ) ] );
 
-			expect( edit.setAside ).toEqual( {
+			expect( edit.heldByTab ).toEqual( {
 				reason: 'concurrent-replace-overlap',
-				atSeq: 0,
+				clashSeq: 0,
 			} );
 			// It is kept as it was made, on the document the editor showed.
 			expect( edit.baseSeq ).toBe( 0 );
 			expect( edit.payload.ops ).toEqual( changeOps( 6, 5, 'there' ) );
 			expect( shownText( replica ) ).toBe( 'Hello all' );
 			expect(
-				replica.getPredictedSetAside().map( ( one ) => one.intentId )
+				replica.getPredictedHeld().map( ( one ) => one.intentId )
 			).toEqual( [ edit.intentId ] );
 			expect( editsIn( replica.takeToSend( NO_LIMIT ) ) ).toEqual( [
 				edit,
@@ -792,7 +796,7 @@ describe( 'the replica of one room', () => {
 			expect( replica.getOutgoing() ).toEqual( [] );
 			expect( seen.settled ).toHaveLength( 1 );
 			expect( seen.settled[ 0 ] ).toMatchObject( {
-				status: 'voided',
+				status: 'discarded',
 				reason: 'already-deleted',
 				predicted: null,
 			} );
@@ -907,9 +911,9 @@ describe( 'the replica of one room', () => {
 				seq: 1,
 			} );
 
-			expect( undo.setAside ).toEqual( {
+			expect( undo.heldByTab ).toEqual( {
 				reason: 'concurrent-replace-overlap',
-				atSeq: 1,
+				clashSeq: 1,
 			} );
 			expect( shownText( replica ) ).toBe( 'Hello all' );
 		} );
@@ -956,7 +960,7 @@ describe( 'the replica of one room', () => {
 			expect( updates.map( ( update ) => update.type ) ).toEqual( [
 				INTENT_LOG_UPDATE_TYPES.INTENT,
 				INTENT_LOG_UPDATE_TYPES.INTENT,
-				INTENT_LOG_UPDATE_TYPES.RESOLVED,
+				INTENT_LOG_UPDATE_TYPES.DECIDED,
 			] );
 			// The sent edit as it was sent.
 			expect( updates[ 0 ] ).toEqual( sent );
@@ -1037,6 +1041,64 @@ describe( 'the replica of one room', () => {
 			expect( replica.getOutgoing() ).toEqual( [] );
 			expect( shownText( replica ) ).toBe( 'Hello!' );
 		} );
+
+		it( 'tells the owner the verdict from the row, and not again when an answer repeats it', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const edit = type( replica, '!' );
+
+			replica.takeToSend( NO_LIMIT );
+			// The server sends no answer for an edit it stored a row for.
+			replica.receive( [ ownRow( edit, 1 ) ] );
+
+			expect( seen.settled ).toEqual( [
+				{
+					intentId: edit.intentId,
+					status: 'applied',
+					predicted: { status: 'applied' },
+				},
+			] );
+
+			// An answer that says the same adds nothing.
+			replica.receiveAnswers( [
+				{ intentId: edit.intentId, status: 'applied' },
+			] );
+			expect( seen.settled ).toHaveLength( 1 );
+		} );
+
+		it( 'tells the owner an answer that says something else than the row did', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const edit = type( replica, '!' );
+
+			replica.takeToSend( NO_LIMIT );
+			replica.receive( [ ownRow( edit, 1 ) ] );
+			// The server stored the edit and threw it away at once. It
+			// sends that verdict, because the edit row does not tell it.
+			replica.receiveAnswers( [
+				{
+					intentId: edit.intentId,
+					status: 'discarded',
+					reason: 'already-removed',
+				},
+			] );
+
+			expect( seen.settled.map( ( settled ) => settled.status ) ).toEqual(
+				[ 'applied', 'discarded' ]
+			);
+		} );
+
+		it( 'says nothing about a row by someone else', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ), otherEdit( 'a', 1 ) ] );
+
+			expect( seen.settled ).toEqual( [] );
+		} );
 	} );
 
 	describe( 'an answer', () => {
@@ -1051,7 +1113,7 @@ describe( 'the replica of one room', () => {
 			replica.receiveAnswers( [
 				{
 					intentId: edit.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'invalid-payload',
 				},
 			] );
@@ -1172,7 +1234,7 @@ describe( 'the replica of one room', () => {
 			replica.receiveAnswers( [
 				{
 					intentId: sent.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'stale-base',
 				},
 			] );
@@ -1205,6 +1267,27 @@ describe( 'the replica of one room', () => {
 			expect( replica.getState() ).toBe( 'in-step' );
 			expect( seen.recoveries ).toEqual( [] );
 			expect( shownText( replica ) ).toBe( 'Hello!' );
+		} );
+
+		it( 'takes the row of an edit it sent as the answer while it waits', () => {
+			const { replica, seen } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const sent = type( replica, '!' );
+
+			replica.takeToSend( NO_LIMIT );
+			// The row of the tab's own edit arrives behind the newer
+			// copy. No answer follows: the row is the answer.
+			replica.receive( [ copy( 'Hello', 40 ), ownRow( sent, 41 ) ] );
+
+			expect( replica.getState() ).toBe( 'in-step' );
+			expect( seen.resets ).toBe( 1 );
+			expect( seen.recoveries ).toEqual( [] );
+			expect( shownText( replica ) ).toBe( 'Hello!' );
+			expect( seen.settled.map( ( settled ) => settled.status ) ).toEqual(
+				[ 'applied' ]
+			);
 		} );
 
 		it( 'sends an edit again after a lost connection while it waits, to get its answer', () => {
@@ -1240,7 +1323,7 @@ describe( 'the replica of one room', () => {
 			replica.receiveAnswers( [
 				{
 					intentId: sent.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'stale-base',
 				},
 			] );
@@ -1296,7 +1379,7 @@ describe( 'the replica of one room', () => {
 			replica.receiveAnswers( [
 				{
 					intentId: sent.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'stale-base',
 				},
 			] );
@@ -1304,7 +1387,7 @@ describe( 'the replica of one room', () => {
 			expect( seen.workWaiting ).toBe( announcedBefore + 1 );
 			expect(
 				replica.takeToSend( NO_LIMIT ).map( ( update ) => update.type )
-			).toEqual( [ INTENT_LOG_UPDATE_TYPES.RESOLVED ] );
+			).toEqual( [ INTENT_LOG_UPDATE_TYPES.DECIDED ] );
 		} );
 	} );
 
@@ -1345,7 +1428,7 @@ describe( 'the replica of one room', () => {
 			expect( seen.settled ).toEqual( [
 				{
 					intentId: edit.intentId,
-					status: 'voided',
+					status: 'discarded',
 					reason: 'canceled',
 					predicted: null,
 				},
@@ -1403,7 +1486,7 @@ describe( 'the replica of one room', () => {
 		 * @param id The edit's id.
 		 * @return The row.
 		 */
-		const setAside = ( id: string ): EngineUpdate => ( {
+		const heldByTab = ( id: string ): EngineUpdate => ( {
 			data: JSON.stringify( {
 				intent: createIntent(
 					'edit_text',
@@ -1412,28 +1495,28 @@ describe( 'the replica of one room', () => {
 						field: 'content',
 						ops: [ { insert: 'x' } ],
 					},
-					{ actorId: 'u2c22', baseSeq: 0, intentId: id }
+					{ authorTabId: 'u2c22', baseSeq: 0, intentId: id }
 				),
-				actorId: 'u2c22',
+				authorTabId: 'u2c22',
 				reason: 'concurrent-replace-overlap',
 			} ),
-			type: INTENT_LOG_UPDATE_TYPES.PARKED,
+			type: INTENT_LOG_UPDATE_TYPES.HELD,
 		} );
 		const decided = ( id: string ): EngineUpdate => ( {
-			data: JSON.stringify( { proposalId: id, resolution: 'dismissed' } ),
-			type: INTENT_LOG_UPDATE_TYPES.RESOLVED,
+			data: JSON.stringify( { heldEditId: id, decision: 'dismissed' } ),
+			type: INTENT_LOG_UPDATE_TYPES.DECIDED,
 		} );
 
 		it( 'drops an item when its decision arrives, and a repeated row does not bring it back', () => {
 			const { replica } = setUp();
 
-			replica.receive( [ copy( 'Hello' ), setAside( 'item-1' ) ] );
+			replica.receive( [ copy( 'Hello' ), heldByTab( 'item-1' ) ] );
 			expect( replica.getOpenProposals() ).toHaveLength( 1 );
 
 			replica.receive( [ decided( 'item-1' ) ] );
 			expect( replica.getProposals() ).toEqual( [] );
 
-			replica.receive( [ setAside( 'item-1' ) ] );
+			replica.receive( [ heldByTab( 'item-1' ) ] );
 			expect( replica.getProposals() ).toEqual( [] );
 		} );
 
@@ -1442,8 +1525,8 @@ describe( 'the replica of one room', () => {
 
 			replica.receive( [
 				copy( 'Hello' ),
-				setAside( 'item-1' ),
-				setAside( 'item-2' ),
+				heldByTab( 'item-1' ),
+				heldByTab( 'item-2' ),
 			] );
 			replica.resolveProposal( 'item-1', 'dismissed' );
 			replica.resolveProposal( 'item-2', 'dismissed' );
@@ -1451,7 +1534,7 @@ describe( 'the replica of one room', () => {
 			expect( replica.getProposals() ).toHaveLength( 2 );
 
 			replica.receiveAnswers( [
-				{ intentId: 'item-1', status: 'resolved' },
+				{ intentId: 'item-1', status: 'decided' },
 				{
 					intentId: 'item-2',
 					status: 'refused',
@@ -1469,12 +1552,12 @@ describe( 'the replica of one room', () => {
 		it( 'is emptied when the room starts over, because the new room sends its own', () => {
 			const { replica } = setUp();
 
-			replica.receive( [ copy( 'Hello' ), setAside( 'item-1' ) ] );
+			replica.receive( [ copy( 'Hello' ), heldByTab( 'item-1' ) ] );
 			replica.restart();
 			expect( replica.getProposals() ).toEqual( [] );
 
 			// The same room read again from its first row lists it again.
-			replica.receive( [ copy( 'Hello' ), setAside( 'item-1' ) ] );
+			replica.receive( [ copy( 'Hello' ), heldByTab( 'item-1' ) ] );
 			expect( replica.getOpenProposals() ).toHaveLength( 1 );
 		} );
 	} );
@@ -1491,7 +1574,7 @@ describe( 'the replica of one room', () => {
 							field: 'content',
 							ops: [ { insert: 'a ' } ],
 						},
-						{ actorId: 'u2c22', baseSeq: 0, intentId: 'a' }
+						{ authorTabId: 'u2c22', baseSeq: 0, intentId: 'a' }
 					)
 				),
 				type: INTENT_LOG_UPDATE_TYPES.INTENT,
@@ -1523,7 +1606,7 @@ describe( 'the replica of one room', () => {
 			expect( replica.takeToSend( NO_LIMIT ) ).toHaveLength( 1 );
 
 			replica.receiveAnswers( [
-				{ intentId: 'item-1', status: 'resolved' },
+				{ intentId: 'item-1', status: 'decided' },
 			] );
 			expect( replica.getOutgoing() ).toEqual( [] );
 		} );

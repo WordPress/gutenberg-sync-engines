@@ -20,8 +20,9 @@ a usage block in its header.
   a stored vector file differs from fresh output
   (`npm run test:vectors`, run by CI).
 - `measure-delta-formats.js` — a measurement, not a check: whether a
-  field's format ranges could be kept as Delta attributes without
-  changing the HTML that is built from them.
+  field's format ranges survive the trip to Delta attributes and back
+  without changing the HTML that is built from them. The engine makes
+  that trip every time it applies a text edit.
 - `doc-lint.mjs` — checks the prose files against the code
   (`npm run lint:docs`, run by CI): backticked paths exist, documented
   option, filter, class and constant names appear in the code, links

@@ -70,11 +70,11 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		private static $last_error = null;
 
 		/**
-		 * Dispositions of the last preflighted save's intents.
+		 * Verdicts of the last preflighted save's intents.
 		 *
 		 * @var array|null
 		 */
-		private static $last_dispositions = null;
+		private static $last_verdicts = null;
 
 		/**
 		 * The edits the last preflighted save became, and its post.
@@ -112,15 +112,15 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 		}
 
 		/**
-		 * Per-intent dispositions of the last preflighted save — how each
-		 * of the writer's edits settled (applied / escalated / voided).
+		 * Per-intent verdicts of the last preflighted save — how each
+		 * of the writer's edits settled (applied / held / discarded).
 		 *
 		 * @since 0.5.0
 		 *
-		 * @return array|null Dispositions.
+		 * @return array|null Verdicts.
 		 */
-		public static function last_dispositions(): ?array {
-			return self::$last_dispositions;
+		public static function last_verdicts(): ?array {
+			return self::$last_verdicts;
 		}
 
 		/**
@@ -264,9 +264,9 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 				return $maybe_empty;
 			}
 
-			self::$last_error        = null;
-			self::$last_dispositions = null;
-			self::$last_edits        = null;
+			self::$last_error    = null;
+			self::$last_verdicts = null;
+			self::$last_edits    = null;
 
 			$post_type = isset( $postarr['post_type'] ) ? (string) $postarr['post_type'] : (string) get_post_type( $post_id );
 			$room      = 'postType/' . $post_type . ':' . $post_id;
@@ -325,8 +325,8 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 					self::$last_error = $result;
 					return true;
 				}
-				self::$last_dispositions = $result['dispositions'];
-				foreach ( is_array( $result['dispositions'] ) ? $result['dispositions'] : array() as $answer ) {
+				self::$last_verdicts = $result['verdicts'];
+				foreach ( is_array( $result['verdicts'] ) ? $result['verdicts'] : array() as $answer ) {
 					foreach ( $edits as $index => $edit ) {
 						if ( ( $answer['intentId'] ?? null ) === $edit['intentId'] ) {
 							$edits[ $index ]['status'] = (string) ( $answer['status'] ?? 'unknown' );
@@ -343,7 +343,7 @@ if ( ! class_exists( 'WP_Intent_Log_Base_Seq_Preflight' ) ) {
 			);
 
 			// The save lands as the merged canonical (identity metadata
-			// included) — post and room stay convergent, and any parked
+			// included) — post and room stay convergent, and any held
 			// collisions surface in the review lane rather than the post.
 			$merged = $engine->materialize( $room );
 			if ( is_string( $merged ) ) {

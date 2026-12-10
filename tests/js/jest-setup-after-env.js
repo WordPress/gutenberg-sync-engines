@@ -8,7 +8,7 @@ require( '@testing-library/jest-dom' );
 // flag on the global object and `console.error`s the "already imported" warning
 // on the second run (https://github.com/yjs/yjs/issues/438). Under Jest that
 // re-execution is deliberate and benign — one Yjs copy is mapped in — but
-// @wordpress/jest-console escalates the stray error into a failure. Clearing
+// @wordpress/jest-console holds the stray error into a failure. Clearing
 // the flag before each test makes every re-import look like a first import.
 beforeEach( () => {
 	delete globalThis[ '__ $YJS$ __' ];

@@ -7,7 +7,7 @@ import {
 	isValid as isValidOps,
 	reverse as reverseOps,
 } from './intent-log/text-ops.js';
-import { textSliceIntents } from './intent-log/text-slices.js';
+import { payloadPartIntents } from './intent-log/text-slices.js';
 import { applyIntent } from './intent-log/reducer.js';
 import type {
 	EngineBlock,
@@ -40,7 +40,7 @@ export function deriveInverses(
 ): Array< { type: string; payload: Record< string, unknown > } > {
 	const inverses = [];
 	let doc = docBefore;
-	for ( const part of textSliceIntents( entry ) ) {
+	for ( const part of payloadPartIntents( entry ) ) {
 		const inverse = deriveInverse( part, doc, currentDoc );
 		if ( ! inverse ) {
 			return [];
@@ -57,8 +57,8 @@ export function deriveInverses(
  *
  * Exact inverses where the row plus that document determine one; best
  * effort for merge_blocks (the absorbed block's other fields were dropped
- * by the merge) and format_text (spans are unnormalized); null where no
- * sensible inverse exists (the member is skipped).
+ * by the merge); null where no sensible inverse exists (the member is
+ * skipped).
  *
  * @param entry      The accepted (transformed) intent row.
  * @param docBefore  Document at the row's landing seq (before it applied).
@@ -119,12 +119,16 @@ export function deriveInverse(
 			if ( ! isValidOps( payload.ops ) ) {
 				return null;
 			}
-			// The text the edit removed is read from the document
-			// before it. The edit itself does not carry it.
-			const ops = reverseOps(
-				payload.ops,
-				textBefore( payload.syncId, payload.field )
-			);
+			// The text the edit removed, and the formats it changed, are
+			// read from the document before it. The edit itself does not
+			// carry them.
+			const before = blockBefore( payload.syncId )?.fields?.[
+				payload.field
+			];
+			const ops = reverseOps( payload.ops, {
+				text: before?.text ?? '',
+				formats: before?.formats ?? [],
+			} );
 			if ( 0 === ops.length ) {
 				return null;
 			}
@@ -137,14 +141,6 @@ export function deriveInverse(
 				},
 			};
 		}
-
-		case 'format_text':
-			// Approximate: spans are unnormalized, so toggling off need not
-			// restore pre-existing overlapping spans exactly.
-			return {
-				type: 'format_text',
-				payload: { ...payload, on: ! payload.on },
-			};
 
 		case 'set_attr': {
 			const block = blockBefore( payload.syncId );
@@ -159,7 +155,7 @@ export function deriveInverse(
 					payload: {
 						syncId: payload.syncId,
 						key: payload.key,
-						observedVersion: attrVersionNow(
+						seenVersion: attrVersionNow(
 							payload.syncId,
 							payload.key
 						),
@@ -172,10 +168,7 @@ export function deriveInverse(
 					syncId: payload.syncId,
 					key: payload.key,
 					value: block.attrs[ payload.key as string ],
-					observedVersion: attrVersionNow(
-						payload.syncId,
-						payload.key
-					),
+					seenVersion: attrVersionNow( payload.syncId, payload.key ),
 				},
 			};
 		}
@@ -194,10 +187,7 @@ export function deriveInverse(
 					syncId: payload.syncId,
 					key: payload.key,
 					value: block.attrs[ payload.key as string ],
-					observedVersion: attrVersionNow(
-						payload.syncId,
-						payload.key
-					),
+					seenVersion: attrVersionNow( payload.syncId, payload.key ),
 				},
 			};
 		}
@@ -212,7 +202,7 @@ export function deriveInverse(
 				payload: {
 					name: payload.name,
 					value: prior,
-					observedVersion: propVersionNow( payload.name ),
+					seenVersion: propVersionNow( payload.name ),
 				},
 			};
 		}
@@ -309,15 +299,15 @@ export function deriveInverse(
 			};
 		}
 
-		case 'replace_attr_content': {
+		case 'set_text': {
 			const prior = textBefore( payload.syncId, payload.field );
 			return {
-				type: 'replace_attr_content',
+				type: 'set_text',
 				payload: {
 					syncId: payload.syncId,
 					field: payload.field,
 					newText: prior,
-					observedVersion: attrVersionNow(
+					seenVersion: attrVersionNow(
 						payload.syncId,
 						`field:${ payload.field }`
 					),

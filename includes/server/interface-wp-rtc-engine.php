@@ -84,12 +84,17 @@ if ( ! interface_exists( 'WP_RTC_Engine' ) ) {
 		 * @param array<string, mixed>                          $context   Transport context. Currently:
 		 *                                                                 'awareness' => array<int, mixed> merged
 		 *                                                                 awareness map (client_id => state).
-		 * @return array{dispositions: array<int, mixed>|null}|WP_Error Ingest result. `dispositions`
+		 * @return array{verdicts: array<int, mixed>|null}|WP_Error Ingest result. `verdicts`
 		 *                                                             is a per-update outcome list for
 		 *                                                             engines that produce one (e.g.
-		 *                                                             applied/escalated/voided), or null
-		 *                                                             for engines that do not. WP_Error
-		 *                                                             fails the whole request.
+		 *                                                             applied/held/discarded), or null
+		 *                                                             for engines that do not. An engine
+		 *                                                             may add `verdicts_for_sender`: the outcomes
+		 *                                                             among them that the sender must be
+		 *                                                             sent. A transport sends that list
+		 *                                                             when it is there, and sends nothing
+		 *                                                             when it is empty. WP_Error fails
+		 *                                                             the whole request.
 		 */
 		public function handle_updates( string $room, int $client_id, int $cursor, array $updates, array $context );
 
@@ -103,7 +108,7 @@ if ( ! interface_exists( 'WP_RTC_Engine' ) ) {
 		 * @param int                  $cursor    Return updates after this cursor.
 		 * @param array<string, mixed> $context   Transport context (see handle_updates()).
 		 * @return array{
-		 *   end_cursor: int,
+		 *   lastRowId: int,
 		 *   room: string,
 		 *   should_compact: bool,
 		 *   total_updates: int,

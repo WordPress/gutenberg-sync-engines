@@ -1,10 +1,10 @@
 /**
- * The intent-log engine's conflict records: every parked proposal of an
+ * The intent-log engine's conflict records: every held proposal of an
  * entity, assembled into the engine-neutral SyncConflict shape
  * (src/review/types.ts) with its three sides reconstructed from the
  * replica's retained log.
  *
- * ONE RECORD PER PARKED UNIT, AND RECORDS NEVER OVERLAP. The engine parks
+ * ONE RECORD PER HELD UNIT, AND RECORDS NEVER OVERLAP. The engine parks
  * intents. A person reviews edits. Members of one atomic unit (a txn)
  * form one record, and units by the same author that touch the same
  * block (or the same property) fold into one record too: a typing burst
@@ -39,7 +39,7 @@
  *   got through. The log holds an accepted edit in the server's adjusted
  *   form, whose positions count other people's edits the author never
  *   saw; a row the server moved carries the payload as the author sent it
- *   (`authoredPayload`), and that form is the one replayed here. See
+ *   (`payloadAsSent`), and that form is the one replayed here. See
  *   authorsDocument(). An edit that no longer applies is skipped.
  * - `current`: the run in this client's optimistic document.
  *
@@ -80,10 +80,10 @@ export interface ConflictDeps {
 	serializeBlocks: ( doc: EngineDocument, ids: string[] ) => string;
 }
 
-/** One record with the parked proposals it stands for. */
+/** One record with the held proposals it stands for. */
 export interface ConflictRecord {
 	conflict: SyncConflict;
-	/** The record's parked proposals, in arrival order. */
+	/** The record's held proposals, in arrival order. */
 	members: IntentLogProposal[];
 	/**
 	 * Every block id the members touch (present in a document or not),
@@ -323,11 +323,11 @@ function proposedBlocks(
 /**
  * The WordPress user id inside an actor id (`u<user>c<client>`).
  *
- * @param actorId Actor id.
+ * @param authorTabId Actor id.
  * @return The user id, or 0.
  */
-function userIdOf( actorId: string ): number {
-	return Number( /^u(\d+)/.exec( actorId )?.[ 1 ] ?? 0 );
+function userIdOf( authorTabId: string ): number {
+	return Number( /^u(\d+)/.exec( authorTabId )?.[ 1 ] ?? 0 );
 }
 
 /**
@@ -412,7 +412,7 @@ interface Draft {
 }
 
 /**
- * Groups parked proposals into records: members of one unit together,
+ * Groups held proposals into records: members of one unit together,
  * then units by the same author and of the same kind that share a block
  * or a property.
  *
@@ -433,7 +433,7 @@ function groupProposals( open: IntentLogProposal[] ): Draft[] {
 	for ( const members of units.values() ) {
 		const [ first ] = members;
 		const unit: Draft = {
-			userId: userIdOf( first.actorId ),
+			userId: userIdOf( first.authorTabId ),
 			kind: members.some(
 				( member ) => 'requires-approval' === member.reason
 			)
@@ -503,7 +503,7 @@ function applyIntents(
 	for ( const intent of intents ) {
 		try {
 			const result = applyIntent( doc, intent );
-			if ( 'applied' === result.disposition.status ) {
+			if ( 'applied' === result.verdict.status ) {
 				doc = result.doc;
 			}
 		} catch {
@@ -523,15 +523,15 @@ function applyIntents(
  * @return The entry in its authored form.
  */
 function asAuthored( entry: IntentEnvelope ): IntentEnvelope {
-	if ( ! entry.authoredPayload ) {
+	if ( ! entry.payloadAsSent ) {
 		return entry;
 	}
 	const authored: IntentEnvelope = {
 		...entry,
-		payload: entry.authoredPayload,
+		payload: entry.payloadAsSent,
 	};
-	delete authored.authoredPayload;
-	delete authored.textSlices;
+	delete authored.payloadAsSent;
+	delete authored.payloadParts;
 	return authored;
 }
 
@@ -544,11 +544,11 @@ function asAuthored( entry: IntentEnvelope ): IntentEnvelope {
  * @return The edit, unmarked.
  */
 function unmarked( intent: IntentEnvelope ): IntentEnvelope {
-	if ( ! intent.setAside ) {
+	if ( ! intent.heldByTab ) {
 		return intent;
 	}
 	const plain = { ...intent };
-	delete plain.setAside;
+	delete plain.heldByTab;
 	return plain;
 }
 
@@ -617,7 +617,7 @@ function authorsDocument(
 	if ( ! stored ) {
 		return null;
 	}
-	const actorId = draft.members[ 0 ].actorId;
+	const authorTabId = draft.members[ 0 ].authorTabId;
 	const memberIds = new Set(
 		draft.members.map( ( member ) => member.intent.intentId )
 	);
@@ -630,7 +630,7 @@ function authorsDocument(
 		.filter(
 			( { index, intent } ) =>
 				index >= until &&
-				intent.actorId === actorId &&
+				intent.authorTabId === authorTabId &&
 				! memberIds.has( intent.intentId ) &&
 				intent.baseSeq <= until &&
 				blockIdsOf( intent ).some( ( id ) =>
@@ -642,7 +642,8 @@ function authorsDocument(
 		deps.getDocumentAt( seq ) ?? stored;
 	const others = rows
 		.filter(
-			( { index, intent } ) => index < until && intent.actorId !== actorId
+			( { index, intent } ) =>
+				index < until && intent.authorTabId !== authorTabId
 		)
 		.map( ( { index, intent } ) => ( {
 			seq: index,

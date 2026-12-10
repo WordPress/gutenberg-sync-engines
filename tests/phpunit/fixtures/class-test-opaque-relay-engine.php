@@ -152,8 +152,8 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 		 * @param int                                           $cursor    Client cursor.
 		 * @param array<int, array{data: string, type: string}> $updates   Updates to ingest.
 		 * @param array<string, mixed>                          $context   Transport context (unused by the relay).
-		 * @return array{dispositions: null}|WP_Error Ingest result. The relay produces no
-		 *                                            per-update dispositions.
+		 * @return array{verdicts: null}|WP_Error Ingest result. The relay produces no
+		 *                                            per-update verdicts.
 		 */
 		public function handle_updates( string $room, int $client_id, int $cursor, array $updates, array $context ) { // phpcs:ignore VariableAnalysis.CodeAnalysis.VariableAnalysis.UnusedVariable -- $context is part of the WP_RTC_Engine contract.
 			foreach ( $updates as $update ) {
@@ -163,7 +163,7 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 				}
 			}
 
-			return array( 'dispositions' => null );
+			return array( 'verdicts' => null );
 		}
 
 		/**
@@ -181,7 +181,7 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 		 * @param int                  $cursor    Return updates after this cursor.
 		 * @param array<string, mixed> $context   Transport context with merged 'awareness'.
 		 * @return array{
-		 *   end_cursor: int,
+		 *   lastRowId: int,
 		 *   room: string,
 		 *   should_compact: bool,
 		 *   total_updates: int,
@@ -216,7 +216,7 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 			$should_compact = $is_compactor && $total_updates > self::COMPACTION_THRESHOLD;
 
 			return array(
-				'end_cursor'     => $this->storage->get_cursor( $room ),
+				'lastRowId'      => $this->storage->get_cursor( $room ),
 				'room'           => $room,
 				'should_compact' => $should_compact,
 				'total_updates'  => $total_updates,

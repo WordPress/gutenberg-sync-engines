@@ -97,7 +97,7 @@ few durable invariants instead of many brittle UI details.*
     a marker appearing MORE than once in converged content is content
     duplication — a class convergence checking cannot see (all pages agree
     on the duplicated text): bad undo inverse derivation, a re-pushed
-    block, or a capture echo. (Loss is deliberately not asserted: parked
+    block, or a capture echo. (Loss is deliberately not asserted: held
     escalations and documented LWW gaps make absence legitimate.)
   - *Persistence*: a mid-run save milestone plus a final
     save → reload → reconverge round-trip. A server-authoritative engine

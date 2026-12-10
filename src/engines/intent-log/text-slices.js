@@ -12,12 +12,12 @@
  * @param {IntentEnvelope} intent Accepted or predicted intent.
  * @return {IntentEnvelope[]} Plain intents sharing the original envelope.
  */
-export function textSliceIntents( intent ) {
-	if ( ! intent.textSlices ) {
+export function payloadPartIntents( intent ) {
+	if ( ! intent.payloadParts ) {
 		return [ intent ];
 	}
-	const { textSlices, ...envelope } = intent;
-	return textSlices.map( ( payload ) => ( { ...envelope, payload } ) );
+	const { payloadParts, ...envelope } = intent;
+	return payloadParts.map( ( payload ) => ( { ...envelope, payload } ) );
 }
 
 /**
@@ -28,11 +28,11 @@ export function textSliceIntents( intent ) {
  * @param {IntentEnvelope[]} slices The parts.
  * @return {IntentEnvelope} One edit with several effects.
  */
-export function withTextSlices( intent, slices ) {
+export function withPayloadParts( intent, slices ) {
 	return {
 		...intent,
-		textSlices: slices.flatMap( ( slice ) =>
-			textSliceIntents( slice ).map( ( part ) => part.payload )
+		payloadParts: slices.flatMap( ( slice ) =>
+			payloadPartIntents( slice ).map( ( part ) => part.payload )
 		),
 	};
 }
@@ -50,8 +50,8 @@ export function fromParts( intent, parts ) {
 		return null;
 	}
 	if ( parts.length === 1 ) {
-		const { textSlices: _dropped, ...envelope } = intent;
+		const { payloadParts: _dropped, ...envelope } = intent;
 		return { ...envelope, payload: parts[ 0 ].payload };
 	}
-	return withTextSlices( intent, parts );
+	return withPayloadParts( intent, parts );
 }

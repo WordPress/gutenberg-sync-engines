@@ -324,7 +324,7 @@ export function createIntentLogProvider(
 		kind: string,
 		name: string,
 		recordId: EntitySyncRecordId,
-		proposalId: string
+		heldEditId: string
 	) => void;
 	/** The counts of unexpected things for one record, for diagnostics. */
 	getCounters: (
@@ -491,7 +491,7 @@ export function createIntentLogProvider(
 			 * than the ones before.
 			 */
 			typing = state.session
-				.getPredictedSetAside()
+				.getPredictedHeld()
 				.some( ( intent ) => isTypedIn( intent.payload.syncId ) );
 		}
 
@@ -1484,9 +1484,9 @@ export function createIntentLogProvider(
 			clearRedo: () => undo.clearRedo(),
 		},
 
-		restoreProposal( kind, name, recordId, proposalId ) {
+		restoreProposal( kind, name, recordId, heldEditId ) {
 			stateOf( kind, name, recordId )?.review.restoreProposal(
-				proposalId
+				heldEditId
 			);
 		},
 

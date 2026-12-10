@@ -49,8 +49,7 @@ import { findTextChange, type CaretHint, type TextChange } from './text-change';
  *   remove                     remove_block
  *   move                       move_block, for the block that moved
  *   set-attribute, plain       set_attr, or remove_attr when cleared
- *   set-attribute, text        edit_text,
- *                              format_text
+ *   set-attribute, text        edit_text (text and formats)
  *   set-block-property "name"  transform_block
  *
  * Four shapes are recognised across the operations of one batch, so that
@@ -583,14 +582,14 @@ export function captureBlockOperations(
 	): boolean => {
 		const result = applyIntent( working, {
 			intentId: 'capture',
-			actorId: 'capture',
+			authorTabId: 'capture',
 			baseSeq: 0,
 			txnId: null,
 			type,
 			payload,
 		} );
 
-		if ( 'applied' !== result.disposition.status ) {
+		if ( 'applied' !== result.verdict.status ) {
 			counters.droppedIntents++;
 
 			return false;
@@ -1103,7 +1102,9 @@ export function captureBlockOperations(
 	const emitTextChange = (
 		syncId: string,
 		field: string,
-		change: TextChange
+		change: TextChange,
+		next: EngineField,
+		current: EngineField
 	) => {
 		emit( 'edit_text', {
 			syncId,
@@ -1111,7 +1112,9 @@ export function captureBlockOperations(
 			ops: changeOps(
 				change.start,
 				change.removed.length,
-				change.inserted
+				change.inserted,
+				next,
+				current
 			),
 		} );
 	};
@@ -1190,7 +1193,7 @@ export function captureBlockOperations(
 		}
 
 		if ( change ) {
-			emitTextChange( syncId, name, change );
+			emitTextChange( syncId, name, change, next, current );
 		}
 
 		const after = getBlock( working, syncId )?.fields[ name ];
@@ -1557,7 +1560,7 @@ export function captureBlockOperations(
 				syncId,
 				key,
 				value,
-				observedVersion: block.attrVersions[ key ] ?? 0,
+				seenVersion: block.attrVersions[ key ] ?? 0,
 			} );
 		}
 
@@ -1568,7 +1571,7 @@ export function captureBlockOperations(
 				emit( 'remove_attr', {
 					syncId,
 					key,
-					observedVersion: block.attrVersions[ key ] ?? 0,
+					seenVersion: block.attrVersions[ key ] ?? 0,
 				} );
 			}
 		}
@@ -1685,7 +1688,7 @@ export function captureBlockOperations(
 				emit( 'remove_attr', {
 					syncId,
 					key: attribute,
-					observedVersion: block.attrVersions[ attribute ] ?? 0,
+					seenVersion: block.attrVersions[ attribute ] ?? 0,
 				} );
 				needsSavedMarkup.add( syncId );
 			}
@@ -1701,7 +1704,7 @@ export function captureBlockOperations(
 			syncId,
 			key: attribute,
 			value,
-			observedVersion: block.attrVersions[ attribute ] ?? 0,
+			seenVersion: block.attrVersions[ attribute ] ?? 0,
 		} );
 		needsSavedMarkup.add( syncId );
 	}
@@ -1747,7 +1750,7 @@ export function captureBlockOperations(
 					syncId,
 					key: '_wrapper',
 					value: wrapper,
-					observedVersion: block.attrVersions._wrapper ?? 0,
+					seenVersion: block.attrVersions._wrapper ?? 0,
 				} );
 			}
 

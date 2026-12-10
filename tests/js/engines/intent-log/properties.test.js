@@ -1,7 +1,7 @@
 /**
  * Entity property family: set_property as a per-name register on the
  * document (the entity analog of the block attr map). Conflict semantics
- * mirror rule 3: a concurrent write to the same property escalates; writes
+ * mirror rule 3: a concurrent write to the same property holds; writes
  * to different properties merge clean.
  */
 
@@ -28,24 +28,24 @@ import {
 } from '../../../../src/engines/intent-log/client.js';
 import { textOps } from './simulator.js';
 
-const envelope = ( actorId, baseSeq, extra = {} ) => ( {
-	actorId,
+const envelope = ( authorTabId, baseSeq, extra = {} ) => ( {
+	authorTabId,
 	baseSeq,
 	...extra,
 } );
 
-const setProperty = ( actorId, baseSeq, name, value, observedVersion = 0 ) =>
+const setProperty = ( authorTabId, baseSeq, name, value, seenVersion = 0 ) =>
 	createIntent(
 		IntentTypes.SET_PROPERTY,
-		{ name, value, observedVersion },
-		envelope( actorId, baseSeq )
+		{ name, value, seenVersion },
+		envelope( authorTabId, baseSeq )
 	);
 
 describe( 'entity properties', () => {
 	it( 'applies set_property and bumps the per-name version', () => {
 		const doc = createDocument( [] );
 		const first = applyIntent( doc, setProperty( 'a', 0, 'title', 'One' ) );
-		assert.equal( first.disposition.status, 'applied' );
+		assert.equal( first.verdict.status, 'applied' );
 		assert.equal( first.doc.props.title, 'One' );
 		assert.equal( first.doc.propVersions.title, 1 );
 
@@ -92,7 +92,7 @@ describe( 'entity properties', () => {
 		assert.equal( doc.props.excerpt, 'From B' );
 	} );
 
-	it( 'a concurrent write to the SAME property escalates (rule 3 analog)', () => {
+	it( 'a concurrent write to the SAME property holds (rule 3 analog)', () => {
 		const server = createServer( createDocument( [] ) );
 		const [ d1 ] = serverIngestBatch( server, [
 			setProperty( 'a', 0, 'title', 'From A' ),
@@ -102,7 +102,7 @@ describe( 'entity properties', () => {
 			setProperty( 'b', 0, 'title', 'From B' ),
 		] );
 		assert.equal( d1.status, 'applied' );
-		assert.equal( d2.status, 'escalated' );
+		assert.equal( d2.status, 'held' );
 		assert.equal( d2.reason, 'property-conflict' );
 		assert.equal( server.proposals.length, 1 );
 		assert.equal( server.proposals[ 0 ].reason, 'property-conflict' );
@@ -174,8 +174,8 @@ describe( 'entity properties', () => {
 				`prediction mismatch for ${ row.intentId }`
 			);
 		}
-		// Second writer escalated; first won the register.
-		assert.equal( bobReport[ 0 ].actual.status, 'escalated' );
+		// Second writer held; first won the register.
+		assert.equal( bobReport[ 0 ].actual.status, 'held' );
 		assert.equal( bobReport[ 0 ].actual.reason, 'property-conflict' );
 	} );
 
