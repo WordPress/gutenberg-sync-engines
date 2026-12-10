@@ -1212,7 +1212,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * was stored by an earlier request, a cancellation, a review
 		 * decision, and an edit that was stored and thrown away at once.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array[] $answers      One entry per row, from decode_updates().
 		 * @param array[] $verdicts One verdict per row, from build_answers().
@@ -1869,7 +1869,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *     array( array( 'retain' => 3 ), array( 'insert' => 'x', 'attributes' => array( $link => true ) ) )
 		 *     array( array( 'retain' => 3, 'attributes' => array( $link => null ) ) )
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $ops The steps of the edit.
 		 * @return bool True when the steps require the capability.

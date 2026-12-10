@@ -211,7 +211,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * The formats of a step, or null when it has none.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $op A step.
 		 * @return array|null The formats: format id => true or null.
@@ -231,7 +231,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * A JSON list is refused. PHP reads `[ true ]` and `{ "0": true }`
 		 * as the same array, so both are refused.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param mixed $attributes Candidate formats.
 		 * @param bool  $allow_off  Whether `null` (turn the format off) is
@@ -261,7 +261,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * Compares two format ids the way the rest of the engine orders
 		 * them.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param int|string $a A format id.
 		 * @param int|string $b Another format id.
@@ -275,7 +275,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * The formats of a step as one string, the same for the same
 		 * formats in any order. Empty for a step without formats.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $op A step.
 		 * @return string The formats, as text.
@@ -412,7 +412,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * in one order, so that JavaScript and PHP write the same steps the
 		 * same way.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $ops Steps.
 		 * @return array The steps.
@@ -445,7 +445,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * The positions where the formats of a text can change: its two
 		 * ends and both ends of every range, in order.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param int   $length Length of the text.
 		 * @param array $spans  Format ranges.
@@ -467,7 +467,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * The formats that cover all of one stretch of a text.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $spans Format ranges.
 		 * @param int   $start Stretch start.
@@ -494,7 +494,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * would otherwise cut it in two, and a PHP string cannot hold half
 		 * of one.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param int   $length Length of the text in UTF-16 units.
 		 * @param array $spans  Format ranges.
@@ -519,7 +519,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * one range per unit, because each one is a thing of its own. The
 		 * ranges come out by start, then by format id.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param Delta $doc The document.
 		 * @return array Format ranges.
@@ -663,7 +663,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * or null when it sets none there (the unit is removed, or kept as
 		 * it is).
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $ops   The edit.
 		 * @param int   $index The unit, in the text before the edit.
@@ -698,7 +698,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * after it alike. Text typed at that position at the same time is
 		 * inside the formatted text, so it gets the same changes.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $ops   The edit.
 		 * @param int   $index The position, in the text before the edit.
@@ -732,7 +732,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		/**
 		 * Whether any step of an edit changes formats on text it keeps.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $ops The edit.
 		 * @return bool Whether it does.
@@ -750,7 +750,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * My inserts, with the format changes their edit makes around each
 		 * one.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $mine   My edit.
 		 * @param array $theirs Their edit, made on the same text.
@@ -806,7 +806,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 * My edit, already moved around theirs, with my format changes also
 		 * made to the text their edit inserted inside the text I formatted.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $moved  My edit after theirs.
 		 * @param array $mine   My edit as it was made.
@@ -991,7 +991,7 @@ if ( ! class_exists( 'WP_Intent_Log_Text_Ops' ) ) {
 		 *     WP_Intent_Log_Text_Ops::format_change( $plain, $with_bold );
 		 *     // array( array( 'retain' => 4 ), array( 'retain' => 5, 'attributes' => array( 'strong' => true ) ) )
 		 *
-		 * @since n.e.x.t
+		 * @since 0.2.0
 		 *
 		 * @param array $before The field as it is.
 		 * @param array $after  The field as it should be.
