@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.2.0](https://github.com/WordPress/real-time-collaboration/compare/v0.1.1...v0.2.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* make the intent-log protocol easier to read ([#200](https://github.com/WordPress/real-time-collaboration/issues/200))
+
+### Features
+
+* make the intent-log protocol easier to read ([#200](https://github.com/WordPress/real-time-collaboration/issues/200)) ([0299135](https://github.com/WordPress/real-time-collaboration/commit/02991359a3d1eb6624d737830e4abe609baa7c84))
+
+
+### Bug Fixes
+
+* fill the Playground demo with a Presence Scene ([#198](https://github.com/WordPress/real-time-collaboration/issues/198)) ([ee8de15](https://github.com/WordPress/real-time-collaboration/commit/ee8de15cfb7c31ccd14ca3d3c14138503f647b70))
+
+
+### Documentation
+
+* say pull requests run axe-core ([#197](https://github.com/WordPress/real-time-collaboration/issues/197)) ([9919d0a](https://github.com/WordPress/real-time-collaboration/commit/9919d0a6586a4486cd0c29a476f999d5bfab1da1))
+
+
+### Tests
+
+* scan the conflict card and dialog with axe-core ([#195](https://github.com/WordPress/real-time-collaboration/issues/195)) ([8d9628c](https://github.com/WordPress/real-time-collaboration/commit/8d9628cf85ba458813bdda8711d1458815baa0d4))
+
 ## [0.1.1](https://github.com/WordPress/real-time-collaboration/compare/v0.1.0...v0.1.1) (2026-12-08)
 
 
