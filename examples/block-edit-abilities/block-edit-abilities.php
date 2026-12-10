@@ -173,7 +173,7 @@ function apply_intents( $input ) {
  * `intent` row means applied, a `held` row held for review, a `discarded`
  * row thrown away.
  *
- * @since n.e.x.t
+ * @since 0.2.0
  *
  * @param array $intents The edits as sent.
  * @param array $result  The room's answer.

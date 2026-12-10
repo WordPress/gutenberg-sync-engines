@@ -1,6 +1,6 @@
 {
   "name": "real-time-collaboration",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Server-aware real-time collaboration for the block editor.",
   "license": "GPL-2.0-or-later",
   "private": true,
