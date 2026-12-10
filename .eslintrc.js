@@ -10,11 +10,7 @@ module.exports = {
 	root: true,
 	extends: [ 'plugin:@wordpress/eslint-plugin/recommended' ],
 	// The pinned Gutenberg subtree and generated output are never linted here.
-	ignorePatterns: [
-		'gutenberg/**',
-		'build/**',
-		'vendor/**',
-	],
+	ignorePatterns: [ 'gutenberg/**', 'build/**', 'vendor/**' ],
 	settings: {
 		'import/resolver': {
 			node: {
