@@ -374,12 +374,13 @@ function endOfChange( ops: TextOp[] ): number | null {
  * Moves a place in a text through one row: an edit the editor is about to
  * show.
  *
- * @param place      The place, in the document before the row.
- * @param row        The row.
- * @param stayBefore When the row inserts text exactly at the place: true
- *                   keeps the place in front of that text.
- * @param undoStep   Set when the row is the person's own undo or redo:
- *                   the documents around it.
+ * @param place          The place, in the document before the row.
+ * @param row            The row.
+ * @param stayBefore     When the row inserts text exactly at the place: true
+ *                       keeps the place in front of that text.
+ * @param undoStep       Set when the row is the person's own undo or redo:
+ *                       the documents around it.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The place in the document after the row.
  */
 function movePlace(
@@ -504,12 +505,13 @@ function movePlace(
  * Moves one end of the selection through the rows the editor is about to
  * show.
  *
- * @param end        The selection end.
- * @param rows       The rows, in order.
- * @param ids        The id table.
- * @param stayBefore See movePlace().
- * @param undoSteps  For each row, the documents around it when it is the
- *                   person's own undo or redo, and null otherwise.
+ * @param end            The selection end.
+ * @param rows           The rows, in order.
+ * @param ids            The id table.
+ * @param stayBefore     See movePlace().
+ * @param undoSteps      For each row, the documents around it when it is the
+ *                       person's own undo or redo, and null otherwise.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The selection end for the new document.
  */
 function moveSelectionEnd(
@@ -662,10 +664,11 @@ export function moveSelection(
  * Moves one end of the selection by comparing the text before and after.
  * See moveSelectionByText().
  *
- * @param end    The selection end.
- * @param before The document the editor showed.
- * @param after  The document it is about to show.
- * @param ids    The id table.
+ * @param end            The selection end.
+ * @param before         The document the editor showed.
+ * @param after          The document it is about to show.
+ * @param ids            The id table.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The selection end for the new document.
  */
 function moveSelectionEndByText(
@@ -757,10 +760,11 @@ function moveSelectionEndByText(
  * which are a session that jumped to a newer whole copy of the document
  * and an undo that took edits back before the server saw them.
  *
- * @param selection The editor's selection.
- * @param before    The document the editor showed.
- * @param after     The document it is about to show.
- * @param ids       The id table.
+ * @param selection      The editor's selection.
+ * @param before         The document the editor showed.
+ * @param after          The document it is about to show.
+ * @param ids            The id table.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The selection to hand to the editor with the new blocks, or
  *         undefined when there was none.
  */
