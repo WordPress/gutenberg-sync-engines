@@ -1064,6 +1064,34 @@ describe( 'provider: undo', () => {
 		);
 	} );
 
+	it( 'moves the caret through held peer rows and a local cancellation', async () => {
+		let composing = false;
+		const tab = await openTab(
+			[ paragraph( 'c-1', 'One', 'p1' ) ],
+			{},
+			{ isComposing: () => composing }
+		);
+		const peer = await openTab( [ paragraph( 'peer-1', 'One', 'p1' ) ] );
+		const cursor = wire.rowCount();
+		const second = tab.blocks()[ 1 ].clientId;
+
+		pressEnter( tab );
+		composing = true;
+		peer.type( 'peer-1', 'One', 'Before One' );
+		peer.sync();
+		links[ 0 ].session.receiveUpdates( wire.rowsAfter( cursor ) );
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		composing = false;
+		jest.runOnlyPendingTimers();
+
+		expect( tab.blocks() ).toHaveLength( 2 );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( second, 3 )
+		);
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'Before One' );
+	} );
+
 	it( 'does not make an undo step for a batch core-data marks as ignored', async () => {
 		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
 

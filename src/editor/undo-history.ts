@@ -64,6 +64,7 @@ interface RecordHistory {
 	undo: Step[];
 	redo: Step[];
 	onLevelOpened: () => void;
+	onCancellation: ( pending: boolean ) => void;
 }
 
 /** How many steps of one record can be undone. */
@@ -80,7 +81,11 @@ export interface UndoHistory {
 	 * @param onLevelOpened Called when a local change opens a new step, so
 	 *                      core-data can note it in its own history.
 	 */
-	attach: ( session: IntentLogSession, onLevelOpened: () => void ) => void;
+	attach: (
+		session: IntentLogSession,
+		onLevelOpened: () => void,
+		onCancellation?: ( pending: boolean ) => void
+	) => void;
 
 	/** Drops a record's history. */
 	detach: ( session: IntentLogSession ) => void;
@@ -395,6 +400,7 @@ export function createUndoHistory(): UndoHistory {
 			// Nothing of the step reached the server yet. Take the edits
 			// back. They stay known, so that an answer that says the server
 			// had them after all can bring the step back.
+			history.onCancellation( true );
 			if (
 				history.session.cancelPendingIntents(
 					step.members.map( ( member ) => member.intentId )
@@ -404,6 +410,7 @@ export function createUndoHistory(): UndoHistory {
 
 				return true;
 			}
+			history.onCancellation( false );
 		}
 
 		// Some answers are still on their way. Finish when they are in.
@@ -462,7 +469,7 @@ export function createUndoHistory(): UndoHistory {
 	};
 
 	return {
-		attach( session, onLevelOpened ) {
+		attach( session, onLevelOpened, onCancellation = () => {} ) {
 			if ( histories.has( session ) ) {
 				return;
 			}
@@ -472,6 +479,7 @@ export function createUndoHistory(): UndoHistory {
 				undo: [],
 				redo: [],
 				onLevelOpened,
+				onCancellation,
 			};
 
 			histories.set( session, history );

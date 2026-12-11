@@ -12,6 +12,7 @@ import type {
 	EngineDocument,
 	IntentEnvelope,
 } from '../engines/intent-log/engine-types';
+import { applyIntent } from '../engines/intent-log/reducer.js';
 import {
 	applyDerivedIntents,
 	deriveIntents,
@@ -205,7 +206,7 @@ interface RecordState {
 	restartFrom: EngineDocument | null;
 	/** The editor's selection after the last batch. */
 	selection?: EditorSelection;
-	undoPending: boolean;
+	cancellationPending: boolean;
 	/** True while a local batch is being applied to the session. */
 	capturing: boolean;
 	/**
@@ -650,22 +651,34 @@ export function createIntentLogProvider(
 				// undo of edits the server never saw leaves none, so the
 				// caret is placed by comparing the two texts.
 				const unshown = session.getUnshown();
-				const moved =
-					state.resetPending ||
-					( state.undoPending && 0 === unshown.length )
-						? moveSelectionByText(
-								state.selection,
-								shown.doc,
-								doc,
-								state.ids,
-								richTextFields
-						  )
-						: moveSelection( state.selection, unshown, state.ids, {
-								isUndoRow: ( row ) =>
-									undo.isReverseEdit( session, row.intentId ),
-								shown: shown.doc,
-								richTextFields,
-						  } );
+				let moved = state.resetPending
+					? moveSelectionByText(
+							state.selection,
+							shown.doc,
+							doc,
+							state.ids,
+							richTextFields
+					  )
+					: moveSelection( state.selection, unshown, state.ids, {
+							isUndoRow: ( row ) =>
+								undo.isReverseEdit( session, row.intentId ),
+							shown: shown.doc,
+							richTextFields,
+					  } );
+
+				if ( state.cancellationPending && ! state.resetPending ) {
+					const afterRows = unshown.reduce(
+						( current, row ) => applyIntent( current, row ).doc,
+						shown.doc
+					);
+					moved = moveSelectionByText(
+						moved,
+						afterRows,
+						doc,
+						state.ids,
+						richTextFields
+					);
+				}
 
 				if ( moved && moved !== state.selection ) {
 					edits.selection = moved;
@@ -683,7 +696,7 @@ export function createIntentLogProvider(
 		}
 
 		state.resetPending = false;
-		state.undoPending = false;
+		state.cancellationPending = false;
 		setShown( state, doc, session.getSeq() );
 
 		if ( Object.keys( edits ).length > 0 ) {
@@ -1210,7 +1223,7 @@ export function createIntentLogProvider(
 				seedBlocks: null,
 				restartFrom: null,
 				capturing: false,
-				undoPending: false,
+				cancellationPending: false,
 				resetPending: false,
 				pushTimer: null,
 				forcePush: false,
@@ -1226,7 +1239,9 @@ export function createIntentLogProvider(
 
 			records.set( key, state );
 			registerAwareness( objectType, objectId, awareness );
-			undo.attach( session, handlers.onUndoLevelOpened );
+			undo.attach( session, handlers.onUndoLevelOpened, ( pending ) => {
+				state.cancellationPending = pending;
+			} );
 			conflicts.set( objectType, objectId, state.review );
 
 			session.onChange( () => {
@@ -1484,15 +1499,7 @@ export function createIntentLogProvider(
 					return false;
 				}
 
-				state.undoPending = true;
-
-				const undone = undo.undo( state.session );
-
-				if ( ! undone ) {
-					state.undoPending = false;
-				}
-
-				return undone;
+				return undo.undo( state.session );
 			},
 			redo: ( kind, name, recordId ) => {
 				const state = stateOf( kind, name, recordId );
