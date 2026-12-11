@@ -846,6 +846,56 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		expect( moved ).toEqual( { selectionStart: end, selectionEnd: end } );
 	} );
 
+	it( 'uses an editable descendant of a neighboring or restored group', () => {
+		ids.link( 'c-group', 'g1' );
+		ids.link( 'c-child', 'p3' );
+		const document = createDocument( [
+			{
+				syncId: 'g1',
+				blockType: 'core/group',
+				children: [
+					{
+						syncId: 'p3',
+						blockType: 'core/paragraph',
+						text: 'Child',
+					},
+				],
+			},
+			{ syncId: 'p2', blockType: 'core/paragraph', text: '' },
+		] );
+		const resolver = ( name: string ) =>
+			'core/paragraph' === name ? [ 'content' ] : [];
+		const moved = moveSelection(
+			caret( 0, 'c-2' ),
+			[ row( 'undo-1', 'remove_block', { syncId: 'p2' } ) ],
+			ids,
+			{ ...own( document ), richTextFields: resolver }
+		);
+		expect( moved?.selectionStart ).toEqual( {
+			clientId: 'c-child',
+			attributeKey: 'content',
+			offset: 5,
+		} );
+
+		const withoutGroup = edit( document, 'remove_block', { syncId: 'g1' } );
+		const [ insert ] = deriveInverses(
+			row( 'removal', 'remove_block', { syncId: 'g1' } ),
+			document,
+			withoutGroup
+		);
+		const restored = moveSelection(
+			caret( 0, 'c-2' ),
+			[ row( 'undo-2', insert.type, insert.payload ) ],
+			ids,
+			{ ...own( withoutGroup ), richTextFields: resolver }
+		);
+		expect( restored?.selectionStart ).toEqual( {
+			clientId: 'c-child',
+			attributeKey: 'content',
+			offset: 5,
+		} );
+	} );
+
 	it( 'does not rebuild the document for rows that hold no undo or redo', () => {
 		const unreadable = null as unknown as EngineDocument;
 
@@ -932,5 +982,19 @@ describe( 'moving the selection by comparing two texts, when its block is gone',
 				ids
 			)
 		).toBe( selection );
+	} );
+
+	it( 'skips removed siblings to find a surviving block', () => {
+		const moved = moveSelectionByText(
+			caret( 2, 'c-3' ),
+			before,
+			without( 'p2', 'p3' ),
+			ids
+		);
+		expect( moved?.selectionStart ).toEqual( {
+			clientId: 'c-1',
+			attributeKey: 'content',
+			offset: 3,
+		} );
 	} );
 } );

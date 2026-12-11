@@ -230,6 +230,7 @@ interface TextPlace {
 export interface OwnUndoRows {
 	isUndoRow: ( row: IntentEnvelope ) => boolean;
 	shown: EngineDocument;
+	richTextFields?: RichTextFieldsResolver;
 }
 
 interface UndoStep {
@@ -240,7 +241,9 @@ interface UndoStep {
 function placeBeside(
 	doc: EngineDocument,
 	removedId: string,
-	field: string
+	field: string,
+	after: EngineDocument,
+	richTextFields?: RichTextFieldsResolver
 ): TextPlace | null {
 	const location = locateBlock( doc, removedId );
 
@@ -248,20 +251,61 @@ function placeBeside(
 		return null;
 	}
 
-	const previous = location.siblings[ location.index - 1 ];
+	for ( const [ siblings, atEnd ] of [
+		[ location.siblings.slice( 0, location.index ).reverse(), true ],
+		[ location.siblings.slice( location.index + 1 ), false ],
+	] as Array< [ EngineBlock[], boolean ] > ) {
+		for ( const sibling of siblings ) {
+			const surviving = getBlock( after, sibling.syncId );
+			const place =
+				surviving &&
+				editablePlace( surviving, field, atEnd, richTextFields );
 
-	if ( previous?.fields[ field ] ) {
-		return {
-			syncId: previous.syncId,
-			field,
-			offset: previous.fields[ field ].text.length,
-		};
+			if ( place ) {
+				return place;
+			}
+		}
 	}
 
-	const next = location.siblings[ location.index + 1 ];
+	return null;
+}
 
-	if ( next?.fields[ field ] ) {
-		return { syncId: next.syncId, field, offset: 0 };
+function editablePlace(
+	block: EngineBlock,
+	preferredField: string,
+	atEnd: boolean,
+	richTextFields?: RichTextFieldsResolver
+): TextPlace | null {
+	const children = atEnd ? [ ...block.children ].reverse() : block.children;
+	const fields =
+		richTextFields?.( block.blockType ) ?? Object.keys( block.fields );
+	const field = fields.includes( preferredField )
+		? preferredField
+		: fields[ 0 ];
+
+	if ( ! atEnd && field && block.fields[ field ] ) {
+		return { syncId: block.syncId, field, offset: 0 };
+	}
+
+	for ( const child of children ) {
+		const place = editablePlace(
+			child,
+			preferredField,
+			atEnd,
+			richTextFields
+		);
+
+		if ( place ) {
+			return place;
+		}
+	}
+
+	if ( field && block.fields[ field ] ) {
+		return {
+			syncId: block.syncId,
+			field,
+			offset: atEnd ? block.fields[ field ].text.length : 0,
+		};
 	}
 
 	return null;
@@ -270,7 +314,8 @@ function placeBeside(
 function movePlaceWithBlock(
 	place: TextPlace,
 	row: IntentEnvelope,
-	step: UndoStep
+	step: UndoStep,
+	richTextFields?: RichTextFieldsResolver
 ): TextPlace | null {
 	const payload: Record< string, unknown > = row.payload;
 
@@ -281,7 +326,13 @@ function movePlaceWithBlock(
 			return null;
 		}
 
-		return placeBeside( step.before, payload.syncId, place.field );
+		return placeBeside(
+			step.before,
+			payload.syncId,
+			place.field,
+			step.after,
+			richTextFields
+		);
 	}
 
 	if ( 'insert_block' === row.type ) {
@@ -295,19 +346,7 @@ function movePlaceWithBlock(
 			return null;
 		}
 
-		const field = inserted.fields[ place.field ]
-			? place.field
-			: Object.keys( inserted.fields )[ 0 ];
-
-		if ( undefined === field ) {
-			return null;
-		}
-
-		return {
-			syncId: inserted.syncId,
-			field,
-			offset: inserted.fields[ field ].text.length,
-		};
+		return editablePlace( inserted, place.field, true, richTextFields );
 	}
 
 	return null;
@@ -347,12 +386,14 @@ function movePlace(
 	place: TextPlace,
 	row: IntentEnvelope,
 	stayBefore: boolean,
-	undoStep: UndoStep | null = null
+	undoStep: UndoStep | null = null,
+	richTextFields?: RichTextFieldsResolver
 ): TextPlace {
 	if ( row.payloadParts ) {
 		// One part per block and field. At most one touches the place.
 		return payloadPartIntents( row ).reduce(
-			( moved, part ) => movePlace( moved, part, stayBefore, undoStep ),
+			( moved, part ) =>
+				movePlace( moved, part, stayBefore, undoStep, richTextFields ),
 			place
 		);
 	}
@@ -360,7 +401,12 @@ function movePlace(
 	const payload: Record< string, unknown > = row.payload;
 
 	if ( undoStep ) {
-		const withBlock = movePlaceWithBlock( place, row, undoStep );
+		const withBlock = movePlaceWithBlock(
+			place,
+			row,
+			undoStep,
+			richTextFields
+		);
 
 		if ( withBlock ) {
 			return withBlock;
@@ -471,7 +517,8 @@ function moveSelectionEnd(
 	rows: IntentEnvelope[],
 	ids: BlockIdentityTable,
 	stayBefore: boolean,
-	undoSteps: Array< UndoStep | null >
+	undoSteps: Array< UndoStep | null >,
+	richTextFields?: RichTextFieldsResolver
 ): SelectionEnd | undefined {
 	if (
 		! end ||
@@ -499,7 +546,8 @@ function moveSelectionEnd(
 				place,
 				row,
 				undoSteps[ index ] ? false : stayBefore,
-				undoSteps[ index ]
+				undoSteps[ index ],
+				richTextFields
 			),
 		start
 	);
@@ -591,9 +639,17 @@ export function moveSelection(
 		rows,
 		ids,
 		! isRange,
-		undoSteps
+		undoSteps,
+		own?.richTextFields
 	);
-	const selectionEnd = moveSelectionEnd( end, rows, ids, true, undoSteps );
+	const selectionEnd = moveSelectionEnd(
+		end,
+		rows,
+		ids,
+		true,
+		undoSteps,
+		own?.richTextFields
+	);
 
 	if ( selectionStart === start && selectionEnd === end ) {
 		return selection;
@@ -616,7 +672,8 @@ function moveSelectionEndByText(
 	end: SelectionEnd | undefined,
 	before: EngineDocument,
 	after: EngineDocument,
-	ids: BlockIdentityTable
+	ids: BlockIdentityTable,
+	richTextFields?: RichTextFieldsResolver
 ): SelectionEnd | undefined {
 	if (
 		! end ||
@@ -637,7 +694,13 @@ function moveSelectionEndByText(
 		?.text;
 
 	if ( undefined !== oldText && ! getBlock( after, syncId ) ) {
-		const beside = placeBeside( before, syncId, end.attributeKey );
+		const beside = placeBeside(
+			before,
+			syncId,
+			end.attributeKey,
+			after,
+			richTextFields
+		);
 		const clientId =
 			beside && getBlock( after, beside.syncId )
 				? ids.getClientId( beside.syncId )
@@ -650,6 +713,7 @@ function moveSelectionEndByText(
 		return {
 			...end,
 			clientId,
+			attributeKey: beside.field,
 			offset: Math.min(
 				beside.offset,
 				getBlock( after, beside.syncId )?.fields[ beside.field ]?.text
@@ -704,7 +768,8 @@ export function moveSelectionByText(
 	selection: EditorSelection | undefined,
 	before: EngineDocument,
 	after: EngineDocument,
-	ids: BlockIdentityTable
+	ids: BlockIdentityTable,
+	richTextFields?: RichTextFieldsResolver
 ): EditorSelection | undefined {
 	if ( ! selection ) {
 		return undefined;
@@ -714,13 +779,15 @@ export function moveSelectionByText(
 		selection.selectionStart,
 		before,
 		after,
-		ids
+		ids,
+		richTextFields
 	);
 	const selectionEnd = moveSelectionEndByText(
 		selection.selectionEnd,
 		before,
 		after,
-		ids
+		ids,
+		richTextFields
 	);
 
 	if (

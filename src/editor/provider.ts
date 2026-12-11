@@ -657,12 +657,14 @@ export function createIntentLogProvider(
 								state.selection,
 								shown.doc,
 								doc,
-								state.ids
+								state.ids,
+								richTextFields
 						  )
 						: moveSelection( state.selection, unshown, state.ids, {
 								isUndoRow: ( row ) =>
 									undo.isReverseEdit( session, row.intentId ),
 								shown: shown.doc,
+								richTextFields,
 						  } );
 
 				if ( moved && moved !== state.selection ) {
