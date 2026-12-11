@@ -815,6 +815,28 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		expect( moved ).toEqual( { selectionStart: end, selectionEnd: end } );
 	} );
 
+	it( 'puts the caret at the start of the new block when a redo splits its block again', () => {
+		const joined = createDocument( [
+			{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello world' },
+		] );
+		const split = ( intentId: string ) =>
+			row( intentId, 'split_block', {
+				syncId: 'p1',
+				field: 'content',
+				offset: 5,
+				newSyncId: 'p2',
+			} );
+		const start = { clientId: 'c-2', attributeKey: 'content', offset: 0 };
+		const atCut = caret( 5 );
+
+		expect(
+			moveSelection( atCut, [ split( 'undo-1' ) ], ids, own( joined ) )
+		).toEqual( { selectionStart: start, selectionEnd: start } );
+		expect(
+			moveSelection( atCut, [ split( 'peer-1' ) ], ids, own( joined ) )
+		).toBe( atCut );
+	} );
+
 	it( 'leaves the caret alone when someone else removes its block', () => {
 		const selection = caret( 0, 'c-2' );
 

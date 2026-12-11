@@ -349,6 +349,15 @@ function movePlaceWithBlock(
 		return editablePlace( inserted, place.field, true, richTextFields );
 	}
 
+	if (
+		'split_block' === row.type &&
+		'string' === typeof payload.newSyncId &&
+		'string' === typeof payload.field &&
+		getBlock( step.after, payload.newSyncId )
+	) {
+		return { syncId: payload.newSyncId, field: payload.field, offset: 0 };
+	}
+
 	return null;
 }
 

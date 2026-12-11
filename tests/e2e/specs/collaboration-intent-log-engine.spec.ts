@@ -2056,4 +2056,52 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		} );
 		await expect( paragraphs.first() ).toHaveText( 'Hello world' );
 	} );
+
+	test( 'the caret is in the new paragraph after a redo splits a paragraph again', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Redo Split Caret Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Hello world</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2 } = collaborationUtils;
+		const page1 = editor.page;
+		const paragraphs = editor.canvas.locator(
+			'[data-type="core/paragraph"]'
+		);
+
+		await paragraphs.first().click();
+		await page1.keyboard.press( 'Home' );
+		for ( let i = 0; i < 5; i++ ) {
+			await page1.keyboard.press( 'ArrowRight' );
+		}
+		await page1.keyboard.press( 'Enter' );
+
+		await expect(
+			editor2.canvas.locator( '[data-type="core/paragraph"]' )
+		).toHaveCount( 2, { timeout: 20000 } );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraphs ).toHaveCount( 1, { timeout: 20000 } );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+Shift+z' );
+		await expect( paragraphs ).toHaveCount( 2, { timeout: 20000 } );
+
+		await page1.keyboard.type( 'X' );
+		await expect( paragraphs.nth( 1 ) ).toHaveText( 'X world', {
+			timeout: 20000,
+		} );
+		await expect( paragraphs.first() ).toHaveText( 'Hello' );
+	} );
 } );
