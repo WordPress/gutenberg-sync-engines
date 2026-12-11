@@ -45,6 +45,10 @@
       }
     },
     {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/mu-plugins/rtc-playground-scenes"
+    },
+    {
       "step": "writeFile",
       "path": "/wordpress/wp-content/mu-plugins/rtc-playground-scenes/team-offsite.json",
       "data": {
