@@ -959,6 +959,139 @@ describe( 'provider: undo', () => {
 		expect( serverText( 'p1' ) ).toBe( 'Oneabc' );
 	} );
 
+	const caretAt = ( clientId: string, offset: number ) => {
+		const end = { clientId, attributeKey: 'content', offset };
+
+		return { selectionStart: end, selectionEnd: end };
+	};
+
+	const typeAtEnd = ( tab: Tab ) =>
+		tab.edit(
+			[
+				{
+					type: 'set-attribute',
+					clientId: 'c-1',
+					attribute: 'content',
+					previousValue: 'One',
+					value: 'One ab',
+				},
+			],
+			{},
+			caretAt( 'c-1', 6 )
+		);
+
+	const pressEnter = ( tab: Tab ) =>
+		tab.edit(
+			[
+				{
+					type: 'insert',
+					block: paragraph( 'c-3', '' ),
+					parent: null,
+					before: null,
+				},
+			],
+			{},
+			caretAt( 'c-3', 0 )
+		);
+
+	it( 'puts the caret behind the text a redo brings back', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		typeAtEnd( tab );
+		tab.sync();
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One' );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( 'c-1', 3 )
+		);
+
+		tab.provider.undoHistory?.redo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One ab' );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( 'c-1', 6 )
+		);
+	} );
+
+	it( 'moves the caret out of a block an undo removes and into the block a redo brings back', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+		const second = tab.blocks()[ 1 ].clientId;
+
+		pressEnter( tab );
+		tab.sync();
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks() ).toHaveLength( 2 );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( second, 3 )
+		);
+
+		tab.provider.undoHistory?.redo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks() ).toHaveLength( 3 );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( tab.blocks()[ 2 ].clientId, 0 )
+		);
+	} );
+
+	it( 'moves the caret back when an undo takes back text the server has not seen', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		typeAtEnd( tab );
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		jest.runOnlyPendingTimers();
+
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One' );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( 'c-1', 3 )
+		);
+	} );
+
+	it( 'moves the caret out of a block when an undo takes the block back before the server has seen it', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+		const second = tab.blocks()[ 1 ].clientId;
+
+		pressEnter( tab );
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		jest.runOnlyPendingTimers();
+
+		expect( tab.blocks() ).toHaveLength( 2 );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( second, 3 )
+		);
+	} );
+
+	it( 'moves the caret through held peer rows and a local cancellation', async () => {
+		let composing = false;
+		const tab = await openTab(
+			[ paragraph( 'c-1', 'One', 'p1' ) ],
+			{},
+			{ isComposing: () => composing }
+		);
+		const peer = await openTab( [ paragraph( 'peer-1', 'One', 'p1' ) ] );
+		const cursor = wire.rowCount();
+		const second = tab.blocks()[ 1 ].clientId;
+
+		pressEnter( tab );
+		composing = true;
+		peer.type( 'peer-1', 'One', 'Before One' );
+		peer.sync();
+		links[ 0 ].session.receiveUpdates( wire.rowsAfter( cursor ) );
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		composing = false;
+		jest.runOnlyPendingTimers();
+
+		expect( tab.blocks() ).toHaveLength( 2 );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( second, 3 )
+		);
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'Before One' );
+	} );
+
 	it( 'does not make an undo step for a batch core-data marks as ignored', async () => {
 		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
 

@@ -1,7 +1,12 @@
 /**
  * Internal dependencies
  */
-import { getBlock } from '../engines/intent-log/document.js';
+import {
+	getBlock,
+	locateBlock,
+	subtreeContains,
+} from '../engines/intent-log/document.js';
+import { applyIntent } from '../engines/intent-log/reducer.js';
 import {
 	isValid as isValidOps,
 	movePosition,
@@ -11,6 +16,7 @@ import type {
 	EngineBlock,
 	EngineDocument,
 	IntentEnvelope,
+	TextOp,
 } from '../engines/intent-log/engine-types';
 import {
 	engineBlockToBlock,
@@ -221,30 +227,218 @@ interface TextPlace {
 	offset: number;
 }
 
+export interface OwnUndoRows {
+	isUndoRow: ( row: IntentEnvelope ) => boolean;
+	shown: EngineDocument;
+	richTextFields?: RichTextFieldsResolver;
+}
+
+interface UndoStep {
+	before: EngineDocument;
+	after: EngineDocument;
+}
+
+function placeBeside(
+	doc: EngineDocument,
+	removedId: string,
+	field: string,
+	after: EngineDocument,
+	richTextFields?: RichTextFieldsResolver
+): TextPlace | null {
+	const location = locateBlock( doc, removedId );
+
+	if ( ! location ) {
+		return null;
+	}
+
+	for ( const [ siblings, atEnd ] of [
+		[ location.siblings.slice( 0, location.index ).reverse(), true ],
+		[ location.siblings.slice( location.index + 1 ), false ],
+	] as Array< [ EngineBlock[], boolean ] > ) {
+		for ( const sibling of siblings ) {
+			const surviving = getBlock( after, sibling.syncId );
+			const place =
+				surviving &&
+				editablePlace( surviving, field, atEnd, richTextFields );
+
+			if ( place ) {
+				return place;
+			}
+		}
+	}
+
+	return null;
+}
+
+function editablePlace(
+	block: EngineBlock,
+	preferredField: string,
+	atEnd: boolean,
+	richTextFields?: RichTextFieldsResolver
+): TextPlace | null {
+	const children = atEnd ? [ ...block.children ].reverse() : block.children;
+	const fields =
+		richTextFields?.( block.blockType ) ?? Object.keys( block.fields );
+	const field = fields.includes( preferredField )
+		? preferredField
+		: fields[ 0 ];
+
+	if ( ! atEnd && field && block.fields[ field ] ) {
+		return { syncId: block.syncId, field, offset: 0 };
+	}
+
+	for ( const child of children ) {
+		const place = editablePlace(
+			child,
+			preferredField,
+			atEnd,
+			richTextFields
+		);
+
+		if ( place ) {
+			return place;
+		}
+	}
+
+	if ( field && block.fields[ field ] ) {
+		return {
+			syncId: block.syncId,
+			field,
+			offset: atEnd ? block.fields[ field ].text.length : 0,
+		};
+	}
+
+	return null;
+}
+
+function movePlaceWithBlock(
+	place: TextPlace,
+	row: IntentEnvelope,
+	step: UndoStep,
+	richTextFields?: RichTextFieldsResolver
+): TextPlace | null {
+	const payload: Record< string, unknown > = row.payload;
+
+	if ( 'remove_block' === row.type && 'string' === typeof payload.syncId ) {
+		const removed = getBlock( step.before, payload.syncId );
+
+		if ( ! removed || ! subtreeContains( removed, place.syncId ) ) {
+			return null;
+		}
+
+		return placeBeside(
+			step.before,
+			payload.syncId,
+			place.field,
+			step.after,
+			richTextFields
+		);
+	}
+
+	if ( 'insert_block' === row.type ) {
+		const spec = payload.block as { syncId?: unknown } | undefined;
+		const inserted =
+			'string' === typeof spec?.syncId
+				? getBlock( step.after, spec.syncId )
+				: null;
+
+		if ( ! inserted ) {
+			return null;
+		}
+
+		return editablePlace( inserted, place.field, true, richTextFields );
+	}
+
+	if (
+		'split_block' === row.type &&
+		'string' === typeof payload.newSyncId &&
+		'string' === typeof payload.field &&
+		getBlock( step.after, payload.newSyncId )
+	) {
+		return { syncId: payload.newSyncId, field: payload.field, offset: 0 };
+	}
+
+	return null;
+}
+
+function endOfChange( ops: TextOp[] ): number | null {
+	let at = 0;
+	let end: number | null = null;
+
+	for ( const op of ops ) {
+		if ( 'retain' in op ) {
+			at += op.retain;
+		} else if ( 'insert' in op ) {
+			at += op.insert.length;
+			end = at;
+		} else {
+			end = at;
+		}
+	}
+
+	return end;
+}
+
 /**
  * Moves a place in a text through one row: an edit the editor is about to
  * show.
  *
- * @param place      The place, in the document before the row.
- * @param row        The row.
- * @param stayBefore When the row inserts text exactly at the place: true
- *                   keeps the place in front of that text.
+ * @param place          The place, in the document before the row.
+ * @param row            The row.
+ * @param stayBefore     When the row inserts text exactly at the place: true
+ *                       keeps the place in front of that text.
+ * @param undoStep       Set when the row is the person's own undo or redo:
+ *                       the documents around it.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The place in the document after the row.
  */
 function movePlace(
 	place: TextPlace,
 	row: IntentEnvelope,
-	stayBefore: boolean
+	stayBefore: boolean,
+	undoStep: UndoStep | null = null,
+	richTextFields?: RichTextFieldsResolver
 ): TextPlace {
 	if ( row.payloadParts ) {
 		// One part per block and field. At most one touches the place.
 		return payloadPartIntents( row ).reduce(
-			( moved, part ) => movePlace( moved, part, stayBefore ),
+			( moved, part ) =>
+				movePlace( moved, part, stayBefore, undoStep, richTextFields ),
 			place
 		);
 	}
 
 	const payload: Record< string, unknown > = row.payload;
+
+	if ( undoStep ) {
+		const withBlock = movePlaceWithBlock(
+			place,
+			row,
+			undoStep,
+			richTextFields
+		);
+
+		if ( withBlock ) {
+			return withBlock;
+		}
+
+		const end =
+			'edit_text' === row.type && isValidOps( payload.ops )
+				? endOfChange( payload.ops )
+				: null;
+
+		if (
+			null !== end &&
+			'string' === typeof payload.syncId &&
+			'string' === typeof payload.field
+		) {
+			return {
+				syncId: payload.syncId,
+				field: payload.field,
+				offset: end,
+			};
+		}
+	}
 	const inField = ( syncId: unknown ): boolean =>
 		syncId === place.syncId && payload.field === place.field;
 
@@ -320,17 +514,22 @@ function movePlace(
  * Moves one end of the selection through the rows the editor is about to
  * show.
  *
- * @param end        The selection end.
- * @param rows       The rows, in order.
- * @param ids        The id table.
- * @param stayBefore See movePlace().
+ * @param end            The selection end.
+ * @param rows           The rows, in order.
+ * @param ids            The id table.
+ * @param stayBefore     See movePlace().
+ * @param undoSteps      For each row, the documents around it when it is the
+ *                       person's own undo or redo, and null otherwise.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The selection end for the new document.
  */
 function moveSelectionEnd(
 	end: SelectionEnd | undefined,
 	rows: IntentEnvelope[],
 	ids: BlockIdentityTable,
-	stayBefore: boolean
+	stayBefore: boolean,
+	undoSteps: Array< UndoStep | null >,
+	richTextFields?: RichTextFieldsResolver
 ): SelectionEnd | undefined {
 	if (
 		! end ||
@@ -353,11 +552,22 @@ function moveSelectionEnd(
 		offset: end.offset,
 	};
 	const moved = rows.reduce(
-		( place, row ) => movePlace( place, row, stayBefore ),
+		( place, row, index ) =>
+			movePlace(
+				place,
+				row,
+				undoSteps[ index ] ? false : stayBefore,
+				undoSteps[ index ],
+				richTextFields
+			),
 		start
 	);
 
-	if ( moved.syncId === start.syncId && moved.offset === start.offset ) {
+	if (
+		moved.syncId === start.syncId &&
+		moved.field === start.field &&
+		moved.offset === start.offset
+	) {
 		return end;
 	}
 
@@ -369,7 +579,12 @@ function moveSelectionEnd(
 		return end;
 	}
 
-	return { ...end, clientId, offset: moved.offset };
+	return {
+		...end,
+		clientId,
+		attributeKey: moved.field,
+		offset: moved.offset,
+	};
 }
 
 /**
@@ -384,8 +599,8 @@ function moveSelectionEnd(
  * their text. A selected range does not grow around someone else's text:
  * its start moves past text put in exactly there, and its end stays.
  *
- * A selection outside a text, or in a block that is gone, is returned as
- * it is.
+ * A selection outside a text, or in a block that someone else removed, is
+ * returned as it is.
  *
  * @param selection The editor's selection.
  * @param rows      What the editor has not shown yet, in order, each as it
@@ -393,17 +608,35 @@ function moveSelectionEnd(
  *                  `getUnshown` of the session).
  * @param ids       The id table. It must know the blocks of the document
  *                  the editor is about to show.
+ * @param own       Which rows are the person's own undo or redo, and the
+ *                  document the editor shows.
  * @return The selection to hand to the editor with the new blocks, or
  *         undefined when there was none.
  */
 export function moveSelection(
 	selection: EditorSelection | undefined,
 	rows: IntentEnvelope[],
-	ids: BlockIdentityTable
+	ids: BlockIdentityTable,
+	own?: OwnUndoRows
 ): EditorSelection | undefined {
 	if ( ! selection ) {
 		return undefined;
 	}
+
+	const isUndoRow = rows.map( ( row ) => own?.isUndoRow( row ) ?? false );
+	const lastUndoRow = isUndoRow.lastIndexOf( true );
+	let doc = own?.shown ?? null;
+	const undoSteps = rows.map( ( row, index ) => {
+		if ( ! doc || index > lastUndoRow ) {
+			return null;
+		}
+
+		const before = doc;
+
+		doc = applyIntent( before, row ).doc;
+
+		return isUndoRow[ index ] ? { before, after: doc } : null;
+	} );
 
 	const { selectionStart: start, selectionEnd: end } = selection;
 	const isRange =
@@ -412,8 +645,22 @@ export function moveSelection(
 		( start.clientId !== end.clientId ||
 			start.attributeKey !== end.attributeKey ||
 			start.offset !== end.offset );
-	const selectionStart = moveSelectionEnd( start, rows, ids, ! isRange );
-	const selectionEnd = moveSelectionEnd( end, rows, ids, true );
+	const selectionStart = moveSelectionEnd(
+		start,
+		rows,
+		ids,
+		! isRange,
+		undoSteps,
+		own?.richTextFields
+	);
+	const selectionEnd = moveSelectionEnd(
+		end,
+		rows,
+		ids,
+		true,
+		undoSteps,
+		own?.richTextFields
+	);
 
 	if ( selectionStart === start && selectionEnd === end ) {
 		return selection;
@@ -426,17 +673,19 @@ export function moveSelection(
  * Moves one end of the selection by comparing the text before and after.
  * See moveSelectionByText().
  *
- * @param end    The selection end.
- * @param before The document the editor showed.
- * @param after  The document it is about to show.
- * @param ids    The id table.
+ * @param end            The selection end.
+ * @param before         The document the editor showed.
+ * @param after          The document it is about to show.
+ * @param ids            The id table.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The selection end for the new document.
  */
 function moveSelectionEndByText(
 	end: SelectionEnd | undefined,
 	before: EngineDocument,
 	after: EngineDocument,
-	ids: BlockIdentityTable
+	ids: BlockIdentityTable,
+	richTextFields?: RichTextFieldsResolver
 ): SelectionEnd | undefined {
 	if (
 		! end ||
@@ -455,6 +704,36 @@ function moveSelectionEndByText(
 
 	const oldText = getBlock( before, syncId )?.fields[ end.attributeKey ]
 		?.text;
+
+	if ( undefined !== oldText && ! getBlock( after, syncId ) ) {
+		const beside = placeBeside(
+			before,
+			syncId,
+			end.attributeKey,
+			after,
+			richTextFields
+		);
+		const clientId =
+			beside && getBlock( after, beside.syncId )
+				? ids.getClientId( beside.syncId )
+				: undefined;
+
+		if ( ! beside || undefined === clientId ) {
+			return end;
+		}
+
+		return {
+			...end,
+			clientId,
+			attributeKey: beside.field,
+			offset: Math.min(
+				beside.offset,
+				getBlock( after, beside.syncId )?.fields[ beside.field ]?.text
+					.length ?? 0
+			),
+		};
+	}
+
 	const newText = getBlock( after, syncId )?.fields[ end.attributeKey ]?.text;
 
 	if ( undefined === oldText || undefined === newText ) {
@@ -486,14 +765,15 @@ function moveSelectionEndByText(
 
 /**
  * Moves the person's selection by comparing the text before and after: a
- * guess, for the one case where the edits in between are not known. The
- * session jumped to a newer whole copy of the document and never received
- * the rows that led to it.
+ * guess, for the two cases where the edits in between are not known,
+ * which are a session that jumped to a newer whole copy of the document
+ * and an undo that took edits back before the server saw them.
  *
- * @param selection The editor's selection.
- * @param before    The document the editor showed.
- * @param after     The document it is about to show.
- * @param ids       The id table.
+ * @param selection      The editor's selection.
+ * @param before         The document the editor showed.
+ * @param after          The document it is about to show.
+ * @param ids            The id table.
+ * @param richTextFields Resolves the editable fields of a block type.
  * @return The selection to hand to the editor with the new blocks, or
  *         undefined when there was none.
  */
@@ -501,7 +781,8 @@ export function moveSelectionByText(
 	selection: EditorSelection | undefined,
 	before: EngineDocument,
 	after: EngineDocument,
-	ids: BlockIdentityTable
+	ids: BlockIdentityTable,
+	richTextFields?: RichTextFieldsResolver
 ): EditorSelection | undefined {
 	if ( ! selection ) {
 		return undefined;
@@ -511,13 +792,15 @@ export function moveSelectionByText(
 		selection.selectionStart,
 		before,
 		after,
-		ids
+		ids,
+		richTextFields
 	);
 	const selectionEnd = moveSelectionEndByText(
 		selection.selectionEnd,
 		before,
 		after,
-		ids
+		ids,
+		richTextFields
 	);
 
 	if (

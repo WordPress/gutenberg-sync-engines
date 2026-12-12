@@ -49,6 +49,7 @@ interface Step {
 	members: StepMember[];
 	/** Whether the next batch starts a new step. */
 	closed: boolean;
+	reverse?: boolean;
 	/**
 	 * Set while an undo or redo of this step waits for the server's
 	 * answers: the step on the other stack that will get the reverse
@@ -63,6 +64,7 @@ interface RecordHistory {
 	undo: Step[];
 	redo: Step[];
 	onLevelOpened: () => void;
+	onCancellation: ( pending: boolean ) => void;
 }
 
 /** How many steps of one record can be undone. */
@@ -79,7 +81,11 @@ export interface UndoHistory {
 	 * @param onLevelOpened Called when a local change opens a new step, so
 	 *                      core-data can note it in its own history.
 	 */
-	attach: ( session: IntentLogSession, onLevelOpened: () => void ) => void;
+	attach: (
+		session: IntentLogSession,
+		onLevelOpened: () => void,
+		onCancellation?: ( pending: boolean ) => void
+	) => void;
 
 	/** Drops a record's history. */
 	detach: ( session: IntentLogSession ) => void;
@@ -111,6 +117,8 @@ export interface UndoHistory {
 	/** Redoes the step of a record that was undone last. */
 	redo: ( session: IntentLogSession ) => boolean;
 
+	isReverseEdit: ( session: IntentLogSession, intentId: string ) => boolean;
+
 	/** Closes the current step of every record. */
 	stopCapturing: () => void;
 
@@ -141,6 +149,7 @@ export function createUndoHistory(): UndoHistory {
 		Step,
 		{ history: RecordHistory; target: Step }
 	>();
+	const reversing = new Map< IntentLogSession, Set< string > >();
 
 	/**
 	 * Whether the server answered every edit of a step, and every accepted
@@ -221,11 +230,20 @@ export function createUndoHistory(): UndoHistory {
 		const { session } = history;
 		const envelopes: IntentEnvelope[] = [];
 
-		// The reverse edits of one step go out together: edits made
-		// together reach the server in one request.
-		session.together( () => {
-			envelopes.push( ...reverseEdits( history, step ) );
-		} );
+		reversing.set(
+			session,
+			new Set( session.getUnshown().map( ( row ) => row.intentId ) )
+		);
+
+		try {
+			// The reverse edits of one step go out together: edits made
+			// together reach the server in one request.
+			session.together( () => {
+				envelopes.push( ...reverseEdits( history, step ) );
+			} );
+		} finally {
+			reversing.delete( session );
+		}
 
 		return envelopes;
 	};
@@ -368,7 +386,7 @@ export function createUndoHistory(): UndoHistory {
 		}
 
 		if ( isSettled( step ) ) {
-			const target: Step = { members: [], closed: true };
+			const target: Step = { members: [], closed: true, reverse: true };
 			const sent = finish( history, step, target );
 
 			if ( sent ) {
@@ -382,6 +400,7 @@ export function createUndoHistory(): UndoHistory {
 			// Nothing of the step reached the server yet. Take the edits
 			// back. They stay known, so that an answer that says the server
 			// had them after all can bring the step back.
+			history.onCancellation( true );
 			if (
 				history.session.cancelPendingIntents(
 					step.members.map( ( member ) => member.intentId )
@@ -391,10 +410,16 @@ export function createUndoHistory(): UndoHistory {
 
 				return true;
 			}
+			history.onCancellation( false );
 		}
 
 		// Some answers are still on their way. Finish when they are in.
-		const target: Step = { members: [], closed: true, waitingFor: step };
+		const target: Step = {
+			members: [],
+			closed: true,
+			reverse: true,
+			waitingFor: step,
+		};
 
 		to.push( target );
 		step.closed = true;
@@ -444,7 +469,7 @@ export function createUndoHistory(): UndoHistory {
 	};
 
 	return {
-		attach( session, onLevelOpened ) {
+		attach( session, onLevelOpened, onCancellation = () => {} ) {
 			if ( histories.has( session ) ) {
 				return;
 			}
@@ -454,6 +479,7 @@ export function createUndoHistory(): UndoHistory {
 				undo: [],
 				redo: [],
 				onLevelOpened,
+				onCancellation,
 			};
 
 			histories.set( session, history );
@@ -603,6 +629,16 @@ export function createUndoHistory(): UndoHistory {
 			return move( history, history.redo, history.undo );
 		},
 
+		isReverseEdit( session, intentId ) {
+			const shownBefore = reversing.get( session );
+
+			if ( shownBefore ) {
+				return ! shownBefore.has( intentId );
+			}
+
+			return true === byIntentId.get( intentId )?.step.reverse;
+		},
+
 		stopCapturing() {
 			for ( const history of histories.values() ) {
 				const top = history.undo.at( -1 );
@@ -624,6 +660,7 @@ export function createUndoHistory(): UndoHistory {
 			byIntentId.clear();
 			cancelled.clear();
 			waitingSteps.clear();
+			reversing.clear();
 		},
 	};
 }

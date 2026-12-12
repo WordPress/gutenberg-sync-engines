@@ -96,6 +96,36 @@ describe( 'undo history', () => {
 		expect( serverText() ).toBe( 'Hello world!' );
 	} );
 
+	it( 'names the edits it sent for an undo or a redo, and no edit the person typed', () => {
+		const { history, session, link, type } = tab();
+		const unshown: Array< { intentId: string; isReverse: boolean } > = [];
+
+		session.onChange( () => {
+			for ( const row of session.getUnshown() ) {
+				unshown.push( {
+					intentId: row.intentId,
+					isReverse: history.isReverseEdit( session, row.intentId ),
+				} );
+			}
+		} );
+
+		type( '!' );
+		link.poll();
+		session.setShownSeq( session.getSeq() );
+		expect( unshown ).toEqual( [] );
+
+		expect( history.undo( session ) ).toBe( true );
+		expect( unshown.length ).toBeGreaterThan( 0 );
+		expect( unshown.every( ( row ) => row.isReverse ) ).toBe( true );
+
+		const [ { intentId } ] = unshown;
+
+		expect( history.isReverseEdit( session, intentId ) ).toBe( true );
+		expect( history.isReverseEdit( session, 'someone-else' ) ).toBe(
+			false
+		);
+	} );
+
 	it( 'says there is nothing to undo for a record with no steps', () => {
 		const { history, session } = tab();
 
