@@ -1983,6 +1983,105 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		} );
 	} );
 
+	test( 'the caret is in front of the text an undone forward Delete brings back', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Forward Delete Caret Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Hello world</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2 } = collaborationUtils;
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		// Put the caret after "Hello", in front of the space.
+		await page1.keyboard.press( 'Home' );
+		for ( let i = 0; i < 5; i++ ) {
+			await page1.keyboard.press( 'ArrowRight' );
+		}
+		// A forward Delete removes the space.
+		await page1.keyboard.press( 'Delete' );
+		await expect( paragraph ).toHaveText( 'Helloworld', {
+			timeout: 20000,
+		} );
+		await expect(
+			editor2.canvas.locator( '[data-type="core/paragraph"]' ).first()
+		).toHaveText( 'Helloworld', { timeout: 20000 } );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'Hello world', {
+			timeout: 20000,
+		} );
+
+		// The caret is back in front of the space, so a marker lands there,
+		// not after it (which a Backspace's undo would do).
+		await page1.keyboard.type( 'X' );
+		await expect( paragraph ).toHaveText( 'HelloX world', {
+			timeout: 20000,
+		} );
+	} );
+
+	test( 'the caret is at the end of the first block after undoing a Delete that joined paragraphs', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Forward Delete Join Caret Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>Hello</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:paragraph -->\n<p>world</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const { editor2 } = collaborationUtils;
+		const page1 = editor.page;
+		const paragraphs = editor.canvas.locator(
+			'[data-type="core/paragraph"]'
+		);
+
+		// Caret at the end of the first paragraph, then a forward Delete
+		// joins the second one into it.
+		await paragraphs.first().click();
+		await page1.keyboard.press( 'End' );
+		await page1.keyboard.press( 'Delete' );
+		await expect( paragraphs ).toHaveCount( 1, { timeout: 20000 } );
+		await expect( paragraphs.first() ).toHaveText( 'Helloworld', {
+			timeout: 20000,
+		} );
+		await expect(
+			editor2.canvas.locator( '[data-type="core/paragraph"]' )
+		).toHaveCount( 1, { timeout: 20000 } );
+
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraphs ).toHaveCount( 2, { timeout: 20000 } );
+
+		// The caret is back at the end of the first block, so a marker lands
+		// there, not at the start of the second block.
+		await page1.keyboard.type( 'X' );
+		await expect( paragraphs.first() ).toHaveText( 'HelloX', {
+			timeout: 20000,
+		} );
+		await expect( paragraphs.nth( 1 ) ).toHaveText( 'world' );
+	} );
+
 	test( 'the caret follows an undo that removes its block and the redo that brings the block back', async ( {
 		collaborationUtils,
 		requestUtils,

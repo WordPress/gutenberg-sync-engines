@@ -15,6 +15,7 @@ import type {
 	TextOp,
 } from '../../../src/engines/intent-log/engine-types';
 import {
+	caretInFrontOfDelete,
 	createEditorBlockBuilder,
 	moveSelection,
 	moveSelectionByText,
@@ -700,9 +701,13 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		payload,
 	} );
 
-	const own = ( document: EngineDocument ) => ( {
+	const own = (
+		document: EngineDocument,
+		caretInFront: ( candidate: IntentEnvelope ) => boolean = () => false
+	) => ( {
 		isUndoRow: ( candidate: IntentEnvelope ) =>
 			candidate.intentId.startsWith( 'undo' ),
+		caretInFront,
 		shown: document,
 	} );
 
@@ -837,6 +842,68 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		).toBe( atCut );
 	} );
 
+	const flagsUndos = ( candidate: IntentEnvelope ) =>
+		candidate.intentId.startsWith( 'undo' );
+
+	it( 'puts the caret in front of the text an undone forward Delete brings back', () => {
+		const deleted = createDocument( [
+			{ syncId: 'p1', blockType: 'core/paragraph', text: 'Helloworld' },
+		] );
+		const restore = row( 'undo-1', 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 5 }, { insert: ' ' } ],
+		} );
+
+		// The caret sat in front of the deleted space, so its undo keeps it
+		// there, at offset 5, not behind the restored space at offset 6.
+		expect(
+			moveSelection(
+				caret( 5 ),
+				[ restore ],
+				ids,
+				own( deleted, flagsUndos )
+			)?.selectionStart?.offset
+		).toBe( 5 );
+
+		// Without the flag (a Backspace) the caret stays behind the space.
+		expect(
+			moveSelection( caret( 5 ), [ restore ], ids, own( deleted ) )
+				?.selectionStart?.offset
+		).toBe( 6 );
+	} );
+
+	it( 'puts the caret at the end of the first block when an undone Delete join re-splits it', () => {
+		const joined = createDocument( [
+			{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello world' },
+		] );
+		const split = ( intentId: string ) =>
+			row( intentId, 'split_block', {
+				syncId: 'p1',
+				field: 'content',
+				offset: 5,
+				newSyncId: 'p2',
+			} );
+
+		// The Delete joined the next paragraph at offset 5, so its undo puts
+		// the caret at the end of the first block, not the start of the new
+		// one.
+		const endOfFirst = {
+			clientId: 'c-1',
+			attributeKey: 'content',
+			offset: 5,
+		};
+
+		expect(
+			moveSelection(
+				caret( 5 ),
+				[ split( 'undo-1' ) ],
+				ids,
+				own( joined, flagsUndos )
+			)
+		).toEqual( { selectionStart: endOfFirst, selectionEnd: endOfFirst } );
+	} );
+
 	it( 'leaves the caret alone when someone else removes its block', () => {
 		const selection = caret( 0, 'c-2' );
 
@@ -924,6 +991,7 @@ describe( 'moving the selection through the person’s own undo and redo', () =>
 		expect(
 			moveSelection( caret( 11 ), [ putBack( 'peer-1' ) ], ids, {
 				isUndoRow: () => false,
+				caretInFront: () => false,
 				shown: unreadable,
 			} )?.selectionStart?.offset
 		).toBe( 11 );
@@ -1018,5 +1086,91 @@ describe( 'moving the selection by comparing two texts, when its block is gone',
 			attributeKey: 'content',
 			offset: 3,
 		} );
+	} );
+} );
+
+describe( 'telling a forward Delete from a Backspace at record time', () => {
+	const ids = createBlockIdentityTable();
+
+	ids.link( 'c-1', 'p1' );
+
+	const caretAt = ( offset: number ) => ( {
+		selectionStart: { clientId: 'c-1', attributeKey: 'content', offset },
+		selectionEnd: { clientId: 'c-1', attributeKey: 'content', offset },
+	} );
+
+	const deleteRow = ( ops: TextOp[] ): IntentEnvelope => ( {
+		intentId: 'd1',
+		authorTabId: 'u1',
+		baseSeq: 0,
+		txnId: null,
+		type: 'edit_text',
+		payload: { syncId: 'p1', field: 'content', ops },
+	} );
+
+	// Removing the space at offset 5 of 'Hello world'.
+	const removeSpace = deleteRow( [ { retain: 5 }, { delete: 1 } ] );
+
+	it( 'is true when the caret sat at the start of the deletion', () => {
+		expect(
+			caretInFrontOfDelete( caretAt( 5 ), ids, [ removeSpace ] )
+		).toBe( true );
+	} );
+
+	it( 'is false when the caret sat at the end of the deletion', () => {
+		expect(
+			caretInFrontOfDelete( caretAt( 6 ), ids, [ removeSpace ] )
+		).toBe( false );
+	} );
+
+	it( 'is true for a forward Delete that joined the next block at the caret', () => {
+		const merge: IntentEnvelope = {
+			intentId: 'm1',
+			authorTabId: 'u1',
+			baseSeq: 0,
+			txnId: null,
+			type: 'merge_blocks',
+			payload: {
+				survivorId: 'p1',
+				absorbedId: 'p2',
+				field: 'content',
+				joinOffset: 5,
+			},
+		};
+
+		// The caret sat at the join, the end of the surviving block.
+		expect( caretInFrontOfDelete( caretAt( 5 ), ids, [ merge ] ) ).toBe(
+			true
+		);
+		// Anywhere else is a Backspace join, left as before.
+		expect( caretInFrontOfDelete( caretAt( 4 ), ids, [ merge ] ) ).toBe(
+			false
+		);
+	} );
+
+	it( 'is false for a range, a non-deletion, or no selection', () => {
+		const rangeSelection = {
+			selectionStart: {
+				clientId: 'c-1',
+				attributeKey: 'content',
+				offset: 5,
+			},
+			selectionEnd: {
+				clientId: 'c-1',
+				attributeKey: 'content',
+				offset: 6,
+			},
+		};
+		const insertRow = deleteRow( [ { retain: 5 }, { insert: 'x' } ] );
+
+		expect(
+			caretInFrontOfDelete( rangeSelection, ids, [ removeSpace ] )
+		).toBe( false );
+		expect( caretInFrontOfDelete( caretAt( 5 ), ids, [ insertRow ] ) ).toBe(
+			false
+		);
+		expect( caretInFrontOfDelete( undefined, ids, [ removeSpace ] ) ).toBe(
+			false
+		);
 	} );
 } );

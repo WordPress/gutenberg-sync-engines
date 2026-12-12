@@ -126,6 +126,96 @@ describe( 'undo history', () => {
 		);
 	} );
 
+	/**
+	 * Records a deletion of the first block's text the way the provider does,
+	 * noting whether the caret sat in front of it (a forward Delete).
+	 *
+	 * @param history      The undo history.
+	 * @param session      The session.
+	 * @param caretInFront Whether the caret was in front of the deletion.
+	 * @param at           Where the deletion starts.
+	 * @param count        How many units it removes.
+	 */
+	const recordDelete = (
+		history: ReturnType< typeof createUndoHistory >,
+		session: ReturnType< typeof createIntentLogSession >,
+		caretInFront: boolean,
+		at = 5,
+		count = 1
+	) => {
+		history.record(
+			session,
+			session.authorFromEditor( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: [ { retain: at }, { delete: count } ],
+					},
+				},
+			] ),
+			true,
+			caretInFront
+		);
+	};
+
+	it( 'asks of a reverse edit whether its caret belongs in front, and keeps the note across stacks', () => {
+		const { history, session, link } = tab();
+
+		recordDelete( history, session, true );
+		link.poll();
+		session.setShownSeq( session.getSeq() );
+
+		let reverseId: string | undefined;
+		const duringUndo: boolean[] = [];
+		session.onChange( () => {
+			for ( const row of session.getUnshown() ) {
+				if ( history.isReverseEdit( session, row.intentId ) ) {
+					reverseId = row.intentId;
+					duringUndo.push(
+						history.caretInFront( session, row.intentId )
+					);
+				}
+			}
+		} );
+
+		expect( history.undo( session ) ).toBe( true );
+
+		// The reverse insert is flagged while it is being authored.
+		expect( duringUndo.length ).toBeGreaterThan( 0 );
+		expect( duringUndo.every( Boolean ) ).toBe( true );
+
+		// And it still answers true once it has settled onto the redo stack.
+		link.poll();
+		expect( reverseId ).toBeDefined();
+		expect( history.caretInFront( session, reverseId as string ) ).toBe(
+			true
+		);
+	} );
+
+	it( 'leaves a Backspace reverse edit unflagged, so its caret stays behind the text', () => {
+		const { history, session, link } = tab();
+
+		recordDelete( history, session, false );
+		link.poll();
+		session.setShownSeq( session.getSeq() );
+
+		const flags: boolean[] = [];
+		session.onChange( () => {
+			for ( const row of session.getUnshown() ) {
+				if ( history.isReverseEdit( session, row.intentId ) ) {
+					flags.push( history.caretInFront( session, row.intentId ) );
+				}
+			}
+		} );
+
+		expect( history.undo( session ) ).toBe( true );
+
+		expect( flags.length ).toBeGreaterThan( 0 );
+		expect( flags.some( Boolean ) ).toBe( false );
+	} );
+
 	it( 'says there is nothing to undo for a record with no steps', () => {
 		const { history, session } = tab();
 

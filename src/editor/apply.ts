@@ -229,6 +229,11 @@ interface TextPlace {
 
 export interface OwnUndoRows {
 	isUndoRow: ( row: IntentEnvelope ) => boolean;
+	/**
+	 * Whether a reverse edit's caret belongs in front of the text it
+	 * restores (the undo of a forward Delete).
+	 */
+	caretInFront: ( row: IntentEnvelope ) => boolean;
 	shown: EngineDocument;
 	richTextFields?: RichTextFieldsResolver;
 }
@@ -236,6 +241,8 @@ export interface OwnUndoRows {
 interface UndoStep {
 	before: EngineDocument;
 	after: EngineDocument;
+	/** Whether the caret belongs in front of the text this row restores. */
+	caretInFront: boolean;
 }
 
 function placeBeside(
@@ -355,6 +362,22 @@ function movePlaceWithBlock(
 		'string' === typeof payload.field &&
 		getBlock( step.after, payload.newSyncId )
 	) {
+		// Undoing a Delete that joined the next paragraph re-splits it. The
+		// caret belongs at the end of the first block, where the Delete was
+		// pressed, not at the start of the block the split brought back (a
+		// Backspace join's undo, which keeps today's start-of-block place).
+		if (
+			step.caretInFront &&
+			'string' === typeof payload.syncId &&
+			getBlock( step.after, payload.syncId )
+		) {
+			return {
+				syncId: payload.syncId,
+				field: payload.field,
+				offset: Number( payload.offset ),
+			};
+		}
+
 		return { syncId: payload.newSyncId, field: payload.field, offset: 0 };
 	}
 
@@ -377,6 +400,171 @@ function endOfChange( ops: TextOp[] ): number | null {
 	}
 
 	return end;
+}
+
+/**
+ * The offset where a change begins: in front of its first insert or delete.
+ * The undo of a forward Delete puts the caret here, in front of the text it
+ * brings back, rather than at `endOfChange` behind it.
+ *
+ * @param ops The ops.
+ * @return The start offset, or null when nothing is inserted or deleted.
+ */
+function startOfChange( ops: TextOp[] ): number | null {
+	let at = 0;
+
+	for ( const op of ops ) {
+		if ( 'retain' in op ) {
+			at += op.retain;
+		} else {
+			return at;
+		}
+	}
+
+	return null;
+}
+
+/**
+ * The caret of a collapsed selection, as a place, or null when the selection
+ * is missing, a range, or in a block the identity table does not know.
+ *
+ * @param selection The editor selection.
+ * @param ids       The block identity table.
+ * @return The place, or null.
+ */
+function collapsedCaret(
+	selection: EditorSelection | undefined,
+	ids: BlockIdentityTable
+): TextPlace | null {
+	const start = selection?.selectionStart;
+	const end = selection?.selectionEnd;
+
+	if (
+		! start ||
+		! end ||
+		undefined === start.clientId ||
+		undefined === start.attributeKey ||
+		'number' !== typeof start.offset ||
+		start.clientId !== end.clientId ||
+		start.attributeKey !== end.attributeKey ||
+		start.offset !== end.offset
+	) {
+		return null;
+	}
+
+	const syncId = ids.getSyncId( start.clientId );
+
+	if ( undefined === syncId ) {
+		return null;
+	}
+
+	return { syncId, field: start.attributeKey, offset: start.offset };
+}
+
+/**
+ * Where a row's pure deletion sits, within a block and field, or null when
+ * the row is not a single contiguous deletion of that field's text (a run
+ * with an insert, or no delete, is not one).
+ *
+ * @param row    The row.
+ * @param syncId The block.
+ * @param field  The field.
+ * @return The deletion's start offset and length, or null.
+ */
+function pureDeleteSpan(
+	row: IntentEnvelope,
+	syncId: string,
+	field: string
+): { at: number; length: number } | null {
+	const payload: Record< string, unknown > = row.payload;
+
+	if (
+		row.payloadParts ||
+		'edit_text' !== row.type ||
+		payload.syncId !== syncId ||
+		payload.field !== field ||
+		! isValidOps( payload.ops )
+	) {
+		return null;
+	}
+
+	let at = 0;
+	let length = 0;
+	let sawDelete = false;
+
+	for ( const op of payload.ops ) {
+		if ( 'insert' in op ) {
+			return null;
+		}
+
+		if ( 'retain' in op ) {
+			if ( ! sawDelete ) {
+				at += op.retain;
+			}
+		} else {
+			length += op.delete;
+			sawDelete = true;
+		}
+	}
+
+	return sawDelete ? { at, length } : null;
+}
+
+/**
+ * Whether a row is a forward Delete that joined the next block: a merge
+ * whose caret sat at the end of the surviving block, where the join is. A
+ * Backspace join starts from the front of the block that is absorbed, so its
+ * caret is in another block and this is false, keeping today's behaviour.
+ *
+ * @param row   The row.
+ * @param caret The caret before the batch.
+ * @return Whether the caret was in front of a merge this row made.
+ */
+function caretInFrontOfMerge( row: IntentEnvelope, caret: TextPlace ): boolean {
+	const payload: Record< string, unknown > = row.payload;
+
+	return (
+		'merge_blocks' === row.type &&
+		payload.survivorId === caret.syncId &&
+		payload.field === caret.field &&
+		caret.offset === Number( payload.joinOffset )
+	);
+}
+
+/**
+ * Whether a batch's caret sat in FRONT of the text a forward Delete removed,
+ * rather than behind it as a Backspace's caret does. The rows the two leave
+ * are the same, so the undo needs this noted to put the caret back right.
+ *
+ * True for a collapsed caret at the start of a single pure deletion of its
+ * own block and field, or at the join of a merge the Delete made. A Backspace
+ * (caret at the end of the deletion, or in the absorbed block) and a range
+ * deletion both return false, which keeps today's behaviour.
+ *
+ * @param selection The selection of the batch before it was applied.
+ * @param ids       The block identity table.
+ * @param rows      The batch's edits.
+ * @return Whether the caret was in front of the deleted text.
+ */
+export function caretInFrontOfDelete(
+	selection: EditorSelection | undefined,
+	ids: BlockIdentityTable,
+	rows: IntentEnvelope[]
+): boolean {
+	const caret = collapsedCaret( selection, ids );
+
+	if ( ! caret ) {
+		return false;
+	}
+
+	return rows.some( ( row ) => {
+		const span = pureDeleteSpan( row, caret.syncId, caret.field );
+
+		return (
+			( !! span && caret.offset === span.at ) ||
+			caretInFrontOfMerge( row, caret )
+		);
+	} );
 }
 
 /**
@@ -422,20 +610,27 @@ function movePlace(
 			return withBlock;
 		}
 
-		const end =
+		const ops =
 			'edit_text' === row.type && isValidOps( payload.ops )
-				? endOfChange( payload.ops )
+				? payload.ops
 				: null;
+		const end = ops ? endOfChange( ops ) : null;
 
 		if (
 			null !== end &&
 			'string' === typeof payload.syncId &&
 			'string' === typeof payload.field
 		) {
+			// A forward Delete's undo puts the caret in front of the text it
+			// brings back; every other own undo leaves it behind, at the end.
+			const offset = undoStep.caretInFront
+				? startOfChange( ops! ) ?? end
+				: end;
+
 			return {
 				syncId: payload.syncId,
 				field: payload.field,
-				offset: end,
+				offset,
 			};
 		}
 	}
@@ -635,7 +830,13 @@ export function moveSelection(
 
 		doc = applyIntent( before, row ).doc;
 
-		return isUndoRow[ index ] ? { before, after: doc } : null;
+		return isUndoRow[ index ]
+			? {
+					before,
+					after: doc,
+					caretInFront: own?.caretInFront( row ) ?? false,
+			  }
+			: null;
 	} );
 
 	const { selectionStart: start, selectionEnd: end } = selection;

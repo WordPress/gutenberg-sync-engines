@@ -51,6 +51,13 @@ interface Step {
 	closed: boolean;
 	reverse?: boolean;
 	/**
+	 * Set when the batch was a forward Delete whose caret sat in front of
+	 * the deleted text. Its undo must put the caret back in front, not
+	 * after the restored text as a Backspace's undo does. The flag rides
+	 * with the step as it moves between the undo and redo stacks.
+	 */
+	caretInFront?: boolean;
+	/**
 	 * Set while an undo or redo of this step waits for the server's
 	 * answers: the step on the other stack that will get the reverse
 	 * edits.
@@ -98,11 +105,15 @@ export interface UndoHistory {
 	 * @param startsNewLevel Whether the batch is a completed change. A
 	 *                       change still in progress, such as a later key
 	 *                       of a typing run, joins the current step.
+	 * @param caretInFront   Whether the batch was a forward Delete with the
+	 *                       caret in front of the deleted text (see
+	 *                       `Step.caretInFront`).
 	 */
 	record: (
 		session: IntentLogSession,
 		envelopes: IntentEnvelope[],
-		startsNewLevel: boolean
+		startsNewLevel: boolean,
+		caretInFront?: boolean
 	) => void;
 
 	/**
@@ -118,6 +129,13 @@ export interface UndoHistory {
 	redo: ( session: IntentLogSession ) => boolean;
 
 	isReverseEdit: ( session: IntentLogSession, intentId: string ) => boolean;
+
+	/**
+	 * Whether a reverse edit's caret belongs in front of the text it
+	 * restores: the undo of a forward Delete (see `Step.caretInFront`).
+	 * Asked beside `isReverseEdit` while the caret is worked out.
+	 */
+	caretInFront: ( session: IntentLogSession, intentId: string ) => boolean;
 
 	/** Closes the current step of every record. */
 	stopCapturing: () => void;
@@ -149,7 +167,14 @@ export function createUndoHistory(): UndoHistory {
 		Step,
 		{ history: RecordHistory; target: Step }
 	>();
-	const reversing = new Map< IntentLogSession, Set< string > >();
+	// The reversal running for a session: the edits that were already
+	// unshown when it began (so the ones it authors can be told apart), and
+	// the step being reversed (so its caret-in-front flag can be read off
+	// the reverse edits before they are tracked).
+	const reversing = new Map<
+		IntentLogSession,
+		{ shownBefore: Set< string >; step: Step }
+	>();
 
 	/**
 	 * Whether the server answered every edit of a step, and every accepted
@@ -230,10 +255,12 @@ export function createUndoHistory(): UndoHistory {
 		const { session } = history;
 		const envelopes: IntentEnvelope[] = [];
 
-		reversing.set(
-			session,
-			new Set( session.getUnshown().map( ( row ) => row.intentId ) )
-		);
+		reversing.set( session, {
+			shownBefore: new Set(
+				session.getUnshown().map( ( row ) => row.intentId )
+			),
+			step,
+		} );
 
 		try {
 			// The reverse edits of one step go out together: edits made
@@ -340,6 +367,7 @@ export function createUndoHistory(): UndoHistory {
 		target.members = envelopes.map( ( envelope ) => ( {
 			intentId: envelope.intentId,
 		} ) );
+		target.caretInFront = step.caretInFront;
 		track( history, target );
 		pinHistory( history );
 
@@ -570,7 +598,7 @@ export function createUndoHistory(): UndoHistory {
 			histories.delete( session );
 		},
 
-		record( session, envelopes, startsNewLevel ) {
+		record( session, envelopes, startsNewLevel, caretInFront ) {
 			const history = histories.get( session );
 
 			if ( ! history || 0 === envelopes.length ) {
@@ -592,7 +620,7 @@ export function createUndoHistory(): UndoHistory {
 				return;
 			}
 
-			const step: Step = { members, closed: false };
+			const step: Step = { members, closed: false, caretInFront };
 
 			history.undo.push( step );
 			track( history, step );
@@ -630,13 +658,25 @@ export function createUndoHistory(): UndoHistory {
 		},
 
 		isReverseEdit( session, intentId ) {
-			const shownBefore = reversing.get( session );
+			const current = reversing.get( session );
 
-			if ( shownBefore ) {
-				return ! shownBefore.has( intentId );
+			if ( current ) {
+				return ! current.shownBefore.has( intentId );
 			}
 
 			return true === byIntentId.get( intentId )?.step.reverse;
+		},
+
+		caretInFront( session, intentId ) {
+			const current = reversing.get( session );
+
+			// While a reversal runs, the edits it is authoring are not
+			// tracked yet; the flag comes from the step under reversal.
+			if ( current && ! current.shownBefore.has( intentId ) ) {
+				return true === current.step.caretInFront;
+			}
+
+			return true === byIntentId.get( intentId )?.step.caretInFront;
 		},
 
 		stopCapturing() {
