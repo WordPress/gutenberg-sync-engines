@@ -994,6 +994,29 @@ describe( 'provider: undo', () => {
 			caretAt( 'c-3', 0 )
 		);
 
+	// Removes the 'n' of "One", leaving "Oe" with the caret at offset 1,
+	// where it lands after the deletion whichever key did it.
+	const deleteN = ( tab: Tab ) =>
+		tab.edit(
+			[
+				{
+					type: 'set-attribute',
+					clientId: 'c-1',
+					attribute: 'content',
+					previousValue: 'One',
+					value: 'Oe',
+				},
+			],
+			{},
+			caretAt( 'c-1', 1 )
+		);
+
+	// Places the caret before the next batch, the way the batch before a
+	// Delete would have left it: offset 1 in front of 'n' (a forward Delete),
+	// offset 2 behind it (a Backspace).
+	const placeCaret = ( tab: Tab, offset: number ) =>
+		tab.edit( [], {}, caretAt( 'c-1', offset ) );
+
 	it( 'puts the caret behind the text a redo brings back', async () => {
 		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
 
@@ -1012,6 +1035,38 @@ describe( 'provider: undo', () => {
 		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One ab' );
 		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
 			caretAt( 'c-1', 6 )
+		);
+	} );
+
+	it( 'puts the caret in front of the text an undone forward Delete brings back', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		placeCaret( tab, 1 ); // the caret sat in front of 'n'
+		deleteN( tab );
+		tab.sync();
+		placeCaret( tab, 0 ); // move it away so the undo's placement shows
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One' );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( 'c-1', 1 )
+		);
+	} );
+
+	it( 'still puts the caret behind the text an undone Backspace brings back', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		placeCaret( tab, 2 ); // the caret sat behind 'n'
+		deleteN( tab );
+		tab.sync();
+		placeCaret( tab, 0 ); // move it away so the undo's placement shows
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One' );
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( 'c-1', 2 )
 		);
 	} );
 

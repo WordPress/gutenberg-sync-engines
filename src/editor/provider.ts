@@ -32,6 +32,7 @@ import { TYPING_HOLD_MAX_MS } from '../review/typing-hold';
 import type { SyncConflictSource } from '../review/types';
 import { createAwarenessDoc } from '../awareness/awareness-sync';
 import {
+	caretInFrontOfDelete,
 	createEditorBlockBuilder,
 	moveSelection,
 	moveSelectionByText,
@@ -662,6 +663,8 @@ export function createIntentLogProvider(
 					: moveSelection( state.selection, unshown, state.ids, {
 							isUndoRow: ( row ) =>
 								undo.isReverseEdit( session, row.intentId ),
+							caretInFront: ( row ) =>
+								undo.caretInFront( session, row.intentId ),
 							shown: shown.doc,
 							richTextFields,
 					  } );
@@ -908,7 +911,14 @@ export function createIntentLogProvider(
 		const envelopes = author( state, intents );
 
 		if ( ! batch.options.undoIgnore ) {
-			undo.record( session, envelopes, ! batch.options.isCached );
+			// `state.selection` still holds the caret from before this batch,
+			// so a forward Delete can be told from a Backspace.
+			undo.record(
+				session,
+				envelopes,
+				! batch.options.isCached,
+				caretInFrontOfDelete( state.selection, state.ids, envelopes )
+			);
 		}
 
 		if ( batch.selection ) {
