@@ -1,0 +1,87 @@
+name: Deploy to WordPress.org
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        description: 'Git tag to deploy (e.g. v0.1.0)'
+        required: true
+      dry-run:
+        type: boolean
+        default: false
+    secrets:
+      WPORG_SVN_PASSWORD:
+        required: true
+      WPORG_SVN_USERNAME:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        description: 'Git tag to deploy (e.g. v0.1.0)'
+        required: true
+      dry-run:
+        type: boolean
+        description: 'Dry run (deploy without publishing to WordPress.org).'
+        default: false
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    # The environment holds the SVN credentials, so only a run from trunk can read them.
+    environment:
+      name: wordpress-org
+      url: https://wordpress.org/plugins/real-time-collaboration/
+    permissions:
+      contents: read
+    steps:
+      - name: Resolve inputs
+        id: inputs
+        env:
+          RAW_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="$(printf '%s' "$RAW_TAG" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "$TAG" ]; then
+            echo "::error::Input 'tag' cannot be empty or whitespace-only."
+            exit 1
+          fi
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "${TAG#v}" >> "$GITHUB_OUTPUT"
+      # The plugin's files come from the zip, so the deploy reads only the directory assets from the repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ steps.inputs.outputs.tag }}
+          sparse-checkout: .wordpress-org
+      # Deploys the zip the release already carries, so .org gets the same files as GitHub without a second 40-minute Gutenberg build.
+      - name: Unpack the release zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.inputs.outputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern real-time-collaboration.zip --dir build
+          unzip -q build/real-time-collaboration.zip -d build
+      # The deploy skips a version .org already has, so a zip tagged there under the wrong version could not be replaced by a later run.
+      - name: Check the zip is the version the tag names
+        env:
+          VERSION: ${{ steps.inputs.outputs.version }}
+        run: |
+          HEADER="$(sed -n 's/^ \* Version: *//p' build/real-time-collaboration/real-time-collaboration.php)"
+          STABLE="$(sed -n 's/^Stable tag: *//p' build/real-time-collaboration/readme.txt)"
+          if [ "$HEADER" != "$VERSION" ] || [ "$STABLE" != "$VERSION" ]; then
+            echo "::error::The tag names $VERSION, but the zip's plugin header says '$HEADER' and its readme.txt says '$STABLE'."
+            exit 1
+          fi
+      - name: Deploy to WordPress.org Plugin Directory
+        uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2 # stable
+        with:
+          dry-run: ${{ inputs.dry-run || false }}
+        env:
+          SVN_PASSWORD: ${{ secrets.WPORG_SVN_PASSWORD }}
+          SVN_USERNAME: ${{ secrets.WPORG_SVN_USERNAME }}
+          SLUG: real-time-collaboration
+          VERSION: ${{ steps.inputs.outputs.version }}
+          BUILD_DIR: build/real-time-collaboration
