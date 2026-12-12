@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/WordPress/real-time-collaboration/compare/v0.2.0...v0.2.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* create the scenes folder before the Playground blueprint writes into it ([#202](https://github.com/WordPress/real-time-collaboration/issues/202)) ([f3b8483](https://github.com/WordPress/real-time-collaboration/commit/f3b8483f5e57ad4f894de6d13ca52a5179bf693a))
+* move the caret with the person's own undo and redo ([#201](https://github.com/WordPress/real-time-collaboration/issues/201)) ([8a4dab5](https://github.com/WordPress/real-time-collaboration/commit/8a4dab5bcdac77d43f0b5aee0766d24b88908ee2))
+* put the caret in front of the text an undone forward Delete brings back ([#205](https://github.com/WordPress/real-time-collaboration/issues/205)) ([5a1f921](https://github.com/WordPress/real-time-collaboration/commit/5a1f921061ee97494e80f4f588148e47c959879b))
+
 ## [0.2.0](https://github.com/WordPress/real-time-collaboration/compare/v0.1.1...v0.2.0) (2026-12-10)
 
 
