@@ -31,6 +31,10 @@ permissions: {}
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    # The environment holds the SVN credentials, so only a run from trunk can read them.
+    environment:
+      name: wordpress-org
+      url: https://wordpress.org/plugins/real-time-collaboration/
     permissions:
       contents: read
     steps:
